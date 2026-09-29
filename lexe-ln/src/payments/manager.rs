@@ -238,6 +238,8 @@ pub(crate) struct InFlightRetryState {
     pub amount: Amount,
     /// The policy for the extra fee we pay our first hop.
     pub first_hop_fee_policy: FirstHopFeePolicy,
+    /// The caller's bound on the total fees, if any.
+    pub fee_limit: Option<Amount>,
     /// The extra fee our latest route actually pays our first hop. In MPP,
     /// routing reassigns the fee proportionally across shards, where the
     /// assigned amount is truncated. Re-routing may produce a different
@@ -253,6 +255,8 @@ pub struct RetryParams {
     /// The amount the payee should receive, excluding fees.
     pub amount: Amount,
     pub first_hop_fee_policy: FirstHopFeePolicy,
+    /// The caller's bound on the total fees, if any.
+    pub fee_limit: Option<Amount>,
     /// The extra fee the first route pays our first hop.
     pub first_hop_fee: Amount,
 }
@@ -332,6 +336,7 @@ struct RetryInfo {
     invoice: LnInvoice,
     amount: Amount,
     first_hop_fee_policy: FirstHopFeePolicy,
+    fee_limit: Option<Amount>,
     failed_channel_scids: Vec<u64>,
     failed_blinded_path_idxs: Vec<u64>,
     /// The paying client, if the payment is budgeted.
@@ -614,6 +619,7 @@ where
             &self.router,
             retry.amount,
             retry.first_hop_fee_policy,
+            retry.fee_limit,
         );
         let RoutingResult {
             route,
@@ -806,6 +812,7 @@ where
                 invoice: retry.invoice,
                 amount: retry.amount,
                 first_hop_fee_policy: retry.first_hop_fee_policy,
+                fee_limit: retry.fee_limit,
                 latest_first_hop_fee: retry.first_hop_fee,
             };
             locked_data.start_in_flight(id, state);
@@ -2307,6 +2314,7 @@ impl PaymentsData {
             invoice: state.invoice.clone(),
             amount: state.amount,
             first_hop_fee_policy: state.first_hop_fee_policy,
+            fee_limit: state.fee_limit,
             failed_channel_scids,
             failed_blinded_path_idxs,
             client_pk: pwm.metadata.client(),
@@ -3272,6 +3280,7 @@ mod test {
                 invoice: LnInvoice::Bolt11(Arc::new(invoice)),
                 amount,
                 first_hop_fee_policy: FirstHopFeePolicy::ZERO,
+                fee_limit: None,
                 latest_first_hop_fee: Amount::ZERO,
             };
             data.start_in_flight(id, state);
@@ -3330,6 +3339,7 @@ mod test {
             invoice: LnInvoice::Bolt11(Arc::new(invoice)),
             amount,
             first_hop_fee_policy: FirstHopFeePolicy::ZERO,
+            fee_limit: None,
             latest_first_hop_fee: Amount::ZERO,
         };
         data.start_in_flight(id, state);

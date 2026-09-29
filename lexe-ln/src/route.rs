@@ -638,22 +638,27 @@ impl RoutingContext {
     /// In MPP, the fee is divided proportional to the amount sent through each
     /// first hop channel and truncated, so the total fee amount may vary by a
     /// few msat.
+    ///
+    /// `fee_limit` bounds the total fees, including the first-hop fee, else
+    /// the default routing fee limit applies.
     pub fn find_route(
         &self,
         router: &LexeRouter,
         amount: Amount,
         first_hop_fee_policy: FirstHopFeePolicy,
+        fee_limit: Option<Amount>,
     ) -> anyhow::Result<RoutingResult> {
         let amount_msat = amount.msat();
+        let first_hop_fee = first_hop_fee_policy.fee(amount)?;
+        let first_hop_fee_msat = first_hop_fee.msat();
         let routing_fee_limit_msat =
-            helpers::default_routing_fee_limit(amount).msat();
+            helpers::routing_fee_limit(amount, fee_limit, first_hop_fee)?
+                .msat();
         let route_params = RouteParameters {
             payment_params: self.payment_params.clone(),
             final_value_msat: amount_msat,
             max_total_routing_fee_msat: Some(routing_fee_limit_msat),
         };
-
-        let first_hop_fee_msat = first_hop_fee_policy.fee(amount)?.msat();
 
         // If charging a first-hop fee, reserve each first-hop channel's
         // largest possible share of the fee out of its outbound HTLC limit, so
@@ -960,6 +965,7 @@ pub async fn compute_max_flow_to_recipient(
     routing_context: &RoutingContext,
     starting_amount: Amount,
     first_hop_fee_policy: FirstHopFeePolicy,
+    fee_limit: Option<Amount>,
 ) -> anyhow::Result<Amount> {
     cfg_if! {
         if #[cfg(any(test, feature = "test-utils"))] {
@@ -1002,8 +1008,12 @@ pub async fn compute_max_flow_to_recipient(
 
         let mid = low.midpoint(high);
 
-        let route_result =
-            routing_context.find_route(router, mid, first_hop_fee_policy);
+        let route_result = routing_context.find_route(
+            router,
+            mid,
+            first_hop_fee_policy,
+            fee_limit,
+        );
 
         match route_result {
             Ok(_) => {
@@ -1044,11 +1054,31 @@ pub async fn compute_max_flow_to_recipient(
 mod helpers {
     use super::*;
 
-    /// The default routing fee limit for a payment of `amount`.
+    /// The routing fee limit for a payment of `amount`: the caller's
+    /// `fee_limit` less the `first_hop_fee` it must also cover, else the
+    /// default routing fee limit. Errors if `fee_limit` can't cover the
+    /// first-hop fee.
     //
     // NOTE: Only real routing fees count toward the limit. LDK's scorer
     // penalties affect which path gets picked, but not whether a path is
     // eligible.
+    pub(super) fn routing_fee_limit(
+        amount: Amount,
+        fee_limit: Option<Amount>,
+        first_hop_fee: Amount,
+    ) -> anyhow::Result<Amount> {
+        let Some(fee_limit) = fee_limit else {
+            return Ok(default_routing_fee_limit(amount));
+        };
+        fee_limit.checked_sub(first_hop_fee).with_context(|| {
+            format!(
+                "`fee_limit` ({fee_limit} sats) must be at least the \
+                 first-hop fee ({first_hop_fee} sats)"
+            )
+        })
+    }
+
+    /// The default routing fee limit for a payment of `amount`.
     pub(super) fn default_routing_fee_limit(amount: Amount) -> Amount {
         let base =
             Amount::from_msat(u64::from(DEFAULT_ROUTING_FEE_LIMIT_BASE_MSAT));

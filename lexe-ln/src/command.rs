@@ -1146,6 +1146,7 @@ where
             first_hop_fee_policy,
         ),
     };
+    let fee_limit = None;
     let id = oipwm.payment.id();
 
     // Extract invoice for retry state. For outbound invoice payments, the
@@ -1164,6 +1165,7 @@ where
         invoice: invoice.clone(),
         amount: intended_amount,
         first_hop_fee_policy,
+        fee_limit,
         first_hop_fee,
     };
     let new = payments_manager.new_payment(pwm, Some(retry)).await?;
@@ -1541,6 +1543,7 @@ where
             first_hop_fee_policy,
         ),
     };
+    let fee_limit = None;
     let id = oopwm.payment.id();
     let invoice = oopwm
         .metadata
@@ -1559,6 +1562,7 @@ where
         invoice: invoice.clone(),
         amount: intended_amount,
         first_hop_fee_policy,
+        fee_limit,
         first_hop_fee,
     };
     let new = payments_manager.new_payment(pwm, Some(retry)).await?;
@@ -1925,6 +1929,7 @@ where
             invoice.payee_node_pk(),
         )
         .await?;
+    let fee_limit = None;
 
     // Reuse the caller's precomputed route if supplied.
     if let Some(LdkRouteValues {
@@ -2013,6 +2018,7 @@ where
         &routing_context,
         intended_amount,
         first_hop_fee_policy,
+        fee_limit,
         max_sendable,
     )
     .await?;
@@ -2028,6 +2034,7 @@ where
         &routing_context,
         intended_amount,
         first_hop_fee_policy,
+        fee_limit,
     )
     .await?;
 
@@ -2309,6 +2316,7 @@ where
 
     let first_hop_fee_policy =
         caller.offer_first_hop_fees(&blinded_paths, network_graph);
+    let fee_limit = None;
 
     // Construct payment parameters, which are amount-agnostic.
     let previously_failed_channels = Vec::new();
@@ -2332,6 +2340,7 @@ where
         &routing_context,
         amount,
         first_hop_fee_policy,
+        fee_limit,
         lightning_balance.max_sendable,
     )
     .await?;
@@ -2342,6 +2351,7 @@ where
         &routing_context,
         amount,
         first_hop_fee_policy,
+        fee_limit,
     )
     .await?;
 
@@ -2567,6 +2577,7 @@ mod validate {
         routing_context: &RoutingContext,
         amount: Amount,
         first_hop_fee_policy: FirstHopFeePolicy,
+        fee_limit: Option<Amount>,
         max_sendable: Amount,
     ) -> anyhow::Result<()> {
         if amount <= max_sendable {
@@ -2585,6 +2596,7 @@ mod validate {
             routing_context,
             amount,
             first_hop_fee_policy,
+            fee_limit,
         )
         .await
         .inspect_err(|e| warn!("Couldn't compute max flow: {e:#}"))
@@ -2615,9 +2627,14 @@ mod validate {
         routing_context: &RoutingContext,
         amount: Amount,
         first_hop_fee_policy: FirstHopFeePolicy,
+        fee_limit: Option<Amount>,
     ) -> anyhow::Result<ValidatedRoute> {
-        let route_result =
-            routing_context.find_route(router, amount, first_hop_fee_policy);
+        let route_result = routing_context.find_route(
+            router,
+            amount,
+            first_hop_fee_policy,
+            fee_limit,
+        );
         let (route, first_hop_fee) = match route_result {
             Ok(routing_result) =>
                 (routing_result.route, routing_result.first_hop_fee),
@@ -2634,11 +2651,19 @@ mod validate {
                     routing_context,
                     amount,
                     first_hop_fee_policy,
+                    fee_limit,
                 )
                 .await;
 
-                let error = match max_flow_result {
-                    Ok(max_flow) => {
+                let error = match (max_flow_result, fee_limit) {
+                    (Ok(max_flow), Some(fee_limit)) => anyhow!(
+                        "Tried to pay {amount} sats. The maximum amount that \
+                         you can route to this recipient within your fee \
+                         limit ({fee_limit} sats) is {max_flow} sats. \
+                         Consider raising your fee limit or sending a smaller \
+                         amount.",
+                    ),
+                    (Ok(max_flow), None) => {
                         // TODO(max): We should also calculate the max flow from
                         // the *LSP*, so we can tell whether (1) `max_flow` is
                         // limited by the user's balance or (2) there simply
@@ -2657,7 +2682,11 @@ mod validate {
                              sending a smaller amount.",
                         )
                     }
-                    Err(e) => anyhow!(
+                    (Err(e), Some(fee_limit)) => anyhow!(
+                        "Couldn't route to this recipient with any amount \
+                         within your fee limit ({fee_limit} sats): {e:#}"
+                    ),
+                    (Err(e), None) => anyhow!(
                         "Couldn't route to this recipient with any amount: {e:#}"
                     ),
                 };
