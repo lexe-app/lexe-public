@@ -52,18 +52,14 @@ pub const MAX_PAYMENT_NOTE_BYTES: usize = 512;
 ///    old version that may contain vulnerabilities.
 pub const RELEASE_WINDOW_SIZE: usize = 2;
 
-/// A routing fee limit proportional to the principal paid, in addition to
-/// [`ROUTING_FEE_LIMIT_BASE_MSAT`]. Helps prevent a payer from paying
-/// astronomical routing fees.
-///
-/// Limit does not apply to the first hop fee.
-pub const ROUTING_FEE_LIMIT_PROP: Ppm = ppm!(1%);
+/// Proportional part of the default routing fee limit, in addition to
+/// [`DEFAULT_ROUTING_FEE_LIMIT_BASE_MSAT`]. Does not apply to the first hop
+/// fee.
+pub const DEFAULT_ROUTING_FEE_LIMIT_PROP: Ppm = ppm!(1%);
 
-/// A base routing fee limit, in addition to [`ROUTING_FEE_LIMIT_PROP`]. Helps
-/// prevent a payer from paying astronomical routing fees.
-///
-/// Limit does not apply to the first hop fee.
-pub const ROUTING_FEE_LIMIT_BASE_MSAT: u32 = 1000 * 100;
+/// Base part of the default routing fee limit, in addition to
+/// [`DEFAULT_ROUTING_FEE_LIMIT_PROP`]. Does not apply to the first hop fee.
+pub const DEFAULT_ROUTING_FEE_LIMIT_BASE_MSAT: u32 = 1000 * 100;
 
 // --- Channels and liquidity --- //
 

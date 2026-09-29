@@ -15,7 +15,9 @@ use lexe_api::{
 };
 use lexe_common::{
     api::user::{NodePk, Scid},
-    constants::{ROUTING_FEE_LIMIT_BASE_MSAT, ROUTING_FEE_LIMIT_PROP},
+    constants::{
+        DEFAULT_ROUTING_FEE_LIMIT_BASE_MSAT, DEFAULT_ROUTING_FEE_LIMIT_PROP,
+    },
     ln::{amount::Amount, fees::FirstHopFeePolicy},
     rng::SysRngDerefHack,
     time::DisplayMs,
@@ -643,7 +645,8 @@ impl RoutingContext {
         first_hop_fee_policy: FirstHopFeePolicy,
     ) -> anyhow::Result<RoutingResult> {
         let amount_msat = amount.msat();
-        let routing_fee_limit_msat = helpers::routing_fee_limit(amount).msat();
+        let routing_fee_limit_msat =
+            helpers::default_routing_fee_limit(amount).msat();
         let route_params = RouteParameters {
             payment_params: self.payment_params.clone(),
             final_value_msat: amount_msat,
@@ -723,7 +726,7 @@ impl RoutingContext {
     ) -> RouteParametersConfig {
         RouteParametersConfig {
             max_total_routing_fee_msat: Some(
-                helpers::routing_fee_limit(payment_amount).msat(),
+                helpers::default_routing_fee_limit(payment_amount).msat(),
             ),
             max_total_cltv_expiry_delta: self
                 .payment_params
@@ -1041,14 +1044,15 @@ pub async fn compute_max_flow_to_recipient(
 mod helpers {
     use super::*;
 
-    /// The routing fee limit for a payment of `amount`.
+    /// The default routing fee limit for a payment of `amount`.
     //
     // NOTE: Only real routing fees count toward the limit. LDK's scorer
     // penalties affect which path gets picked, but not whether a path is
     // eligible.
-    pub fn routing_fee_limit(amount: Amount) -> Amount {
-        let base = Amount::from_msat(u64::from(ROUTING_FEE_LIMIT_BASE_MSAT));
-        base + ROUTING_FEE_LIMIT_PROP * amount
+    pub(super) fn default_routing_fee_limit(amount: Amount) -> Amount {
+        let base =
+            Amount::from_msat(u64::from(DEFAULT_ROUTING_FEE_LIMIT_BASE_MSAT));
+        base + DEFAULT_ROUTING_FEE_LIMIT_PROP * amount
     }
 
     /// Assigns a first hop fee to each path in `route`, proportional to the
