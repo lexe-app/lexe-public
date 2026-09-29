@@ -52,6 +52,7 @@ pub struct LdkRouteValues {
 ///   signature. Payees can reuse a payment hash across invoices, so the payment
 ///   hash alone isn't enough.
 /// - the partner fee params added to the first hop in the [`Route`]
+/// - the fee limit the [`Route`] was found under
 //
 // Amounts are msat `u64`s, since `Amount` serialization is not injective:
 // see `test::equal_amounts_can_serialize_differently`.
@@ -63,6 +64,7 @@ pub struct LdkRouteAad {
     pub partner_pk: Option<UserPk>,
     pub partner_prop_fee: Option<Ppm>,
     pub partner_base_fee_msat: Option<u64>,
+    pub fee_limit_msat: Option<u64>,
 }
 
 impl LdkRouteContinuation {

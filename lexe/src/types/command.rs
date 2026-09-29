@@ -503,6 +503,7 @@ impl TryFrom<PayInvoiceRequest> for command::PayInvoiceRequest {
             metadata: req.metadata,
             // The SDK returns the finalized payment, so let the node wait
             wait_timeout: Some(pay::CLIENT_WAIT),
+            fee_limit: None,
         })
     }
 }
@@ -624,6 +625,7 @@ impl PayOfferRequest {
             metadata,
             // The SDK returns the finalized payment, so let the node wait
             wait_timeout: Some(pay::CLIENT_WAIT),
+            fee_limit: None,
         })
     }
 }
@@ -696,6 +698,7 @@ impl TryFrom<PayOnchainRequest> for command::PayOnchainRequest {
                 .transpose()
                 .context("Invalid personal note")?,
             metadata: req.metadata,
+            fee_limit: None,
         })
     }
 }
@@ -719,6 +722,7 @@ impl From<PayOnchainPreflightRequest> for command::PayOnchainPreflightRequest {
             client_payment_id: req.client_payment_id,
             address: req.address,
             amount: req.amount,
+            fee_limit: None,
         }
     }
 }

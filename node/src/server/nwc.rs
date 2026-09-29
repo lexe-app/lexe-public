@@ -405,6 +405,7 @@ async fn pay_invoice(
         wait_timeout: Some(
             wait_deadline.saturating_duration_since(Instant::now()),
         ),
+        fee_limit: None,
     };
     let user_exists_fn = state.user_cache.user_exists_fn();
     let caller = PayCaller::UserNode {

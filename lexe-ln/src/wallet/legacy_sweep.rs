@@ -177,6 +177,7 @@ async fn sync_and_sweep<
         )
         .ok(),
         metadata: None,
+        fee_limit: None,
     };
     let client_pk = None;
     let oswm =

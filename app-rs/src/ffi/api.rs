@@ -484,6 +484,7 @@ impl TryFrom<PayOnchainRequest> for PayOnchainRequestRs {
             priority: req.priority.into(),
             personal_note: req.personal_note.map(validate_note).transpose()?,
             metadata: None,
+            fee_limit: None,
         })
     }
 }
@@ -533,6 +534,7 @@ impl TryFrom<PayOnchainPreflightRequest> for PayOnchainPreflightRequestRs {
             )),
             address,
             amount,
+            fee_limit: None,
         })
     }
 }
@@ -670,6 +672,7 @@ impl TryFrom<PayInvoiceRequest> for PayInvoiceRequestRs {
             metadata: None,
             // The app shows the pending payment right away
             wait_timeout: None,
+            fee_limit: None,
         })
     }
 }
@@ -732,6 +735,7 @@ impl TryFrom<PayInvoicePreflightRequest> for PayInvoicePreflightRequestRs {
             partner_pk: None,
             partner_prop_fee: None,
             partner_base_fee: None,
+            fee_limit: None,
         })
     }
 }
@@ -826,6 +830,7 @@ impl TryFrom<PayOfferPreflightRequest> for PayOfferPreflightRequestRs {
                 .context("Failed to parse offer")?,
             amount: Amount::try_from_sats_u64(value.amount_sats)?,
             payer_note: value.payer_note.map(validate_note).transpose()?,
+            fee_limit: None,
         })
     }
 }
@@ -885,6 +890,7 @@ impl TryFrom<PayOfferRequest> for PayOfferRequestRs {
             metadata: None,
             // The app shows the pending payment right away
             wait_timeout: None,
+            fee_limit: None,
         })
     }
 }

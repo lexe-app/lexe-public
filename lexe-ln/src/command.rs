@@ -1018,6 +1018,7 @@ pub struct PayInvoiceRequestInner {
     pub partner_base_fee: Option<Amount>,
     pub metadata: Option<OpaqueMetadata>,
     pub wait_timeout: Option<Duration>,
+    pub fee_limit: Option<Amount>,
 }
 
 impl From<PayInvoiceRequest> for PayInvoiceRequestInner {
@@ -1034,6 +1035,7 @@ impl From<PayInvoiceRequest> for PayInvoiceRequestInner {
             partner_base_fee,
             metadata,
             wait_timeout,
+            fee_limit,
         } = req;
         Self {
             invoice,
@@ -1046,6 +1048,7 @@ impl From<PayInvoiceRequest> for PayInvoiceRequestInner {
             partner_base_fee,
             metadata,
             wait_timeout,
+            fee_limit,
         }
     }
 }
@@ -1125,6 +1128,7 @@ where
         ldk_route,
         first_hop_fee,
         first_hop_fee_policy,
+        fee_limit,
     ) = match preflighted {
         PreflightedPayInvoice::Exists { oipwm } => {
             let created_at =
@@ -1138,15 +1142,16 @@ where
             lx_route: _,
             first_hop_fee,
             first_hop_fee_policy,
+            fee_limit,
         } => (
             oipwm,
             intended_amount,
             ldk_route,
             first_hop_fee,
             first_hop_fee_policy,
+            fee_limit,
         ),
     };
-    let fee_limit = None;
     let id = oipwm.payment.id();
 
     // Extract invoice for retry state. For outbound invoice payments, the
@@ -1304,6 +1309,7 @@ where
         partner_base_fee: req.partner_base_fee,
         metadata: None,
         wait_timeout: None,
+        fee_limit: req.fee_limit,
     };
     let ldk_route = None;
     let preflighted = pay_invoice_preflight_inner(
@@ -1520,6 +1526,7 @@ where
         blinded_paths,
         first_hop_fee,
         first_hop_fee_policy,
+        fee_limit,
     ) = match preflighted {
         PreflightedPayOffer::Exists { oopwm } => {
             let created_at =
@@ -1534,6 +1541,7 @@ where
             blinded_paths,
             first_hop_fee,
             first_hop_fee_policy,
+            fee_limit,
         } => (
             oopwm,
             intended_amount,
@@ -1541,9 +1549,9 @@ where
             blinded_paths,
             first_hop_fee,
             first_hop_fee_policy,
+            fee_limit,
         ),
     };
-    let fee_limit = None;
     let id = oopwm.payment.id();
     let invoice = oopwm
         .metadata
@@ -1647,6 +1655,7 @@ where
         offer: req.offer,
         amount: req.amount,
         payer_note: req.payer_note,
+        fee_limit: req.fee_limit,
         invoice: None,
         ldk_route: None,
 
@@ -1683,6 +1692,7 @@ where
             blinded_paths: _,
             first_hop_fee,
             first_hop_fee_policy: _,
+            fee_limit: _,
         } => {
             let amount = oopwm.payment.amount;
             let fees = oopwm.payment.total_fees();
@@ -1852,6 +1862,8 @@ enum PreflightedPayInvoice {
         first_hop_fee: Amount,
         /// The policy used to derive `first_hop_fee`.
         first_hop_fee_policy: FirstHopFeePolicy,
+        /// The caller's bound on the total fees, if any.
+        fee_limit: Option<Amount>,
     },
     /// This invoice payment attempt already exists (possibly paid).
     Exists {
@@ -1929,7 +1941,7 @@ where
             invoice.payee_node_pk(),
         )
         .await?;
-    let fee_limit = None;
+    let fee_limit = req.fee_limit;
 
     // Reuse the caller's precomputed route if supplied.
     if let Some(LdkRouteValues {
@@ -1963,6 +1975,7 @@ where
             lx_route,
             first_hop_fee,
             first_hop_fee_policy,
+            fee_limit,
         });
     }
 
@@ -2063,6 +2076,7 @@ where
         lx_route,
         first_hop_fee,
         first_hop_fee_policy,
+        fee_limit,
     })
 }
 
@@ -2087,6 +2101,8 @@ enum PreflightedPayOffer {
         first_hop_fee: Amount,
         /// The policy used to derive `first_hop_fee`.
         first_hop_fee_policy: FirstHopFeePolicy,
+        /// The caller's bound on the total fees, if any.
+        fee_limit: Option<Amount>,
     },
     /// This offer payment attempt already exists (possibly paid).
     Exists {
@@ -2140,6 +2156,7 @@ impl PreflightedPayOffer {
             blinded_paths,
             first_hop_fee,
             first_hop_fee_policy,
+            fee_limit: req.fee_limit,
         })
     }
 }
@@ -2316,7 +2333,7 @@ where
 
     let first_hop_fee_policy =
         caller.offer_first_hop_fees(&blinded_paths, network_graph);
-    let fee_limit = None;
+    let fee_limit = req.fee_limit;
 
     // Construct payment parameters, which are amount-agnostic.
     let previously_failed_channels = Vec::new();

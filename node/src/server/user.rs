@@ -458,6 +458,7 @@ pub(super) async fn pay_invoice(
         partner_pk: req.partner_pk,
         partner_prop_fee: req.partner_prop_fee,
         partner_base_fee_msat: req.partner_base_fee.map(|fee| fee.msat()),
+        fee_limit_msat: req.fee_limit.map(|fee| fee.msat()),
     };
     let ldk_route = req
         .ldk_route
@@ -502,6 +503,7 @@ pub(super) async fn pay_invoice_preflight(
         partner_pk: req.partner_pk,
         partner_prop_fee: req.partner_prop_fee,
         partner_base_fee_msat: req.partner_base_fee.map(|fee| fee.msat()),
+        fee_limit_msat: req.fee_limit.map(|fee| fee.msat()),
     };
     let user_exists_fn = state.user_cache.user_exists_fn();
     let caller = PayCaller::UserNode {
@@ -564,6 +566,7 @@ pub(super) async fn pay_offer(
                 partner_pk: None,
                 partner_prop_fee: None,
                 partner_base_fee_msat: None,
+                fee_limit_msat: req.fee_limit.map(|fee| fee.msat()),
             };
             continuation
                 .as_route_and_validate(&state.continuation_mac_key, &aad)
@@ -600,6 +603,7 @@ pub(super) async fn pay_offer_preflight(
     LxJson(req): LxJson<PayOfferPreflightRequest>,
 ) -> Result<LxJson<PayOfferPreflightResponse>, NodeApiError> {
     let amount_msat = req.amount.msat();
+    let fee_limit_msat = req.fee_limit.map(|fee| fee.msat());
     let user_exists_fn = state.user_cache.user_exists_fn();
     let caller = PayCaller::UserNode {
         lsp_info: &state.lsp_info,
@@ -626,6 +630,7 @@ pub(super) async fn pay_offer_preflight(
         partner_pk: None,
         partner_prop_fee: None,
         partner_base_fee_msat: None,
+        fee_limit_msat,
     };
     Ok(LxJson(PayOfferPreflightResponse {
         amount: preflight.amount,

@@ -672,6 +672,12 @@ pub struct PayInvoiceRequest {
     // compat: Added in node-v0.10.10
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub wait_timeout: Option<Duration>,
+    /// An absolute bound on the total fees for this payment, as reported in
+    /// the payment's `fees`. Overrides the default fee limit in either
+    /// direction.
+    // compat: Added in node-v0.10.11
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub fee_limit: Option<Amount>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -710,6 +716,12 @@ pub struct PayInvoicePreflightRequest {
     // Added in `node-v0.10.6`
     #[serde(skip_serializing_if = "Option::is_none")]
     pub partner_base_fee: Option<Amount>,
+    /// An absolute bound on the total fees for this payment, as reported in
+    /// the payment's `fees`. Overrides the default fee limit in either
+    /// direction.
+    // compat: Added in node-v0.10.11
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub fee_limit: Option<Amount>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -813,6 +825,12 @@ pub struct PayOfferPreflightRequest {
     // compat: Added in node-v0.10.11
     #[serde(skip_serializing_if = "Option::is_none")]
     pub payer_note: Option<BoundedString>,
+    /// An absolute bound on the total fees for this payment, as reported in
+    /// the payment's `fees`. Overrides the default fee limit in either
+    /// direction.
+    // compat: Added in node-v0.10.11
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub fee_limit: Option<Amount>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -905,6 +923,12 @@ pub struct PayOfferRequest {
     // compat: Added in node-v0.10.10
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub wait_timeout: Option<Duration>,
+    /// An absolute bound on the total fees for this payment, as reported in
+    /// the payment's `fees`. Overrides the default fee limit in either
+    /// direction.
+    // compat: Added in node-v0.10.11
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub fee_limit: Option<Amount>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -1106,6 +1130,10 @@ pub struct PayOnchainRequest {
     // compat: Added in node-v0.10.10
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub metadata: Option<OpaqueMetadata>,
+    /// An absolute bound on the on-chain fee for this payment.
+    // compat: Added in node-v0.10.11
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub fee_limit: Option<Amount>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -1138,6 +1166,12 @@ pub struct PayOnchainPreflightRequest {
     pub address: bitcoin::Address<NetworkUnchecked>,
     /// How much Bitcoin we want to send.
     pub amount: Amount,
+    /// An absolute bound on the on-chain fee for this payment. Preflight fails
+    /// if the normal or background fee estimate exceeds the limit, while a
+    /// high estimate over the limit is omitted.
+    // compat: Added in node-v0.10.11
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub fee_limit: Option<Amount>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -1329,11 +1363,15 @@ mod arbitrary_impl {
                 any::<Option<ClientPaymentId>>(),
                 arbitrary::any_mainnet_addr_unchecked(),
                 any::<Amount>(),
+                any::<Option<Amount>>(),
             )
-                .prop_map(|(client_payment_id, address, amount)| Self {
-                    client_payment_id,
-                    address,
-                    amount,
+                .prop_map(|(client_payment_id, address, amount, fee_limit)| {
+                    Self {
+                        client_payment_id,
+                        address,
+                        amount,
+                        fee_limit,
+                    }
                 })
                 .boxed()
         }

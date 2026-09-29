@@ -1664,6 +1664,7 @@ impl LexeWallet {
             partner_base_fee: req.partner_base_fee,
             metadata: req.metadata,
             wait_timeout: Some(pay::CLIENT_WAIT),
+            fee_limit: None,
         };
         let invoice_resp = self
             .node_client

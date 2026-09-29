@@ -1437,7 +1437,7 @@ impl OnchainWallet {
         network: Network,
         client_pk: Option<ClientPk>,
     ) -> anyhow::Result<PaymentWithMetadata<OnchainSendV2>> {
-        let fee_limit = None;
+        let fee_limit = req.fee_limit;
 
         let (tx, onchain_fee) = {
             let mut locked_wallet = self.write();
@@ -1542,7 +1542,7 @@ impl OnchainWallet {
             self.fee_estimates.conf_prio_to_feerate(normal_prio);
         let background_feerate =
             self.fee_estimates.conf_prio_to_feerate(background_prio);
-        let fee_limit = None;
+        let fee_limit = req.fee_limit;
 
         let mut locked_wallet = self.write();
 
@@ -2533,6 +2533,7 @@ mod test {
                 priority: ConfirmationPriority::Normal,
                 personal_note: None,
                 metadata: None,
+                fee_limit: None,
             };
             let client_pk = None;
             let oswm = self
@@ -2981,6 +2982,7 @@ mod test {
                 client_payment_id: None,
                 address: address.clone(),
                 amount: sat!(12_345),
+                fee_limit: None,
             };
             let fee = h.wallet.pay_onchain_preflight(req, h.network).unwrap();
             assert_eq!(fee.high.map(|x| x.amount.sats_u64()), Some(382));
@@ -3008,6 +3010,7 @@ mod test {
                 client_payment_id: None,
                 address: address.clone(),
                 amount: sat!(12_345),
+                fee_limit: None,
             };
             let fee = h.wallet.pay_onchain_preflight(req, h.network).unwrap();
             assert_eq!(fee.high.map(|x| x.amount.sats_u64()), Some(552));
@@ -3052,6 +3055,7 @@ mod test {
             priority: ConfirmationPriority::Normal,
             personal_note: None,
             metadata: None,
+            fee_limit: None,
         };
         let client_pk = None;
         let oswm = h
@@ -3696,6 +3700,7 @@ mod test {
             priority: ConfirmationPriority::Normal,
             personal_note: None,
             metadata: None,
+            fee_limit: None,
         }
     }
 
@@ -3881,6 +3886,7 @@ mod test {
             client_payment_id: None,
             address: address3p(),
             amount,
+            fee_limit: None,
         };
         let preflight = h
             .wallet
@@ -3904,6 +3910,7 @@ mod test {
                 client_payment_id: None,
                 address: address3p(),
                 amount: sat!(25_000),
+                fee_limit: None,
             };
             h.wallet.pay_onchain_preflight(req, h.network).unwrap();
         });
@@ -3911,6 +3918,37 @@ mod test {
         h.assert_no_persists_in(|h| {
             h.wallet.preflight_channel_funding_tx(sat!(25_000)).unwrap();
         });
+    }
+
+    /// A send rejected by its `fee_limit` leaves its change address unused.
+    #[test]
+    fn fee_limit_rejection_frees_change_address() {
+        let h = Harness::new(777000777);
+        h.ww().fund(External, sat!(40_000));
+        let amount = sat!(30_000);
+        let next_change_idx = h.wr().next_derivation_index(Internal);
+
+        let limited_req = PayOnchainRequest {
+            fee_limit: Some(sat!(1)),
+            ..pay_onchain_req(amount)
+        };
+        h.wallet
+            .create_onchain_send(limited_req, h.network, None)
+            .unwrap_err();
+
+        let req = pay_onchain_req(amount);
+        let oswm = h.wallet.create_onchain_send(req, h.network, None).unwrap();
+        let change = oswm
+            .payment
+            .tx
+            .output
+            .iter()
+            .find(|output| output.script_pubkey != spk3p())
+            .expect("Send should have change");
+        assert_eq!(
+            h.wr().derivation_of_spk(change.script_pubkey.clone()),
+            Some((Internal, next_change_idx)),
+        );
     }
 
     /// `single_use_sync_predicate`'s aging out, via the real spend path.

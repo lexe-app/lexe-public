@@ -141,6 +141,7 @@ impl OnchainSendV2 {
             priority,
             personal_note,
             metadata,
+            fee_limit: _,
         } = req;
         let personal_note = personal_note.map(BoundedString::into_inner);
 
