@@ -38,6 +38,9 @@ use serde::Deserialize;
 
 use crate::{nwc, server::RouterState};
 
+/// `LxColors.moneyGoUp`
+const NODE_COLOR: &str = "14b87d";
+
 /// Handle an NWC request by routing to the appropriate command handler.
 pub(super) async fn handle_nwc_request(
     state: &RouterState,
@@ -82,8 +85,8 @@ async fn handle_get_info(state: &RouterState) -> anyhow::Result<GetInfoResult> {
     };
 
     Ok(GetInfoResult {
-        alias: format!("lexe-{}", &state.user_pk.to_string()[..8]),
-        color: "000000".to_string(),
+        alias: format!("lexe-{}", state.user_pk.short()),
+        color: NODE_COLOR.to_owned(),
         pubkey: state.node_pk,
         network: network.to_string(),
         block_height: best_block.height,
