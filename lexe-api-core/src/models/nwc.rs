@@ -203,8 +203,11 @@ pub mod nip47 {
     #[cfg(any(test, feature = "test-utils"))]
     use proptest_derive::Arbitrary;
     use serde::{Deserialize, Serialize};
+    use serde_json::value::RawValue;
     use serde_with::{DeserializeFromStr, SerializeDisplay};
 
+    #[cfg(doc)]
+    use crate::types::Empty;
     use crate::types::{
         invoice::{DescriptionHash, Invoice},
         payments::PaymentHash,
@@ -330,18 +333,27 @@ pub mod nip47 {
         pub expiry_secs: Option<u32>,
     }
 
-    /// NWC request payload (decrypted).
-    #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-    #[cfg_attr(any(test, feature = "test-utils"), derive(Arbitrary))]
-    pub struct NwcRequestPayload {
+    /// Decrypted NWC request payload. `params` are unparsed.
+    #[derive(Deserialize)]
+    pub struct NwcRequestPayload<'a> {
         pub method: NwcMethod,
-        /// Some clients omit `params` for methods that take none.
-        #[serde(default)]
-        #[cfg_attr(
-            any(test, feature = "test-utils"),
-            proptest(strategy = "arbitrary::any_json_value()")
-        )]
-        pub params: serde_json::Value,
+
+        /// Some clients omit `params` for e.g. `get_info`.
+        #[serde(borrow)]
+        params: Option<&'a RawValue>,
+    }
+
+    impl<'a> NwcRequestPayload<'a> {
+        /// Parse the params as `P`.
+        ///
+        /// Use [`Empty`] instead of `()` for methods that don't take
+        /// parameters.
+        pub fn params<P: Deserialize<'a>>(
+            &self,
+        ) -> Result<P, serde_json::Error> {
+            let json = self.params.map(RawValue::get).unwrap_or("{}");
+            serde_json::from_str(json)
+        }
     }
 
     /// Result for `get_info` command.
@@ -505,6 +517,7 @@ mod test {
 
     use super::*;
     use crate::types::{
+        Empty,
         invoice::{DescriptionHash, Invoice},
         payments::PaymentHash,
     };
@@ -558,7 +571,6 @@ mod test {
     fn nip47_roundtrips() {
         use nip47::*;
         roundtrip::json_value_roundtrip_proptest::<MakeInvoiceParams>();
-        roundtrip::json_value_roundtrip_proptest::<NwcRequestPayload>();
         roundtrip::json_value_roundtrip_proptest::<GetInfoResult>();
         roundtrip::json_value_roundtrip_proptest::<MakeInvoiceResult>();
         roundtrip::json_value_roundtrip_proptest::<NwcResponsePayload>();
@@ -642,14 +654,30 @@ mod test {
         roundtrip::json_string_roundtrip_proptest::<NwcMethod>();
     }
 
+    #[test]
+    fn nwc_request_payload_params() {
+        use nip47::{MakeInvoiceParams, NwcMethod, NwcRequestPayload};
+        let json = r#"{"method":"make_invoice","params":{"amount":123}}"#;
+        let payload = serde_json::from_str::<NwcRequestPayload>(json).unwrap();
+        assert_eq!(payload.method, NwcMethod::MakeInvoice);
+        let params = payload.params::<MakeInvoiceParams>().unwrap();
+        assert_eq!(params.amount_msat, 123);
+        payload.params::<Empty>().unwrap();
+    }
+
     /// Requests we can't serve must still parse, so we can answer them.
     #[test]
     fn nwc_request_payload_lenient() {
         use nip47::{NwcMethod, NwcRequestPayload};
-        let json = r#"{"method":"get_balance"}"#;
-        let payload = serde_json::from_str::<NwcRequestPayload>(json).unwrap();
-        assert_eq!(payload.method, NwcMethod::GetBalance);
-        assert_eq!(payload.params, serde_json::Value::Null);
+        for json in [
+            r#"{"method":"get_balance"}"#,
+            r#"{"method":"get_balance","params":null}"#,
+        ] {
+            let payload =
+                serde_json::from_str::<NwcRequestPayload>(json).unwrap();
+            assert_eq!(payload.method, NwcMethod::GetBalance);
+            payload.params::<Empty>().unwrap();
+        }
 
         let json = r#"{"method":"make_hold_invoice","params":{}}"#;
         let payload = serde_json::from_str::<NwcRequestPayload>(json).unwrap();

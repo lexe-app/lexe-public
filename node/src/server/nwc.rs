@@ -34,7 +34,6 @@ use lexe_api::{
 use lexe_byte_array::ByteArray;
 use lexe_common::ln::{amount::Amount, network::Network};
 use lexe_ln::command::CreateInvoiceCaller;
-use serde::Deserialize;
 
 use crate::{nwc, server::RouterState};
 
@@ -44,7 +43,7 @@ const NODE_COLOR: &str = "14b87d";
 /// Handle an NWC request by routing to the appropriate command handler.
 pub(super) async fn handle_nwc_request(
     state: &RouterState,
-    request_payload: &NwcRequestPayload,
+    request_payload: &NwcRequestPayload<'_>,
 ) -> Result<serde_json::Value, NwcError> {
     match request_payload.method {
         NwcMethod::GetInfo => {
@@ -56,10 +55,10 @@ pub(super) async fn handle_nwc_request(
             Ok(value)
         }
         NwcMethod::MakeInvoice => {
-            let params =
-                MakeInvoiceParams::deserialize(&request_payload.params)
-                    .context("Invalid make_invoice params")
-                    .map_err(NwcError::other)?;
+            let params = request_payload
+                .params::<MakeInvoiceParams>()
+                .context("Invalid make_invoice params")
+                .map_err(NwcError::other)?;
             let result = handle_make_invoice(state, params)
                 .await
                 .map_err(NwcError::internal)?;

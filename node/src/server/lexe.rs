@@ -206,9 +206,10 @@ pub(super) async fn nwc_request(
     let decrypted_json = nwc_client
         .decrypt_request(encryption, &req_event.content)
         .map_err(NodeApiError::command)?;
-    let req_payload: NwcRequestPayload = serde_json::from_str(&decrypted_json)
-        .context("Failed to parse NWC request")
-        .map_err(NodeApiError::command)?;
+    let req_payload =
+        serde_json::from_str::<NwcRequestPayload>(&decrypted_json)
+            .context("Failed to parse NWC request")
+            .map_err(NodeApiError::command)?;
 
     let res = match encryption {
         NwcEncryption::Nip04 => Err(NwcError {
