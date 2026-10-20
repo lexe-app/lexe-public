@@ -20,20 +20,22 @@
 //!
 //! [`NWC_REQUEST_MAX_CLOCK_SKEW`]: lexe_common::constants::NWC_REQUEST_MAX_CLOCK_SKEW
 
-use anyhow::Context;
 use lexe_api::{
     models::{
         command::CreateInvoiceRequest,
         nwc::nip47::{
             GetInfoResult, MakeInvoiceParams, MakeInvoiceResult, NwcError,
-            NwcMethod, NwcRequestPayload, NwcTransactionType,
+            NwcMethod, NwcRequestPayload, NwcResponsePayload,
+            NwcTransactionType,
         },
     },
-    types::payments::PaymentKind,
+    types::{Empty, payments::PaymentKind},
 };
 use lexe_byte_array::ByteArray;
 use lexe_common::ln::{amount::Amount, network::Network};
 use lexe_ln::command::CreateInvoiceCaller;
+use serde::{Deserialize, Serialize};
+use tracing::warn;
 
 use crate::{nwc, server::RouterState};
 
@@ -41,37 +43,69 @@ use crate::{nwc, server::RouterState};
 const NODE_COLOR: &str = "14b87d";
 
 /// Handle an NWC request by routing to the appropriate command handler.
+/// Returns the serialized [`NwcResponsePayload`].
 pub(super) async fn handle_nwc_request(
     state: &RouterState,
-    request_payload: &NwcRequestPayload<'_>,
-) -> Result<serde_json::Value, NwcError> {
-    match request_payload.method {
-        NwcMethod::GetInfo => {
-            let result =
-                handle_get_info(state).await.map_err(NwcError::internal)?;
-            let value = serde_json::to_value(result)
-                .context("Failed to serialize get_info result")
-                .map_err(NwcError::internal)?;
-            Ok(value)
+    req: &NwcRequestPayload<'_>,
+) -> String {
+    match req.method {
+        NwcMethod::GetInfo => call(req, |p| get_info(state, p)).await,
+        NwcMethod::MakeInvoice => call(req, |p| make_invoice(state, p)).await,
+        _ => {
+            let error = NwcError::not_implemented("Method not implemented");
+            error_json(&req.method, error)
         }
-        NwcMethod::MakeInvoice => {
-            let params = request_payload
-                .params::<MakeInvoiceParams>()
-                .context("Invalid make_invoice params")
-                .map_err(NwcError::other)?;
-            let result = handle_make_invoice(state, params)
-                .await
-                .map_err(NwcError::internal)?;
-            let value = serde_json::to_value(result)
-                .context("Failed to serialize make_invoice result")
-                .map_err(NwcError::internal)?;
-            Ok(value)
-        }
-        _ => Err(NwcError::not_implemented("Method not implemented")),
     }
 }
 
-async fn handle_get_info(state: &RouterState) -> anyhow::Result<GetInfoResult> {
+/// Call one NWC method. Parse the params, run `f`, return the serialized
+/// [`NwcResponsePayload<R>`] as a string.
+async fn call<'a, P, R, F, Fut>(req: &NwcRequestPayload<'a>, f: F) -> String
+where
+    P: Deserialize<'a>,
+    R: Serialize,
+    F: FnOnce(P) -> Fut,
+    Fut: Future<Output = anyhow::Result<R>>,
+{
+    let method = &req.method;
+    let result = match req.params::<P>() {
+        Ok(params) => f(params).await.map_err(NwcError::internal),
+        Err(err) =>
+            Err(NwcError::other(format!("Invalid {method} params: {err}"))),
+    };
+    response_json(method, result)
+}
+
+/// Serialize the error [`NwcResponsePayload`] to a `method` request.
+pub(super) fn error_json(method: &NwcMethod, error: NwcError) -> String {
+    response_json::<()>(method, Err(error))
+}
+
+/// Serialize the [`NwcResponsePayload`] to a `method` request.
+fn response_json<R: Serialize>(
+    method: &NwcMethod,
+    result: Result<R, NwcError>,
+) -> String {
+    let (result, error) = match result {
+        Ok(result) => (Some(result), None),
+        Err(error) => {
+            warn!("NWC {method} request failed: {error:?}");
+            (None, Some(error))
+        }
+    };
+    let payload = NwcResponsePayload {
+        result_type: method.clone(),
+        result,
+        error,
+    };
+    serde_json::to_string(&payload)
+        .expect("NwcResponsePayload serialization cannot fail")
+}
+
+async fn get_info(
+    state: &RouterState,
+    _: Empty,
+) -> anyhow::Result<GetInfoResult> {
     let best_block = state.channel_manager.current_best_block();
 
     // NIP-47 only supports mainnet, regtest, testnet, and signet.
@@ -94,7 +128,7 @@ async fn handle_get_info(state: &RouterState) -> anyhow::Result<GetInfoResult> {
     })
 }
 
-async fn handle_make_invoice(
+async fn make_invoice(
     state: &RouterState,
     params: MakeInvoiceParams,
 ) -> anyhow::Result<MakeInvoiceResult> {

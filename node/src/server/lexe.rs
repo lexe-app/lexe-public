@@ -10,9 +10,7 @@ use lexe_api::{
             CreateInvoiceRequest, CreateInvoiceResponse,
             NodeCheckAddressRequest, NodeCheckAddressResponse, ResyncRequest,
         },
-        nwc::nip47::{
-            NwcError, NwcErrorCode, NwcRequestPayload, NwcResponsePayload,
-        },
+        nwc::nip47::{NwcError, NwcErrorCode, NwcRequestPayload},
     },
     server::{LxBytes, LxJson, extract::LxQuery},
     types::{Empty, payments::PaymentId},
@@ -211,33 +209,17 @@ pub(super) async fn nwc_request(
             .context("Failed to parse NWC request")
             .map_err(NodeApiError::command)?;
 
-    let res = match encryption {
-        NwcEncryption::Nip04 => Err(NwcError {
-            code: NwcErrorCode::UnsupportedEncryption,
-            message: "NIP-04 is unsupported; use NIP-44".to_owned(),
-        }),
+    let resp_json = match encryption {
+        NwcEncryption::Nip04 => {
+            let error = NwcError {
+                code: NwcErrorCode::UnsupportedEncryption,
+                message: "NIP-04 is unsupported; use NIP-44".to_owned(),
+            };
+            server::nwc::error_json(&req_payload.method, error)
+        }
         NwcEncryption::Nip44 =>
             server::nwc::handle_nwc_request(&state, &req_payload).await,
     };
-
-    let resp_payload = match res {
-        Ok(value) => NwcResponsePayload {
-            result_type: req_payload.method,
-            result: Some(value),
-            error: None,
-        },
-        Err(error) => {
-            warn!("NWC request failed: {error:?}");
-            NwcResponsePayload {
-                result_type: req_payload.method,
-                result: None,
-                error: Some(error),
-            }
-        }
-    };
-
-    let resp_json = serde_json::to_string(&resp_payload)
-        .expect("NwcResponsePayload serialization cannot fail");
 
     let resp_content = nwc_client
         .encrypt_response(&mut rng, encryption, &resp_json)

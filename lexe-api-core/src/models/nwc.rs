@@ -489,16 +489,12 @@ pub mod nip47 {
     /// NWC response payload (to be encrypted).
     #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
     #[cfg_attr(any(test, feature = "test-utils"), derive(Arbitrary))]
-    pub struct NwcResponsePayload {
+    pub struct NwcResponsePayload<T> {
         pub result_type: NwcMethod,
+
         #[serde(skip_serializing_if = "Option::is_none")]
-        #[cfg_attr(
-            any(test, feature = "test-utils"),
-            proptest(
-                strategy = "arbitrary::any_option_json_value_skip_none()"
-            )
-        )]
-        pub result: Option<serde_json::Value>,
+        pub result: Option<T>,
+
         #[serde(skip_serializing_if = "Option::is_none")]
         pub error: Option<NwcError>,
     }
@@ -573,7 +569,9 @@ mod test {
         roundtrip::json_value_roundtrip_proptest::<MakeInvoiceParams>();
         roundtrip::json_value_roundtrip_proptest::<GetInfoResult>();
         roundtrip::json_value_roundtrip_proptest::<MakeInvoiceResult>();
-        roundtrip::json_value_roundtrip_proptest::<NwcResponsePayload>();
+        roundtrip::json_value_roundtrip_proptest::<
+            NwcResponsePayload<MakeInvoiceResult>,
+        >();
     }
 
     /// Pin our NIP-47 field names and encodings to the spec's.
