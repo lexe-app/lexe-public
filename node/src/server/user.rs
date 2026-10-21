@@ -1068,6 +1068,12 @@ pub(super) async fn create_nwc_client(
     State(state): State<Arc<RouterState>>,
     LxJson(req): LxJson<CreateNwcClientRequest>,
 ) -> Result<LxJson<CreateNwcClientResponse>, NodeApiError> {
+    if req.methods.is_empty() {
+        return Err(NodeApiError::command(
+            "Must grant at least one NWC method",
+        ));
+    }
+
     auth.require_unlimited_budget(&state.payments_manager)
         .await
         .map_err(NodeApiError::from)?;
