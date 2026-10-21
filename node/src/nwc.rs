@@ -5,8 +5,12 @@ use std::{
 
 use anyhow::{Context, anyhow, ensure};
 use bitcoin::secp256k1;
-use lexe_api::models::nwc::{
-    DbNwcClient, DbNwcClientFields, NostrPk, NwcClientInfo, nip47::NwcMethod,
+use lexe_api::{
+    models::nwc::{
+        DbNwcClient, DbNwcClientFields, NostrPk, NwcClientInfo,
+        nip47::NwcMethod,
+    },
+    types::username::Username,
 };
 use lexe_byte_array::ByteArray;
 use lexe_common::{
@@ -220,11 +224,13 @@ impl NwcClient {
     ///
     /// Generates a random client keypair and derives the node's wallet keypair
     /// from it. Returns the client and the connection string, which contains
-    /// the client secret key needed by the NWC app.
+    /// the client secret key needed by the NWC app, and advertises the user's
+    /// HBA `username` as the `lud16` Lightning Address.
     pub(crate) fn new(
         rng: &mut impl Crng,
         nwc_master_key: &NwcMasterKey,
         deploy_env: DeployEnv,
+        username: &Username,
         label: String,
         now: TimestampMs,
     ) -> (Self, String) {
@@ -237,6 +243,7 @@ impl NwcClient {
             deploy_env,
             keys.wallet_nostr_pk(),
             client_nostr_keys.secret_key(),
+            username,
         );
 
         let info_event =
@@ -289,6 +296,7 @@ impl NwcClient {
         deploy_env: DeployEnv,
         wallet_nostr_pk: &NostrPk,
         client_nostr_sk: &nostr::SecretKey,
+        username: &Username,
     ) -> String {
         let mut uri = Uri {
             scheme: "nostr+walletconnect",
@@ -299,6 +307,7 @@ impl NwcClient {
         };
         uri.push_param("relay", relay_url(deploy_env));
         uri.push_param("secret", client_nostr_sk.to_secret_hex());
+        uri.push_param("lud16", username.lightning_address());
         uri.to_string()
     }
 
@@ -597,6 +606,10 @@ mod test {
         NwcMasterKey::from_root_seed(&RootSeed::from_u64(20261014))
     }
 
+    fn test_username() -> Username {
+        Username::parse("satoshi").unwrap()
+    }
+
     /// The value of the `key` param in `uri`.
     fn uri_param(uri: &Uri<'_>, key: &str) -> Option<String> {
         uri.params()
@@ -622,6 +635,7 @@ mod test {
             &mut rng,
             &nwc_master_key,
             DeployEnv::Dev,
+            &test_username(),
             "test".to_owned(),
             now,
         );
@@ -722,6 +736,7 @@ mod test {
             &mut rng,
             &nwc_master_key,
             DeployEnv::Dev,
+            &test_username(),
             "test".to_owned(),
             now,
         );
@@ -830,6 +845,7 @@ mod test {
             &mut rng,
             &test_nwc_master_key(),
             DeployEnv::Prod,
+            &test_username(),
             label.clone(),
             now,
         );
@@ -845,6 +861,7 @@ mod test {
             &mut rng,
             &test_nwc_master_key(),
             DeployEnv::Prod,
+            &test_username(),
             "test".to_string(),
             now,
         );
@@ -859,6 +876,8 @@ mod test {
         assert_eq!(uri.body, wallet_pk);
         let relay = uri_param(&uri, "relay");
         assert_eq!(relay.as_deref(), Some("wss://relay.lexe.app"));
+        let lud16 = uri_param(&uri, "lud16");
+        assert_eq!(lud16.as_deref(), Some("satoshi@lexe.app"));
 
         let client_keys = parse_client_keys(&conn_str);
         assert_eq!(
@@ -879,6 +898,7 @@ mod test {
             &mut rng,
             &nwc_master_key,
             DeployEnv::Prod,
+            &test_username(),
             label.clone(),
             now,
         );
@@ -928,6 +948,7 @@ mod test {
             &mut rng,
             &nwc_master_key,
             DeployEnv::Prod,
+            &test_username(),
             "test".to_owned(),
             now,
         );
@@ -969,6 +990,7 @@ mod test {
             &mut rng,
             &test_nwc_master_key(),
             DeployEnv::Prod,
+            &test_username(),
             "Original Label".to_string(),
             now,
         );
@@ -987,6 +1009,7 @@ mod test {
             &mut rng,
             &test_nwc_master_key(),
             DeployEnv::Prod,
+            &test_username(),
             "test".to_owned(),
             now,
         );
@@ -1048,6 +1071,7 @@ mod test {
             &mut rng,
             &test_nwc_master_key(),
             DeployEnv::Prod,
+            &test_username(),
             label.clone(),
             now,
         );
@@ -1072,6 +1096,7 @@ mod test {
             &mut rng,
             &nwc_master_key,
             DeployEnv::Prod,
+            &test_username(),
             label.clone(),
             now,
         );
@@ -1125,6 +1150,7 @@ mod test {
             &mut rng,
             &test_nwc_master_key(),
             DeployEnv::Prod,
+            &test_username(),
             "Test Wallet".to_string(),
             now,
         );

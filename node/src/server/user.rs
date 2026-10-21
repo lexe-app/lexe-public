@@ -1070,12 +1070,16 @@ pub(super) async fn create_nwc_client(
         .await
         .map_err(NodeApiError::from)?;
 
+    let LxJson(hba) = get_human_bitcoin_address(State(state.clone())).await?;
+    let username = hba.hba.hba.username;
+
     let mut rng = SysRng::new();
     let now = TimestampMs::now();
     let (nwc_client, connection_string) = NwcClient::new(
         &mut rng,
         state.persister.nwc_master_key(),
         state.deploy_env,
+        &username,
         req.label,
         now,
     );
