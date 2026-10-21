@@ -24,7 +24,7 @@ use lexe_api::{
     models::{
         command::CreateInvoiceRequest,
         nwc::nip47::{
-            GetInfoResult, MakeInvoiceParams, MakeInvoiceResult, NwcError,
+            GetInfoResponse, MakeInvoiceRequest, MakeInvoiceResponse, NwcError,
             NwcMethod, NwcRequestPayload, NwcResponsePayload,
             NwcTransactionType,
         },
@@ -105,7 +105,7 @@ fn response_json<R: Serialize>(
 async fn get_info(
     state: &RouterState,
     _: Empty,
-) -> anyhow::Result<GetInfoResult> {
+) -> anyhow::Result<GetInfoResponse> {
     let best_block = state.channel_manager.current_best_block();
 
     // NIP-47 only supports mainnet, regtest, testnet, and signet.
@@ -117,7 +117,7 @@ async fn get_info(
         Network::Signet => "signet",
     };
 
-    Ok(GetInfoResult {
+    Ok(GetInfoResponse {
         alias: format!("lexe-{}", state.user_pk.short()),
         color: NODE_COLOR.to_owned(),
         pubkey: state.node_pk,
@@ -130,11 +130,11 @@ async fn get_info(
 
 async fn make_invoice(
     state: &RouterState,
-    params: MakeInvoiceParams,
-) -> anyhow::Result<MakeInvoiceResult> {
-    let amount = Amount::from_msat(params.amount_msat);
+    req: MakeInvoiceRequest,
+) -> anyhow::Result<MakeInvoiceResponse> {
+    let amount = Amount::from_msat(req.amount_msat);
 
-    let expiry_secs = params.expiry_secs.unwrap_or(3600);
+    let expiry_secs = req.expiry_secs.unwrap_or(3600);
 
     // TODO(phlip9): NIP-47 allows both `description` and `description_hash`
     // (e.g. zap flows may send both), but `create_invoice` rejects the pair,
@@ -142,8 +142,8 @@ async fn make_invoice(
     let create_inv_req = CreateInvoiceRequest {
         expiration_secs: expiry_secs,
         amount: Some(amount),
-        description: params.description,
-        description_hash: params.description_hash.map(|h| h.to_array()),
+        description: req.description,
+        description_hash: req.description_hash.map(|h| h.to_array()),
         lud12_comment: None,
         personal_note: None,
         kind: PaymentKind::Invoice,
@@ -176,7 +176,7 @@ async fn make_invoice(
     .await?;
 
     let invoice = response.invoice;
-    Ok(MakeInvoiceResult {
+    Ok(MakeInvoiceResponse {
         transaction_type: NwcTransactionType::Incoming,
         description: invoice.description_str().map(str::to_owned),
         description_hash: invoice.description_hash(),

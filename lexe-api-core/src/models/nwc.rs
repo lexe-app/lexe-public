@@ -311,28 +311,6 @@ pub mod nip47 {
         }
     }
 
-    /// Parameters for `make_invoice` command.
-    #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-    #[cfg_attr(any(test, feature = "test-utils"), derive(Arbitrary))]
-    pub struct MakeInvoiceParams {
-        /// Amount in millisats.
-        #[serde(rename = "amount")]
-        pub amount_msat: u64,
-        /// Invoice description.
-        #[serde(skip_serializing_if = "Option::is_none")]
-        #[cfg_attr(
-            any(test, feature = "test-utils"),
-            proptest(strategy = "arbitrary::any_option_string()")
-        )]
-        pub description: Option<String>,
-        /// Invoice description hash.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        pub description_hash: Option<DescriptionHash>,
-        /// Invoice expiry in seconds.
-        #[serde(rename = "expiry", skip_serializing_if = "Option::is_none")]
-        pub expiry_secs: Option<u32>,
-    }
-
     /// Decrypted NWC request payload. `params` are unparsed.
     #[derive(Deserialize)]
     pub struct NwcRequestPayload<'a> {
@@ -356,10 +334,10 @@ pub mod nip47 {
         }
     }
 
-    /// Result for `get_info` command.
+    /// Response for the `get_info` method.
     #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
     #[cfg_attr(any(test, feature = "test-utils"), derive(Arbitrary))]
-    pub struct GetInfoResult {
+    pub struct GetInfoResponse {
         /// LN node alias (e.g., "lexe-abc12345").
         #[cfg_attr(
             any(test, feature = "test-utils"),
@@ -392,11 +370,33 @@ pub mod nip47 {
         pub methods: Vec<NwcMethod>,
     }
 
-    /// Result for `make_invoice` command: the NIP-47 transaction for the new
-    /// invoice.
+    /// Request for the `make_invoice` method.
     #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
     #[cfg_attr(any(test, feature = "test-utils"), derive(Arbitrary))]
-    pub struct MakeInvoiceResult {
+    pub struct MakeInvoiceRequest {
+        /// Amount in millisats.
+        #[serde(rename = "amount")]
+        pub amount_msat: u64,
+        /// Invoice description.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        #[cfg_attr(
+            any(test, feature = "test-utils"),
+            proptest(strategy = "arbitrary::any_option_string()")
+        )]
+        pub description: Option<String>,
+        /// Invoice description hash.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub description_hash: Option<DescriptionHash>,
+        /// Invoice expiry in seconds.
+        #[serde(rename = "expiry", skip_serializing_if = "Option::is_none")]
+        pub expiry_secs: Option<u32>,
+    }
+
+    /// Response for the `make_invoice` method: the NIP-47 transaction for the
+    /// new invoice.
+    #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+    #[cfg_attr(any(test, feature = "test-utils"), derive(Arbitrary))]
+    pub struct MakeInvoiceResponse {
         #[serde(rename = "type")]
         pub transaction_type: NwcTransactionType,
         pub invoice: Invoice,
@@ -566,11 +566,11 @@ mod test {
     #[test]
     fn nip47_roundtrips() {
         use nip47::*;
-        roundtrip::json_value_roundtrip_proptest::<MakeInvoiceParams>();
-        roundtrip::json_value_roundtrip_proptest::<GetInfoResult>();
-        roundtrip::json_value_roundtrip_proptest::<MakeInvoiceResult>();
+        roundtrip::json_value_roundtrip_proptest::<GetInfoResponse>();
+        roundtrip::json_value_roundtrip_proptest::<MakeInvoiceRequest>();
+        roundtrip::json_value_roundtrip_proptest::<MakeInvoiceResponse>();
         roundtrip::json_value_roundtrip_proptest::<
-            NwcResponsePayload<MakeInvoiceResult>,
+            NwcResponsePayload<MakeInvoiceResponse>,
         >();
     }
 
@@ -588,8 +588,8 @@ mod test {
             "expiry": 213,
             "metadata": {},
         });
-        let params = serde_json::from_value::<MakeInvoiceParams>(params);
-        let expected = MakeInvoiceParams {
+        let params = serde_json::from_value::<MakeInvoiceRequest>(params);
+        let expected = MakeInvoiceRequest {
             amount_msat: 123,
             description: Some("string".to_owned()),
             description_hash: Some(DescriptionHash::from_array([0x42; 32])),
@@ -599,7 +599,7 @@ mod test {
 
         let mut rng = FastRng::from_u64(20261013);
         let invoice = arbitrary::gen_value(&mut rng, any::<Invoice>());
-        let result = MakeInvoiceResult {
+        let result = MakeInvoiceResponse {
             transaction_type: NwcTransactionType::Incoming,
             invoice: invoice.clone(),
             description: Some("string".to_owned()),
@@ -624,7 +624,7 @@ mod test {
         assert_eq!(serde_json::to_value(result).unwrap(), expected);
 
         // Block hashes are in display order.
-        let info = GetInfoResult {
+        let info = GetInfoResponse {
             alias: "lexe".to_owned(),
             color: "000000".to_owned(),
             pubkey: arbitrary::gen_value(&mut rng, any::<NodePk>()),
@@ -654,11 +654,11 @@ mod test {
 
     #[test]
     fn nwc_request_payload_params() {
-        use nip47::{MakeInvoiceParams, NwcMethod, NwcRequestPayload};
+        use nip47::{MakeInvoiceRequest, NwcMethod, NwcRequestPayload};
         let json = r#"{"method":"make_invoice","params":{"amount":123}}"#;
         let payload = serde_json::from_str::<NwcRequestPayload>(json).unwrap();
         assert_eq!(payload.method, NwcMethod::MakeInvoice);
-        let params = payload.params::<MakeInvoiceParams>().unwrap();
+        let params = payload.params::<MakeInvoiceRequest>().unwrap();
         assert_eq!(params.amount_msat, 123);
         payload.params::<Empty>().unwrap();
     }
