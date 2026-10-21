@@ -77,11 +77,12 @@ impl<'a> Uri<'a> {
             .split_once(':')
             .ok_or_else(|| ParseError(Cow::from("Missing ':' separator")))?;
 
-        // heuristic: limit scheme to 12 characters. If an input exceeds this,
-        // then it's probably not a URI.
-        if scheme.len() > 12 {
+        // heuristic: limit scheme to 32 characters, which fits e.g.
+        // "nostr+walletconnect". If an input exceeds this, then it's probably
+        // not a URI.
+        if scheme.len() > 32 {
             return Err(ParseError(Cow::from(
-                "URI scheme too long (>12 chars)",
+                "URI scheme too long (>32 chars)",
             )));
         }
 
@@ -364,6 +365,7 @@ mod arbitrary_impl {
                 "lightning",
                 "lnurlp",
                 "mailto",
+                "nostr+walletconnect",
                 "a",
                 "x-y.z+1",
             ]);
