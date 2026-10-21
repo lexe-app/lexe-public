@@ -37,25 +37,44 @@ use lexe_ln::command::CreateInvoiceCaller;
 use serde::{Deserialize, Serialize};
 use tracing::warn;
 
-use crate::{nwc::NwcClient, server::RouterState};
+use crate::{
+    nwc::{self, NwcClient},
+    server::RouterState,
+};
 
 /// `LxColors.moneyGoUp`
 const NODE_COLOR: &str = "14b87d";
 
-/// Handle an NWC request by routing to the appropriate command handler.
-/// Returns the serialized [`NwcResponsePayload`].
+/// Handle a `client`'s NWC request by routing to the appropriate command
+/// handler, if the client was granted the method. Returns the serialized
+/// [`NwcResponsePayload`].
 pub(super) async fn handle_nwc_request(
     state: &RouterState,
     client: &NwcClient,
     req: &NwcRequestPayload<'_>,
 ) -> String {
-    match req.method {
+    let method = &req.method;
+    let not_implemented = || {
+        let error = NwcError::not_implemented("Method not implemented");
+        error_json(method, error)
+    };
+
+    // Unsupported methods are never granted, so report them as unimplemented
+    // rather than restricted
+    if nwc::required_permission(method).is_none() {
+        return not_implemented();
+    }
+    if !client.methods().contains(method) {
+        let error = NwcError::restricted(format!(
+            "This connection isn't granted `{method}`"
+        ));
+        return error_json(method, error);
+    }
+
+    match method {
         NwcMethod::GetInfo => call(req, |p| get_info(state, client, p)).await,
         NwcMethod::MakeInvoice => call(req, |p| make_invoice(state, p)).await,
-        _ => {
-            let error = NwcError::not_implemented("Method not implemented");
-            error_json(&req.method, error)
-        }
+        _ => not_implemented(),
     }
 }
 

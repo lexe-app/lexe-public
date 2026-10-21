@@ -479,6 +479,13 @@ pub mod nip47 {
             }
         }
 
+        pub fn restricted(message: impl fmt::Display) -> Self {
+            Self {
+                code: NwcErrorCode::Restricted,
+                message: format!("{message:#}"),
+            }
+        }
+
         pub fn other(message: impl fmt::Display) -> Self {
             Self {
                 code: NwcErrorCode::Other,
