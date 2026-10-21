@@ -431,7 +431,10 @@ mod test {
     // roundtrip: String -> Uri -> String
     #[test]
     fn str_prop_roundtrip() {
-        proptest!(|(uri_str in "[a-cA-F0-9:/?#&=%+ é]{0,24}")| {
+        let any_char =
+            select("abcABCDEF0123456789:/?#&=%+ é".chars().collect::<Vec<_>>());
+        let any_input = vec(any_char, 0..=24).prop_map(String::from_iter);
+        proptest!(|(uri_str in any_input)| {
             if let Ok(uri) = Uri::parse(&uri_str) {
                 prop_assert_eq!(uri.to_string(), uri_str);
             }
@@ -441,7 +444,9 @@ mod test {
     // roundtrip: push_param -> params
     #[test]
     fn param_prop_roundtrip() {
-        proptest!(|(mut uri: Uri<'static>, key: String, value: String)| {
+        let any_param =
+            || vec(any::<char>(), 0..16).prop_map(String::from_iter);
+        proptest!(|(mut uri: Uri<'static>, key in any_param(), value in any_param())| {
             uri.push_param(&key, &value);
             let param = uri.params().last().unwrap();
             prop_assert_eq!(&param.key, &key);

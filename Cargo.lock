@@ -3522,6 +3522,7 @@ dependencies = [
  "lexe-tls",
  "lexe-tls-attest-server",
  "lexe-tokio",
+ "lexe-uri",
  "lexe-vss-client",
  "lightning",
  "lightning-transaction-sync",

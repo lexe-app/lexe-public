@@ -81,6 +81,7 @@ lexe-std = { workspace = true }
 lexe-tls = { workspace = true }
 lexe-tls-attest-server = { path = "../lexe-tls-attest-server" }
 lexe-tokio = { workspace = true }
+lexe-uri = { workspace = true }
 lexe-vss-client = { path = "../lexe-vss-client" }
 
 # --- WORKSPACE --- #

@@ -1,4 +1,7 @@
-use std::time::{Duration, Instant, SystemTime};
+use std::{
+    borrow::Cow,
+    time::{Duration, Instant, SystemTime},
+};
 
 use anyhow::{Context, anyhow, ensure};
 use bitcoin::secp256k1;
@@ -13,6 +16,7 @@ use lexe_common::{
 use lexe_crypto::{aes::AesMasterKey, hkdf, rng::Crng};
 use lexe_hex::hex;
 use lexe_std::array;
+use lexe_uri::Uri;
 use nostr::nips::{nip04, nip44};
 use secrecy::{ExposeSecret, Zeroize};
 use serde::{Deserialize, Serialize};
@@ -24,12 +28,12 @@ const NWC_AAD_PREFIX: &[u8] = b"NWC client";
 pub(crate) const SUPPORTED_METHODS: &[NwcMethod] =
     &[NwcMethod::GetInfo, NwcMethod::MakeInvoice];
 
-/// Relay URLs, percent-encoded for use in NWC connection strings.
-const DEV_RELAY: &str = "wss%3A%2F%2Frelay.dev.lexe.app";
-const STAGING_RELAY: &str = "wss%3A%2F%2Frelay.staging.lexe.app";
-const PROD_RELAY: &str = "wss%3A%2F%2Frelay.lexe.app";
+/// Relay URLs advertised in NWC connection strings.
+const DEV_RELAY: &str = "wss://relay.dev.lexe.app";
+const STAGING_RELAY: &str = "wss://relay.staging.lexe.app";
+const PROD_RELAY: &str = "wss://relay.lexe.app";
 
-/// Returns the percent-encoded relay URL for the given deploy environment.
+/// Returns the relay URL for the given deploy environment.
 pub fn relay_url(deploy_env: DeployEnv) -> &'static str {
     match deploy_env {
         DeployEnv::Dev => DEV_RELAY,
@@ -286,14 +290,16 @@ impl NwcClient {
         wallet_nostr_pk: &NostrPk,
         client_nostr_sk: &nostr::SecretKey,
     ) -> String {
-        let relay = relay_url(deploy_env);
-        let wallet_nostr_pk = hex::display(wallet_nostr_pk.as_array());
-        let client_nostr_sk = client_nostr_sk.to_secret_hex();
-
-        format!(
-            "nostr+walletconnect://{wallet_nostr_pk}\
-             ?relay={relay}&secret={client_nostr_sk}"
-        )
+        let mut uri = Uri {
+            scheme: "nostr+walletconnect",
+            authority: true,
+            body: Cow::Owned(hex::encode(wallet_nostr_pk.as_array())),
+            query: None,
+            fragment: None,
+        };
+        uri.push_param("relay", relay_url(deploy_env));
+        uri.push_param("secret", client_nostr_sk.to_secret_hex());
+        uri.to_string()
     }
 
     /// Convert to the public client info struct (for API responses).
@@ -591,13 +597,19 @@ mod test {
         NwcMasterKey::from_root_seed(&RootSeed::from_u64(20261014))
     }
 
+    /// The value of the `key` param in `uri`.
+    fn uri_param(uri: &Uri<'_>, key: &str) -> Option<String> {
+        uri.params()
+            .find(|param| param.key == key)
+            .map(|param| param.value.into_owned())
+    }
+
     /// Parse the client keys from a connection string.
     fn parse_client_keys(connection_string: &str) -> nostr::Keys {
-        let secret_hex = connection_string
-            .split("secret=")
-            .nth(1)
-            .expect("connection string should contain secret=");
-        nostr::Keys::parse(secret_hex).expect("secret should be a secret key")
+        let uri = Uri::parse(connection_string).unwrap();
+        let secret_hex = uri_param(&uri, "secret")
+            .expect("connection string should contain secret");
+        nostr::Keys::parse(&secret_hex).expect("secret should be a secret key")
     }
 
     #[test]
@@ -814,7 +826,7 @@ mod test {
         let now = TimestampMs::from_secs_u32(2025121303);
         let label = "My NWC Connection".to_string();
 
-        let (client, conn_str) = NwcClient::new(
+        let (client, _conn_str) = NwcClient::new(
             &mut rng,
             &test_nwc_master_key(),
             DeployEnv::Prod,
@@ -823,17 +835,13 @@ mod test {
         );
 
         assert_eq!(client.data.label, label);
-        assert!(conn_str.starts_with("nostr+walletconnect://"));
-        // Relay URL should be percent-encoded
-        assert!(conn_str.contains("relay=wss%3A%2F%2Frelay.lexe.app"));
-        assert!(conn_str.contains("secret="));
     }
 
     #[test]
     fn test_connection_string_format() {
         let mut rng = FastRng::from_u64(2025121304);
         let now = TimestampMs::from_secs_u32(2025121304);
-        let (_client, conn_str) = NwcClient::new(
+        let (client, conn_str) = NwcClient::new(
             &mut rng,
             &test_nwc_master_key(),
             DeployEnv::Prod,
@@ -841,24 +849,22 @@ mod test {
             now,
         );
 
-        let parts: Vec<&str> = conn_str.split('?').collect();
-        assert_eq!(parts.len(), 2, "Should have URI and query params");
-
-        assert!(parts[0].starts_with("nostr+walletconnect://"));
-        let wallet_pk_hex = &parts[0]["nostr+walletconnect://".len()..];
-        assert_eq!(wallet_pk_hex.len(), 64, "Wallet PK should be 32 bytes hex");
-
-        let query = parts[1];
         // Relay URL should be percent-encoded
-        assert!(query.contains("relay=wss%3A%2F%2Frelay.lexe.app"));
-        assert!(query.contains("secret="));
+        assert!(conn_str.contains("relay=wss%3A%2F%2Frelay.lexe.app"));
 
-        let secret_param = query
-            .split('&')
-            .find(|p| p.starts_with("secret="))
-            .expect("Should have secret param");
-        let secret_hex = &secret_param["secret=".len()..];
-        assert_eq!(secret_hex.len(), 64, "Secret should be 32 bytes hex");
+        let uri = Uri::parse(&conn_str).unwrap();
+        assert_eq!(uri.scheme, "nostr+walletconnect");
+        assert!(uri.authority);
+        let wallet_pk = hex::encode(client.keys.wallet_nostr_pk().as_array());
+        assert_eq!(uri.body, wallet_pk);
+        let relay = uri_param(&uri, "relay");
+        assert_eq!(relay.as_deref(), Some("wss://relay.lexe.app"));
+
+        let client_keys = parse_client_keys(&conn_str);
+        assert_eq!(
+            client_keys.public_key().to_bytes(),
+            client.keys.client_nostr_pk().to_array(),
+        );
     }
 
     #[test]
