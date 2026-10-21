@@ -6,6 +6,8 @@
 //!
 //! [NIP-47]: https://github.com/nostr-protocol/nips/blob/master/47.md
 
+use std::collections::BTreeSet;
+
 use lexe_byte_array::ByteArray;
 #[cfg(any(test, feature = "test-utils"))]
 use lexe_common::test_utils::arbitrary;
@@ -84,6 +86,8 @@ pub struct NwcClientInfo {
         proptest(strategy = "arbitrary::any_string()")
     )]
     pub label: String,
+    /// The NWC methods granted to this connection.
+    pub methods: BTreeSet<nip47::NwcMethod>,
     /// When this connection was created.
     pub created_at: TimestampMs,
     /// When this connection was last updated.
@@ -109,6 +113,9 @@ pub struct CreateNwcClientRequest {
         proptest(strategy = "arbitrary::any_string()")
     )]
     pub label: String,
+    /// The NWC methods to grant this client. Each must be supported, and the
+    /// caller must hold the permission to grant it.
+    pub methods: BTreeSet<nip47::NwcMethod>,
 }
 
 /// Request to update an existing NWC client.
@@ -214,7 +221,8 @@ pub mod nip47 {
     };
 
     /// NWC request method, e.g. `"get_info"`.
-    #[derive(Clone, Debug, Eq, PartialEq, SerializeDisplay, DeserializeFromStr)]
+    #[derive(Clone, Debug, Eq, PartialEq, Ord, PartialOrd)]
+    #[derive(SerializeDisplay, DeserializeFromStr)]
     #[cfg_attr(any(test, feature = "test-utils"), derive(Arbitrary))]
     pub enum NwcMethod {
         GetInfo,

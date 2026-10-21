@@ -1,5 +1,6 @@
 use std::{
     borrow::Cow,
+    collections::BTreeSet,
     time::{Duration, Instant, SystemTime},
 };
 
@@ -10,6 +11,7 @@ use lexe_api::{
         DbNwcClient, DbNwcClientFields, NostrPk, NwcClientInfo,
         nip47::NwcMethod,
     },
+    revocable_clients::scopes::Permission,
     types::username::Username,
 };
 use lexe_byte_array::ByteArray;
@@ -26,11 +28,6 @@ use secrecy::{ExposeSecret, Zeroize};
 use serde::{Deserialize, Serialize};
 
 const NWC_AAD_PREFIX: &[u8] = b"NWC client";
-
-/// The NWC methods this wallet supports, advertised in the `13194` info event
-/// and in `get_info` responses.
-pub(crate) const SUPPORTED_METHODS: &[NwcMethod] =
-    &[NwcMethod::GetInfo, NwcMethod::MakeInvoice];
 
 /// Relay URLs advertised in NWC connection strings.
 const DEV_RELAY: &str = "wss://relay.dev.lexe.app";
@@ -168,11 +165,14 @@ pub(crate) struct NwcClient {
     updated_at: TimestampMs,
 }
 
-/// Sensitive NWC client data that gets encrypted before storage.
+/// NWC client data that gets encrypted before storage, so the backend can
+/// neither read nor alter it.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct NwcClientData {
     /// Human-readable label for this connection, set by the user.
     pub label: String,
+    /// The NWC methods granted to this connection.
+    pub methods: BTreeSet<NwcMethod>,
 }
 
 impl NwcClientData {
@@ -231,7 +231,7 @@ impl NwcClient {
         nwc_master_key: &NwcMasterKey,
         deploy_env: DeployEnv,
         username: &Username,
-        label: String,
+        data: NwcClientData,
         now: TimestampMs,
     ) -> (Self, String) {
         let client_nostr_keys = nostr::Keys::generate_with_rng(rng);
@@ -246,12 +246,16 @@ impl NwcClient {
             username,
         );
 
-        let info_event =
-            Self::build_info_event_json(rng, &keys.wallet_keys, now);
+        let info_event = Self::build_info_event_json(
+            rng,
+            &keys.wallet_keys,
+            &data.methods,
+            now,
+        );
 
         let client = Self {
             keys,
-            data: NwcClientData { label },
+            data,
             info_event,
             created_at: now,
             updated_at: now,
@@ -317,9 +321,16 @@ impl NwcClient {
             client_nostr_pk: *self.keys.client_nostr_pk(),
             wallet_nostr_pk: *self.keys.wallet_nostr_pk(),
             label: self.data.label.clone(),
+            methods: self.data.methods.clone(),
             created_at: self.created_at,
             updated_at: self.updated_at,
         }
+    }
+
+    /// The NWC methods granted to this client, advertised in its `13194` info
+    /// event and in `get_info` responses.
+    pub(crate) fn methods(&self) -> &BTreeSet<NwcMethod> {
+        &self.data.methods
     }
 
     /// Encrypt the client data for storage in the DB.
@@ -338,8 +349,8 @@ impl NwcClient {
     }
 
     /// Re-sign the `13194` info event if it no longer matches what we would
-    /// sign today, e.g. because [`SUPPORTED_METHODS`] changed. Returns whether
-    /// it changed, so callers can skip a needless persist.
+    /// sign today, e.g. because its format changed. Returns whether it changed,
+    /// so callers can skip a needless persist.
     pub(crate) fn refresh_info_event(
         &mut self,
         rng: &mut impl Crng,
@@ -349,8 +360,12 @@ impl NwcClient {
             return Ok(false);
         }
 
-        self.info_event =
-            Self::build_info_event_json(rng, &self.keys.wallet_keys, now);
+        self.info_event = Self::build_info_event_json(
+            rng,
+            &self.keys.wallet_keys,
+            &self.data.methods,
+            now,
+        );
 
         Ok(true)
     }
@@ -364,8 +379,8 @@ impl NwcClient {
         else {
             return true;
         };
-        let expected =
-            Self::info_event_builder().build(self.keys.wallet_keys.public_key);
+        let expected = Self::info_event_builder(&self.data.methods)
+            .build(self.keys.wallet_keys.public_key);
         stored.pubkey != expected.pubkey
             || stored.content != expected.content
             || stored.tags != expected.tags
@@ -376,20 +391,23 @@ impl NwcClient {
     fn build_info_event_json(
         rng: &mut impl Crng,
         wallet_nostr_keypair: &nostr::Keys,
+        methods: &BTreeSet<NwcMethod>,
         now: TimestampMs,
     ) -> Vec<u8> {
         let now = FixedTimestampMsSupplier(now);
-        let event = Self::info_event_builder()
+        let event = Self::info_event_builder(methods)
             .sign_with_ctx(&SECP256K1, rng, &now, wallet_nostr_keypair)
             .expect("Signing an info event should never fail");
         serde_json::to_vec(&event).expect("Failed to serialize info event")
     }
 
-    /// The unsigned `13194` info event. Its content lists the supported
-    /// methods, and its `encryption` tag advertises NIP-44; clients assume
+    /// The unsigned `13194` info event. Its content lists the granted
+    /// `methods`, and its `encryption` tag advertises NIP-44; clients assume
     /// NIP-04 if that tag is absent.
-    fn info_event_builder() -> nostr::EventBuilder {
-        let content = SUPPORTED_METHODS
+    fn info_event_builder(
+        methods: &BTreeSet<NwcMethod>,
+    ) -> nostr::EventBuilder {
+        let content = methods
             .iter()
             .map(NwcMethod::as_str)
             .collect::<Vec<_>>()
@@ -483,6 +501,23 @@ impl NwcClient {
             .tag(nostr::Tag::event(event_id))
             .sign_with_ctx(&SECP256K1, rng, &now, &self.keys.wallet_keys)?;
         Ok(event)
+    }
+}
+
+/// The permission a Lexe client needs to grant `method` to an NWC client, or
+/// `None` if this wallet doesn't support `method`.
+pub(crate) fn required_permission(method: &NwcMethod) -> Option<Permission> {
+    match method {
+        NwcMethod::GetInfo => Some(Permission::NodeInfo),
+        NwcMethod::MakeInvoice => Some(Permission::CreateInvoice),
+        NwcMethod::LookupInvoice
+        | NwcMethod::ListTransactions
+        | NwcMethod::GetBalance
+        | NwcMethod::MultiPayKeysend
+        | NwcMethod::PayKeysend
+        | NwcMethod::MultiPayInvoice
+        | NwcMethod::PayInvoice
+        | NwcMethod::Unknown(_) => None,
     }
 }
 
@@ -610,6 +645,16 @@ mod test {
         Username::parse("satoshi").unwrap()
     }
 
+    fn test_data(label: &str) -> NwcClientData {
+        NwcClientData {
+            label: label.to_owned(),
+            methods: BTreeSet::from([
+                NwcMethod::GetInfo,
+                NwcMethod::MakeInvoice,
+            ]),
+        }
+    }
+
     /// The value of the `key` param in `uri`.
     fn uri_param(uri: &Uri<'_>, key: &str) -> Option<String> {
         uri.params()
@@ -636,7 +681,7 @@ mod test {
             &nwc_master_key,
             DeployEnv::Dev,
             &test_username(),
-            "test".to_owned(),
+            test_data("test"),
             now,
         );
 
@@ -737,7 +782,7 @@ mod test {
             &nwc_master_key,
             DeployEnv::Dev,
             &test_username(),
-            "test".to_owned(),
+            test_data("test"),
             now,
         );
         let keys = parse_client_keys(&connection_string);
@@ -788,9 +833,7 @@ mod test {
         let mut rng = FastRng::from_u64(2025121301);
         let master_key = test_vfs_master_key();
 
-        let data = NwcClientData {
-            label: "Test Connection".to_string(),
-        };
+        let data = test_data("Test Connection");
         let keys =
             test_nwc_master_key().derive_keys(NostrPk::from_array([2u8; 32]));
 
@@ -807,9 +850,7 @@ mod test {
         let master_key = test_vfs_master_key();
         let wrong_key = AesMasterKey::new(&[99u8; 32]);
 
-        let data = NwcClientData {
-            label: "Test".to_string(),
-        };
+        let data = test_data("Test");
         let nwc_master_key = test_nwc_master_key();
         let client_pk = NostrPk::from_array([2u8; 32]);
         let other_pk = NostrPk::from_array([4u8; 32]);
@@ -846,7 +887,7 @@ mod test {
             &test_nwc_master_key(),
             DeployEnv::Prod,
             &test_username(),
-            label.clone(),
+            test_data(&label),
             now,
         );
 
@@ -862,7 +903,7 @@ mod test {
             &test_nwc_master_key(),
             DeployEnv::Prod,
             &test_username(),
-            "test".to_string(),
+            test_data("test"),
             now,
         );
 
@@ -899,7 +940,7 @@ mod test {
             &nwc_master_key,
             DeployEnv::Prod,
             &test_username(),
-            label.clone(),
+            test_data(&label),
             now,
         );
 
@@ -949,7 +990,7 @@ mod test {
             &nwc_master_key,
             DeployEnv::Prod,
             &test_username(),
-            "test".to_owned(),
+            test_data("test"),
             now,
         );
         let fields = client.encrypt(&mut rng, &master_key);
@@ -991,7 +1032,7 @@ mod test {
             &test_nwc_master_key(),
             DeployEnv::Prod,
             &test_username(),
-            "Original Label".to_string(),
+            test_data("Original Label"),
             now,
         );
 
@@ -1010,7 +1051,7 @@ mod test {
             &test_nwc_master_key(),
             DeployEnv::Prod,
             &test_username(),
-            "test".to_owned(),
+            test_data("test"),
             now,
         );
 
@@ -1050,7 +1091,7 @@ mod test {
         let fresh =
             serde_json::from_slice::<nostr::Event>(&client.info_event).unwrap();
         let stranger = nostr::Keys::generate_with_rng(&mut rng);
-        let foreign = NwcClient::info_event_builder()
+        let foreign = NwcClient::info_event_builder(client.methods())
             .sign_with_ctx(&SECP256K1, &mut rng, &Instant::now(), &stranger)
             .unwrap();
         client.info_event = serde_json::to_vec(&foreign).unwrap();
@@ -1060,6 +1101,28 @@ mod test {
         forged.sig = foreign.sig;
         client.info_event = serde_json::to_vec(&forged).unwrap();
         assert!(client.refresh_info_event(&mut rng, now).unwrap());
+    }
+
+    /// A client's info event advertises just its granted methods.
+    #[test]
+    fn test_info_event_granted_methods() {
+        let mut rng = FastRng::from_u64(20261021);
+        let now = TimestampMs::from_secs_u32(20261021);
+        let data = NwcClientData {
+            label: "test".to_owned(),
+            methods: BTreeSet::from([NwcMethod::MakeInvoice]),
+        };
+        let (client, _) = NwcClient::new(
+            &mut rng,
+            &test_nwc_master_key(),
+            DeployEnv::Prod,
+            &test_username(),
+            data,
+            now,
+        );
+        let event =
+            serde_json::from_slice::<nostr::Event>(&client.info_event).unwrap();
+        assert_eq!(event.content, "make_invoice");
     }
 
     #[test]
@@ -1072,7 +1135,7 @@ mod test {
             &test_nwc_master_key(),
             DeployEnv::Prod,
             &test_username(),
-            label.clone(),
+            test_data(&label),
             now,
         );
 
@@ -1097,7 +1160,7 @@ mod test {
             &nwc_master_key,
             DeployEnv::Prod,
             &test_username(),
-            label.clone(),
+            test_data(&label),
             now,
         );
 
@@ -1151,7 +1214,7 @@ mod test {
             &test_nwc_master_key(),
             DeployEnv::Prod,
             &test_username(),
-            "Test Wallet".to_string(),
+            test_data("Test Wallet"),
             now,
         );
 

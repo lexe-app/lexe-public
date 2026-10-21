@@ -37,7 +37,7 @@ use lexe_ln::command::CreateInvoiceCaller;
 use serde::{Deserialize, Serialize};
 use tracing::warn;
 
-use crate::{nwc, server::RouterState};
+use crate::{nwc::NwcClient, server::RouterState};
 
 /// `LxColors.moneyGoUp`
 const NODE_COLOR: &str = "14b87d";
@@ -46,10 +46,11 @@ const NODE_COLOR: &str = "14b87d";
 /// Returns the serialized [`NwcResponsePayload`].
 pub(super) async fn handle_nwc_request(
     state: &RouterState,
+    client: &NwcClient,
     req: &NwcRequestPayload<'_>,
 ) -> String {
     match req.method {
-        NwcMethod::GetInfo => call(req, |p| get_info(state, p)).await,
+        NwcMethod::GetInfo => call(req, |p| get_info(state, client, p)).await,
         NwcMethod::MakeInvoice => call(req, |p| make_invoice(state, p)).await,
         _ => {
             let error = NwcError::not_implemented("Method not implemented");
@@ -104,6 +105,7 @@ fn response_json<R: Serialize>(
 
 async fn get_info(
     state: &RouterState,
+    client: &NwcClient,
     _: Empty,
 ) -> anyhow::Result<GetInfoResponse> {
     let best_block = state.channel_manager.current_best_block();
@@ -124,7 +126,7 @@ async fn get_info(
         network: network.to_string(),
         block_height: best_block.height,
         block_hash: best_block.block_hash,
-        methods: nwc::SUPPORTED_METHODS.to_vec(),
+        methods: client.methods().iter().cloned().collect(),
     })
 }
 

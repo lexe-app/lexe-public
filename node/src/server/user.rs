@@ -1,4 +1,4 @@
-use std::{ops::Deref, slice, sync::Arc};
+use std::{collections::BTreeSet, ops::Deref, slice, sync::Arc};
 
 use anyhow::{Context, anyhow, ensure};
 use axum::extract::State;
@@ -41,7 +41,7 @@ use lexe_api::{
             ListRevocableClientsResponse, UpdateClientResponse,
             UpdateClientWithBudgetRequest,
         },
-        scopes::Permission,
+        scopes::{ClientPermissions, Permission},
     },
     server::{
         LxJson, client_authz::VerifiedClientAuthorization, extract::LxQuery,
@@ -82,7 +82,10 @@ use lexe_tokio::task::MaybeLxTask;
 use tracing::warn;
 
 use super::RouterState;
-use crate::{gdrive_setup, nwc::NwcClient};
+use crate::{
+    gdrive_setup,
+    nwc::{self, NwcClient, NwcClientData},
+};
 
 pub(super) async fn node_info(
     State(state): State<Arc<RouterState>>,
@@ -1061,14 +1064,34 @@ pub(super) async fn list_nwc_clients(
 ///
 /// Generates keys and returns the connection string.
 pub(super) async fn create_nwc_client(
-    permissions: VerifiedClientAuthorization,
+    auth: VerifiedClientAuthorization,
     State(state): State<Arc<RouterState>>,
     LxJson(req): LxJson<CreateNwcClientRequest>,
 ) -> Result<LxJson<CreateNwcClientResponse>, NodeApiError> {
-    permissions
-        .require_unlimited_budget(&state.payments_manager)
+    auth.require_unlimited_budget(&state.payments_manager)
         .await
         .map_err(NodeApiError::from)?;
+
+    // Grant only supported methods, each of which the caller could call
+    // itself.
+    let permissions = req
+        .methods
+        .iter()
+        .map(|method| {
+            nwc::required_permission(method)
+                .with_context(|| format!("Unsupported NWC method: {method}"))
+        })
+        .collect::<anyhow::Result<BTreeSet<_>>>()
+        .map_err(NodeApiError::command)?;
+    let requested = ClientPermissions {
+        scopes: BTreeSet::new(),
+        permissions,
+    };
+    auth.require_nwc_create_covered(
+        &requested,
+        &state.revocable_clients.0.read().unwrap(),
+    )
+    .map_err(NodeApiError::from)?;
 
     let LxJson(hba) = get_human_bitcoin_address(State(state.clone())).await?;
     let username = hba.hba.hba.username;
@@ -1080,7 +1103,10 @@ pub(super) async fn create_nwc_client(
         state.persister.nwc_master_key(),
         state.deploy_env,
         &username,
-        req.label,
+        NwcClientData {
+            label: req.label,
+            methods: req.methods,
+        },
         now,
     );
 

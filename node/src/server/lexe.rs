@@ -218,7 +218,8 @@ pub(super) async fn nwc_request(
             server::nwc::error_json(&req_payload.method, error)
         }
         NwcEncryption::Nip44 =>
-            server::nwc::handle_nwc_request(&state, &req_payload).await,
+            server::nwc::handle_nwc_request(&state, &nwc_client, &req_payload)
+                .await,
     };
 
     let resp_content = nwc_client
