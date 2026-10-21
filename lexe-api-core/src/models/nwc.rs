@@ -597,6 +597,21 @@ mod test {
         };
         assert_eq!(params.unwrap(), expected);
 
+        // LNbits sends a null `description_hash` when it has none.
+        let params = json!({
+            "amount": 123,
+            "description": "memo",
+            "description_hash": null,
+        });
+        let params = serde_json::from_value::<MakeInvoiceRequest>(params);
+        let expected = MakeInvoiceRequest {
+            amount_msat: 123,
+            description: Some("memo".to_owned()),
+            description_hash: None,
+            expiry_secs: None,
+        };
+        assert_eq!(params.unwrap(), expected);
+
         let mut rng = FastRng::from_u64(20261013);
         let invoice = arbitrary::gen_value(&mut rng, any::<Invoice>());
         let result = MakeInvoiceResponse {

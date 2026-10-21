@@ -136,13 +136,19 @@ async fn make_invoice(
 
     let expiry_secs = req.expiry_secs.unwrap_or(3600);
 
-    // TODO(phlip9): NIP-47 allows both `description` and `description_hash`
-    // (e.g. zap flows may send both), but `create_invoice` rejects the pair,
-    // failing the request as `INTERNAL`. Investigate and fix.
+    // BOLT11 invoices commit to either a description or its hash, but some
+    // clients (e.g. LNbits) send both. Prefer the hash, which LNURL-pay and
+    // zap payers verify. Its description is then e.g. LNURL metadata or a zap
+    // request, which isn't worth keeping.
+    let description = match req.description_hash {
+        Some(_) => None,
+        None => req.description,
+    };
+
     let create_inv_req = CreateInvoiceRequest {
         expiration_secs: expiry_secs,
         amount: Some(amount),
-        description: req.description,
+        description,
         description_hash: req.description_hash.map(|h| h.to_array()),
         lud12_comment: None,
         personal_note: None,
