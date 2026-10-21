@@ -132,7 +132,9 @@ async fn make_invoice(
     state: &RouterState,
     req: MakeInvoiceRequest,
 ) -> anyhow::Result<MakeInvoiceResponse> {
-    let amount = Amount::from_msat(req.amount_msat);
+    // NIP-47 requires an `amount`, so `0` requests an amountless invoice.
+    let amount =
+        (req.amount_msat != 0).then(|| Amount::from_msat(req.amount_msat));
 
     let expiry_secs = req.expiry_secs.unwrap_or(3600);
 
@@ -147,7 +149,7 @@ async fn make_invoice(
 
     let create_inv_req = CreateInvoiceRequest {
         expiration_secs: expiry_secs,
-        amount: Some(amount),
+        amount,
         description,
         description_hash: req.description_hash.map(|h| h.to_array()),
         lud12_comment: None,
@@ -187,7 +189,7 @@ async fn make_invoice(
         description: invoice.description_str().map(str::to_owned),
         description_hash: invoice.description_hash(),
         payment_hash: invoice.payment_hash(),
-        amount_msat: amount.msat(),
+        amount_msat: req.amount_msat,
         fees_paid_msat: 0,
         created_at_secs: invoice.saturating_created_at().to_secs(),
         expires_at_secs: invoice.saturating_expires_at().to_secs(),
