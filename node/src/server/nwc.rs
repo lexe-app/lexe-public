@@ -20,35 +20,131 @@
 //!
 //! [`NWC_REQUEST_MAX_CLOCK_SKEW`]: lexe_common::constants::NWC_REQUEST_MAX_CLOCK_SKEW
 
+use anyhow::Context;
+use bytes::Bytes;
 use lexe_api::{
+    error::NodeApiError,
     models::{
         command::CreateInvoiceRequest,
         nwc::nip47::{
             GetInfoResponse, MakeInvoiceRequest, MakeInvoiceResponse, NwcError,
-            NwcMethod, NwcRequestPayload, NwcResponsePayload,
+            NwcErrorCode, NwcMethod, NwcRequestPayload, NwcResponsePayload,
             NwcTransactionType,
         },
     },
     types::{Empty, payments::PaymentKind},
 };
 use lexe_byte_array::ByteArray;
-use lexe_common::ln::{amount::Amount, network::Network};
+use lexe_common::{
+    api::user::UserPk,
+    ln::{amount::Amount, network::Network},
+    time::TimestampMs,
+};
+use lexe_crypto::rng::SysRng;
 use lexe_ln::command::CreateInvoiceCaller;
 use serde::{Deserialize, Serialize};
 use tracing::warn;
 
 use crate::{
-    nwc::{self, NwcClient},
+    nwc::{self, NwcClient, NwcEncryption},
     server::RouterState,
 };
 
 /// `LxColors.moneyGoUp`
 const NODE_COLOR: &str = "14b87d";
 
-/// Handle a `client`'s NWC request by routing to the appropriate command
-/// handler, if the client was granted the method. Returns the serialized
-/// [`NwcResponsePayload`].
+/// Handle a signed NWC request event for `user_pk`'s node. Returns the signed
+/// response event.
 pub(super) async fn handle_nwc_request(
+    state: &RouterState,
+    user_pk: UserPk,
+    req: &[u8],
+) -> Result<Bytes, NodeApiError> {
+    // Reject accidental nostr events for other users.
+    //
+    // This may happen if the intended usernode is evicted and another takes its
+    // place at the same port. Unlike our gateway-proxied TLS-in-TLS scheme,
+    // there is not a consistent connection that prevents this from happening.
+    if state.user_pk != user_pk {
+        return Err(NodeApiError::wrong_user_pk(state.user_pk, user_pk));
+    }
+
+    // Deserialize the nostr::Event
+    let req_event: nostr::Event = serde_json::from_slice(req)
+        .context("Failed to decode NWC request event")
+        .map_err(NodeApiError::command)?;
+
+    // Verify the event and derive the client's keys. Rejects old replays,
+    // expired events, and events not addressed to the client's wallet pk,
+    // before we touch the DB.
+    let now = TimestampMs::now();
+    let nwc_master_key = state.persister.nwc_master_key();
+    let keys = nwc::verify_request_event(&req_event, now, nwc_master_key)
+        .context("Invalid NWC request event")
+        .map_err(NodeApiError::command)?;
+
+    // Fetch the NWC client info
+    let mut nwc_client = state
+        .persister
+        .read_nwc_client(keys)
+        .await
+        .map_err(NodeApiError::command)?;
+
+    // The stored info event may predate a change to the supported methods,
+    // so try to re-sign it here if stale.
+    let mut rng = SysRng::new();
+    if nwc_client
+        .refresh_info_event(&mut rng, now)
+        .map_err(NodeApiError::command)?
+    {
+        let db_fields =
+            nwc_client.encrypt(&mut rng, state.persister.vfs_master_key());
+        if let Err(e) = state.persister.persist_nwc_client(db_fields).await {
+            warn!("Failed to persist refreshed NWC info event: {e:#}");
+        }
+    }
+
+    // Decrypt+deserialize the inner NWC request
+    let encryption =
+        NwcEncryption::of_request(&req_event).map_err(NodeApiError::command)?;
+    let decrypted_json = nwc_client
+        .decrypt_request(encryption, &req_event.content)
+        .map_err(NodeApiError::command)?;
+    let req_payload =
+        serde_json::from_str::<NwcRequestPayload>(&decrypted_json)
+            .context("Failed to parse NWC request")
+            .map_err(NodeApiError::command)?;
+
+    let resp_json = match encryption {
+        NwcEncryption::Nip04 => {
+            let error = NwcError {
+                code: NwcErrorCode::UnsupportedEncryption,
+                message: "NIP-04 is unsupported; use NIP-44".to_owned(),
+            };
+            error_json(&req_payload.method, error)
+        }
+        NwcEncryption::Nip44 =>
+            dispatch(state, &nwc_client, &req_payload).await,
+    };
+
+    let resp_content = nwc_client
+        .encrypt_response(&mut rng, encryption, &resp_json)
+        .map_err(NodeApiError::command)?;
+
+    let resp_event = nwc_client
+        .build_response(&mut rng, req_event.id, resp_content)
+        .map_err(NodeApiError::command)?;
+
+    let resp_event_bytes = serde_json::to_vec(&resp_event)
+        .context("Failed to serialize nostr::Event")
+        .map_err(NodeApiError::command)?;
+
+    Ok(Bytes::from(resp_event_bytes))
+}
+
+/// Route a `client`'s decrypted request to its method, if the client was
+/// granted it. Returns the serialized [`NwcResponsePayload`].
+async fn dispatch(
     state: &RouterState,
     client: &NwcClient,
     req: &NwcRequestPayload<'_>,
@@ -97,7 +193,7 @@ where
 }
 
 /// Serialize the error [`NwcResponsePayload`] to a `method` request.
-pub(super) fn error_json(method: &NwcMethod, error: NwcError) -> String {
+fn error_json(method: &NwcMethod, error: NwcError) -> String {
     response_json::<()>(method, Err(error))
 }
 
