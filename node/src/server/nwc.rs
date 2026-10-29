@@ -181,11 +181,11 @@ where
     P: Deserialize<'a>,
     R: Serialize,
     F: FnOnce(P) -> Fut,
-    Fut: Future<Output = anyhow::Result<R>>,
+    Fut: Future<Output = Result<R, NwcError>>,
 {
     let method = &req.method;
     let result = match req.params::<P>() {
-        Ok(params) => f(params).await.map_err(NwcError::internal),
+        Ok(params) => f(params).await,
         Err(err) =>
             Err(NwcError::other(format!("Invalid {method} params: {err}"))),
     };
@@ -222,7 +222,7 @@ async fn get_info(
     state: &RouterState,
     client: &NwcClient,
     _: Empty,
-) -> anyhow::Result<GetInfoResponse> {
+) -> Result<GetInfoResponse, NwcError> {
     let best_block = state.channel_manager.current_best_block();
 
     // NIP-47 only supports mainnet, regtest, testnet, and signet.
@@ -248,7 +248,7 @@ async fn get_info(
 async fn make_invoice(
     state: &RouterState,
     req: MakeInvoiceRequest,
-) -> anyhow::Result<MakeInvoiceResponse> {
+) -> Result<MakeInvoiceResponse, NwcError> {
     // NIP-47 requires an `amount`, so `0` requests an amountless invoice.
     let amount =
         (req.amount_msat != 0).then(|| Amount::from_msat(req.amount_msat));
@@ -298,7 +298,8 @@ async fn make_invoice(
         state.network,
         client_pk,
     )
-    .await?;
+    .await
+    .map_err(NwcError::internal)?;
 
     let invoice = response.invoice;
     Ok(MakeInvoiceResponse {
