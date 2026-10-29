@@ -400,8 +400,18 @@ pub mod nip47 {
         pub expiry_secs: Option<u32>,
     }
 
+    /// Request for the `lookup_invoice` method. Clients send one of the fields.
+    #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+    #[cfg_attr(any(test, feature = "test-utils"), derive(Arbitrary))]
+    pub struct LookupInvoiceRequest {
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pub payment_hash: Option<PaymentHash>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pub invoice: Option<Invoice>,
+    }
+
     /// A NIP-47 transaction: an invoice or a payment. The result of e.g.
-    /// `make_invoice`.
+    /// `make_invoice` and `lookup_invoice`.
     #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
     #[cfg_attr(any(test, feature = "test-utils"), derive(Arbitrary))]
     pub struct NwcTransaction {
@@ -515,6 +525,13 @@ pub mod nip47 {
             }
         }
 
+        pub fn not_found(message: impl fmt::Display) -> Self {
+            Self {
+                code: NwcErrorCode::NotFound,
+                message: format!("{message:#}"),
+            }
+        }
+
         pub fn other(message: impl fmt::Display) -> Self {
             Self {
                 code: NwcErrorCode::Other,
@@ -612,6 +629,7 @@ mod test {
         use nip47::*;
         roundtrip::json_value_roundtrip_proptest::<GetInfoResponse>();
         roundtrip::json_value_roundtrip_proptest::<MakeInvoiceRequest>();
+        roundtrip::json_value_roundtrip_proptest::<LookupInvoiceRequest>();
         roundtrip::json_value_roundtrip_proptest::<NwcTransaction>();
         roundtrip::json_value_roundtrip_proptest::<
             NwcResponsePayload<NwcTransaction>,
@@ -658,6 +676,23 @@ mod test {
 
         let mut rng = FastRng::from_u64(20261013);
         let invoice = arbitrary::gen_value(&mut rng, any::<Invoice>());
+
+        // The spec's `lookup_invoice` params: either field.
+        let params = json!({ "payment_hash": "69".repeat(32) });
+        let params = serde_json::from_value::<LookupInvoiceRequest>(params);
+        let expected = LookupInvoiceRequest {
+            payment_hash: Some(PaymentHash::from_array([0x69; 32])),
+            invoice: None,
+        };
+        assert_eq!(params.unwrap(), expected);
+        let params = json!({ "invoice": invoice.to_string() });
+        let params = serde_json::from_value::<LookupInvoiceRequest>(params);
+        let expected = LookupInvoiceRequest {
+            payment_hash: None,
+            invoice: Some(invoice.clone()),
+        };
+        assert_eq!(params.unwrap(), expected);
+
         let result = NwcTransaction {
             transaction_type: NwcTransactionType::Incoming,
             state: NwcTransactionState::Settled,

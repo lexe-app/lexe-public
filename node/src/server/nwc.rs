@@ -27,12 +27,17 @@ use lexe_api::{
     models::{
         command::CreateInvoiceRequest,
         nwc::nip47::{
-            GetInfoResponse, MakeInvoiceRequest, NwcError, NwcErrorCode,
-            NwcMethod, NwcRequestPayload, NwcResponsePayload, NwcTransaction,
-            NwcTransactionState, NwcTransactionType,
+            GetInfoResponse, LookupInvoiceRequest, MakeInvoiceRequest,
+            NwcError, NwcErrorCode, NwcMethod, NwcRequestPayload,
+            NwcResponsePayload, NwcTransaction, NwcTransactionState,
+            NwcTransactionType,
         },
     },
-    types::{Empty, payments::PaymentKind},
+    types::{
+        Empty,
+        invoice::Invoice,
+        payments::{PaymentDirection, PaymentId, PaymentKind, PaymentStatus},
+    },
 };
 use lexe_byte_array::ByteArray;
 use lexe_common::{
@@ -170,6 +175,8 @@ async fn dispatch(
     match method {
         NwcMethod::GetInfo => call(req, |p| get_info(state, client, p)).await,
         NwcMethod::MakeInvoice => call(req, |p| make_invoice(state, p)).await,
+        NwcMethod::LookupInvoice =>
+            call(req, |p| lookup_invoice(state, p)).await,
         _ => not_implemented(),
     }
 }
@@ -315,5 +322,66 @@ async fn make_invoice(
         expires_at_secs: Some(invoice.saturating_expires_at().to_secs()),
         settled_at_secs: None,
         invoice: Some(invoice),
+    })
+}
+
+async fn lookup_invoice(
+    state: &RouterState,
+    req: LookupInvoiceRequest,
+) -> Result<NwcTransaction, NwcError> {
+    let payment_hash = req
+        .payment_hash
+        .or(req.invoice.as_ref().map(Invoice::payment_hash))
+        .ok_or_else(|| {
+            NwcError::other("Missing `payment_hash` or `invoice`")
+        })?;
+
+    // Lightning payments, incoming or outgoing, are keyed by payment hash
+    let id = PaymentId::Lightning(payment_hash);
+    let pwm = state
+        .payments_manager
+        .get_payment(&id)
+        .await
+        .map_err(NwcError::internal)?
+        .ok_or_else(|| NwcError::not_found("Invoice not found"))?;
+    let payment = &pwm.payment;
+
+    let transaction_type = match payment.direction() {
+        PaymentDirection::Inbound => NwcTransactionType::Incoming,
+        PaymentDirection::Outbound => NwcTransactionType::Outgoing,
+        PaymentDirection::Info =>
+            return Err(NwcError::internal("Unexpected info payment")),
+    };
+    let (tx_state, settled_at) = match (payment.status(), transaction_type) {
+        (PaymentStatus::Pending, _) => (NwcTransactionState::Pending, None),
+        (PaymentStatus::Completed, _) =>
+            (NwcTransactionState::Settled, payment.finalized_at()),
+        // Incoming payments only fail if their invoice expired or was
+        // canceled. Either way, it can't be paid.
+        (PaymentStatus::Failed, NwcTransactionType::Incoming) =>
+            (NwcTransactionState::Expired, None),
+        (PaymentStatus::Failed, NwcTransactionType::Outgoing) =>
+            (NwcTransactionState::Failed, None),
+    };
+    let created_at = payment.created_at().unwrap_or_else(TimestampMs::now);
+
+    let invoice = pwm.metadata.invoice.as_deref().cloned();
+    Ok(NwcTransaction {
+        transaction_type,
+        state: tx_state,
+        description: invoice
+            .as_ref()
+            .and_then(Invoice::description_str)
+            .map(str::to_owned),
+        description_hash: invoice.as_ref().and_then(Invoice::description_hash),
+        preimage: payment.preimage(),
+        payment_hash,
+        // Unpaid amountless invoices have no amount
+        amount_msat: payment.amount().map_or(0, |amount| amount.msat()),
+        fees_paid_msat: payment.fee().msat(),
+        created_at_secs: created_at.to_secs(),
+        expires_at_secs: payment.expires_at().map(TimestampMs::to_secs),
+        settled_at_secs: settled_at.map(TimestampMs::to_secs),
+        invoice,
     })
 }

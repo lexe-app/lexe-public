@@ -510,8 +510,8 @@ pub(crate) fn required_permission(method: &NwcMethod) -> Option<Permission> {
     match method {
         NwcMethod::GetInfo => Some(Permission::NodeInfo),
         NwcMethod::MakeInvoice => Some(Permission::CreateInvoice),
-        NwcMethod::LookupInvoice
-        | NwcMethod::ListTransactions
+        NwcMethod::LookupInvoice => Some(Permission::GetPaymentById),
+        NwcMethod::ListTransactions
         | NwcMethod::GetBalance
         | NwcMethod::MultiPayKeysend
         | NwcMethod::PayKeysend
