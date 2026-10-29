@@ -27,9 +27,9 @@ use lexe_api::{
     models::{
         command::CreateInvoiceRequest,
         nwc::nip47::{
-            GetInfoResponse, MakeInvoiceRequest, MakeInvoiceResponse, NwcError,
-            NwcErrorCode, NwcMethod, NwcRequestPayload, NwcResponsePayload,
-            NwcTransactionType,
+            GetInfoResponse, MakeInvoiceRequest, NwcError, NwcErrorCode,
+            NwcMethod, NwcRequestPayload, NwcResponsePayload, NwcTransaction,
+            NwcTransactionState, NwcTransactionType,
         },
     },
     types::{Empty, payments::PaymentKind},
@@ -248,7 +248,7 @@ async fn get_info(
 async fn make_invoice(
     state: &RouterState,
     req: MakeInvoiceRequest,
-) -> Result<MakeInvoiceResponse, NwcError> {
+) -> Result<NwcTransaction, NwcError> {
     // NIP-47 requires an `amount`, so `0` requests an amountless invoice.
     let amount =
         (req.amount_msat != 0).then(|| Amount::from_msat(req.amount_msat));
@@ -302,15 +302,18 @@ async fn make_invoice(
     .map_err(NwcError::internal)?;
 
     let invoice = response.invoice;
-    Ok(MakeInvoiceResponse {
+    Ok(NwcTransaction {
         transaction_type: NwcTransactionType::Incoming,
+        state: NwcTransactionState::Pending,
         description: invoice.description_str().map(str::to_owned),
         description_hash: invoice.description_hash(),
+        preimage: None,
         payment_hash: invoice.payment_hash(),
         amount_msat: req.amount_msat,
         fees_paid_msat: 0,
         created_at_secs: invoice.saturating_created_at().to_secs(),
-        expires_at_secs: invoice.saturating_expires_at().to_secs(),
-        invoice,
+        expires_at_secs: Some(invoice.saturating_expires_at().to_secs()),
+        settled_at_secs: None,
+        invoice: Some(invoice),
     })
 }

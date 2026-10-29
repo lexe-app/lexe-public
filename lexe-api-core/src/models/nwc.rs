@@ -217,7 +217,7 @@ pub mod nip47 {
     use crate::types::Empty;
     use crate::types::{
         invoice::{DescriptionHash, Invoice},
-        payments::PaymentHash,
+        payments::{PaymentHash, PaymentPreimage},
     };
 
     /// NWC request method, e.g. `"get_info"`.
@@ -400,14 +400,17 @@ pub mod nip47 {
         pub expiry_secs: Option<u32>,
     }
 
-    /// Response for the `make_invoice` method: the NIP-47 transaction for the
-    /// new invoice.
+    /// A NIP-47 transaction: an invoice or a payment. The result of e.g.
+    /// `make_invoice`.
     #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
     #[cfg_attr(any(test, feature = "test-utils"), derive(Arbitrary))]
-    pub struct MakeInvoiceResponse {
+    pub struct NwcTransaction {
         #[serde(rename = "type")]
         pub transaction_type: NwcTransactionType,
-        pub invoice: Invoice,
+        pub state: NwcTransactionState,
+        /// `None` for e.g. keysend payments.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pub invoice: Option<Invoice>,
         #[serde(skip_serializing_if = "Option::is_none")]
         #[cfg_attr(
             any(test, feature = "test-utils"),
@@ -416,6 +419,9 @@ pub mod nip47 {
         pub description: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pub description_hash: Option<DescriptionHash>,
+        /// `None` if unpaid.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pub preimage: Option<PaymentPreimage>,
         pub payment_hash: PaymentHash,
         #[serde(rename = "amount")]
         pub amount_msat: u64,
@@ -424,9 +430,18 @@ pub mod nip47 {
         /// Unix timestamp.
         #[serde(rename = "created_at")]
         pub created_at_secs: u64,
-        /// Unix timestamp.
-        #[serde(rename = "expires_at")]
-        pub expires_at_secs: u64,
+        /// Unix timestamp. `None` if the transaction doesn't expire.
+        #[serde(
+            rename = "expires_at",
+            skip_serializing_if = "Option::is_none"
+        )]
+        pub expires_at_secs: Option<u64>,
+        /// Unix timestamp. `None` if unpaid.
+        #[serde(
+            rename = "settled_at",
+            skip_serializing_if = "Option::is_none"
+        )]
+        pub settled_at_secs: Option<u64>,
     }
 
     /// Whether a NIP-47 transaction is an invoice or a payment.
@@ -437,6 +452,20 @@ pub mod nip47 {
     pub enum NwcTransactionType {
         Incoming,
         Outgoing,
+    }
+
+    /// The state of a NIP-47 transaction.
+    #[derive(Copy, Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+    #[cfg_attr(any(test, feature = "test-utils"), derive(Arbitrary))]
+    #[cfg_attr(test, derive(strum::VariantArray))]
+    #[serde(rename_all = "snake_case")]
+    pub enum NwcTransactionState {
+        Pending,
+        Settled,
+        /// An unpaid invoice which can no longer be paid.
+        Expired,
+        /// A payment which failed.
+        Failed,
     }
 
     /// NWC error codes.
@@ -530,7 +559,7 @@ mod test {
     use crate::types::{
         Empty,
         invoice::{DescriptionHash, Invoice},
-        payments::PaymentHash,
+        payments::{PaymentHash, PaymentPreimage},
     };
 
     #[test]
@@ -583,9 +612,9 @@ mod test {
         use nip47::*;
         roundtrip::json_value_roundtrip_proptest::<GetInfoResponse>();
         roundtrip::json_value_roundtrip_proptest::<MakeInvoiceRequest>();
-        roundtrip::json_value_roundtrip_proptest::<MakeInvoiceResponse>();
+        roundtrip::json_value_roundtrip_proptest::<NwcTransaction>();
         roundtrip::json_value_roundtrip_proptest::<
-            NwcResponsePayload<MakeInvoiceResponse>,
+            NwcResponsePayload<NwcTransaction>,
         >();
     }
 
@@ -629,27 +658,33 @@ mod test {
 
         let mut rng = FastRng::from_u64(20261013);
         let invoice = arbitrary::gen_value(&mut rng, any::<Invoice>());
-        let result = MakeInvoiceResponse {
+        let result = NwcTransaction {
             transaction_type: NwcTransactionType::Incoming,
-            invoice: invoice.clone(),
+            state: NwcTransactionState::Settled,
+            invoice: Some(invoice.clone()),
             description: Some("string".to_owned()),
             description_hash: Some(DescriptionHash::from_array([0x42; 32])),
+            preimage: Some(PaymentPreimage::from_array([0x13; 32])),
             payment_hash: PaymentHash::from_array([0x69; 32]),
             amount_msat: 123,
             fees_paid_msat: 0,
             created_at_secs: 1_700_000_000,
-            expires_at_secs: 1_700_003_600,
+            expires_at_secs: Some(1_700_003_600),
+            settled_at_secs: Some(1_700_000_060),
         };
         let expected = json!({
             "type": "incoming",
+            "state": "settled",
             "invoice": invoice.to_string(),
             "description": "string",
             "description_hash": "42".repeat(32),
+            "preimage": "13".repeat(32),
             "payment_hash": "69".repeat(32),
             "amount": 123,
             "fees_paid": 0,
             "created_at": 1_700_000_000,
             "expires_at": 1_700_003_600,
+            "settled_at": 1_700_000_060,
         });
         assert_eq!(serde_json::to_value(result).unwrap(), expected);
 
@@ -719,6 +754,14 @@ mod test {
     fn nwc_transaction_type_serde_backwards_compat() {
         let expected_ser = r#"["incoming","outgoing"]"#;
         roundtrip::json_unit_enum_backwards_compat::<nip47::NwcTransactionType>(
+            expected_ser,
+        );
+    }
+
+    #[test]
+    fn nwc_transaction_state_serde_backwards_compat() {
+        let expected_ser = r#"["pending","settled","expired","failed"]"#;
+        roundtrip::json_unit_enum_backwards_compat::<nip47::NwcTransactionState>(
             expected_ser,
         );
     }
