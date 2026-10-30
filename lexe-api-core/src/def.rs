@@ -98,8 +98,8 @@ use crate::{
         nwc::{
             CreateNwcClientRequest, CreateNwcClientResponse, DbNwcClient,
             DbNwcClientFields, GetNwcClients, ListNwcClientResponse,
-            NostrPkStruct, UpdateNwcClientRequest, UpdateNwcClientResponse,
-            VecDbNwcClient,
+            NostrPkStruct, NwcListPayments, NwcListPaymentsResponse,
+            UpdateNwcClientRequest, UpdateNwcClientResponse, VecDbNwcClient,
         },
         runner::{
             MegaNodeApiUserEvictRequest, MegaNodeApiUserRunRequest,
@@ -1120,6 +1120,16 @@ pub trait NodeBackendApi {
         req: NostrPkStruct,
         auth: BearerAuthToken,
     ) -> Result<Empty, BackendApiError>;
+
+    /// GET /node/v1/nwc_payments [`NwcListPayments`]
+    ///                        -> [`NwcListPaymentsResponse`]
+    ///
+    /// Fetches a page of Lightning payments for NWC's `list_transactions`.
+    async fn nwc_list_payments(
+        &self,
+        req: &NwcListPayments,
+        auth: BearerAuthToken,
+    ) -> Result<NwcListPaymentsResponse, BackendApiError>;
 }
 
 /// Defines the api that the LSP exposes to user nodes.

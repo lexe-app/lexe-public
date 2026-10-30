@@ -18,6 +18,8 @@ use lexe_std::const_utils;
 use proptest_derive::Arbitrary;
 use serde::{Deserialize, Serialize};
 
+use crate::types::payments::{DbPaymentV2, PaymentDirection, PaymentStatus};
+
 /// A Nostr x-only public key. Like `nostr::PublicKey`, it isn't validated as a
 /// curve point.
 #[derive(Copy, Clone, Eq, Hash, PartialEq, RefCast)]
@@ -184,6 +186,34 @@ pub struct GetNwcClients {
 #[cfg_attr(any(test, feature = "test-utils"), derive(Arbitrary))]
 pub struct VecDbNwcClient {
     pub nwc_clients: Vec<DbNwcClient>,
+}
+
+/// Query for a page of the user's Lightning payments with a payment hash,
+/// newest first, i.e. in descending `(created_at, id)` order. Only for NWC's
+/// `list_transactions`, whose transactions all have a payment hash.
+#[derive(Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(any(test, feature = "test-utils"), derive(Arbitrary))]
+pub struct NwcListPayments {
+    /// Only payments created at or after this time.
+    pub created_from: Option<TimestampMs>,
+    /// Only payments created at or before this time.
+    pub created_until: Option<TimestampMs>,
+    /// Only payments in this direction.
+    pub direction: Option<PaymentDirection>,
+    /// Only payments with this status.
+    pub status: Option<PaymentStatus>,
+    /// The number of matching payments to skip.
+    pub offset: u32,
+    /// The max number of payments to return.
+    pub limit: u16,
+}
+
+/// A page of [`NwcListPayments`] results.
+#[derive(Debug, PartialEq, Serialize, Deserialize)]
+pub struct NwcListPaymentsResponse {
+    pub payments: Vec<DbPaymentV2>,
+    /// The number of payments matching the query, across all pages.
+    pub total_count: u32,
 }
 
 // ---- Nostr events ---- //
@@ -612,6 +642,11 @@ mod test {
     #[test]
     fn nostr_client_pk_roundtrip() {
         roundtrip::json_value_roundtrip_proptest::<NostrPkStruct>();
+    }
+
+    #[test]
+    fn nwc_list_payments_roundtrip() {
+        roundtrip::query_string_roundtrip_proptest::<NwcListPayments>();
     }
 
     #[test]

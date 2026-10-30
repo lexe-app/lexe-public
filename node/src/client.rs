@@ -22,7 +22,7 @@ use lexe_api::{
         lsp::GetExternalChannelsResponse,
         nwc::{
             DbNwcClient, DbNwcClientFields, GetNwcClients, NostrPkStruct,
-            VecDbNwcClient,
+            NwcListPayments, NwcListPaymentsResponse, VecDbNwcClient,
         },
         runner::{UserFinishedRequest, UserLeaseRenewalRequest},
     },
@@ -718,6 +718,19 @@ impl NodeBackendApi for NodeBackendClient {
         let req = self
             .rest
             .delete(format!("{backend}/node/v1/nwc_clients"), &req)
+            .bearer_auth(&auth);
+        self.rest.send(req).await
+    }
+
+    async fn nwc_list_payments(
+        &self,
+        req: &NwcListPayments,
+        auth: BearerAuthToken,
+    ) -> Result<NwcListPaymentsResponse, BackendApiError> {
+        let backend = &self.backend_url;
+        let req = self
+            .rest
+            .get(format!("{backend}/node/v1/nwc_payments"), req)
             .bearer_auth(&auth);
         self.rest.send(req).await
     }
