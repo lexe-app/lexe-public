@@ -46,7 +46,7 @@ use lexe_common::{
     time::TimestampMs,
 };
 use lexe_crypto::rng::SysRng;
-use lexe_ln::command::CreateInvoiceCaller;
+use lexe_ln::{command::CreateInvoiceCaller, payments::PaymentWithMetadata};
 use serde::{Deserialize, Serialize};
 use tracing::warn;
 
@@ -344,13 +344,20 @@ async fn lookup_invoice(
         .await
         .map_err(NwcError::internal)?
         .ok_or_else(|| NwcError::not_found("Invoice not found"))?;
+    nwc_transaction(pwm)
+        .ok_or_else(|| NwcError::internal("Not a Lightning payment"))
+}
+
+/// The NIP-47 transaction for a payment, or `None` if NWC can't represent it,
+/// e.g. on-chain payments.
+fn nwc_transaction(pwm: PaymentWithMetadata) -> Option<NwcTransaction> {
     let payment = &pwm.payment;
+    let payment_hash = payment.payment_hash()?;
 
     let transaction_type = match payment.direction() {
         PaymentDirection::Inbound => NwcTransactionType::Incoming,
         PaymentDirection::Outbound => NwcTransactionType::Outgoing,
-        PaymentDirection::Info =>
-            return Err(NwcError::internal("Unexpected info payment")),
+        PaymentDirection::Info => return None,
     };
     let (tx_state, settled_at) = match (payment.status(), transaction_type) {
         (PaymentStatus::Pending, _) => (NwcTransactionState::Pending, None),
@@ -366,7 +373,7 @@ async fn lookup_invoice(
     let created_at = payment.created_at().unwrap_or_else(TimestampMs::now);
 
     let invoice = pwm.metadata.invoice.as_deref().cloned();
-    Ok(NwcTransaction {
+    Some(NwcTransaction {
         transaction_type,
         state: tx_state,
         description: invoice
