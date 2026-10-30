@@ -452,6 +452,10 @@ impl NwcClient {
         }
     }
 
+    /// The longest response JSON [`Self::encrypt_response`] can encrypt:
+    /// `nostr`'s NIP-44 v2 plaintext limit.
+    pub(crate) const MAX_RESPONSE_LEN: usize = 65_536 - 128;
+
     /// Encrypt an NWC response's content.
     /// See [`decrypt_request`](Self::decrypt_request) for details.
     pub(crate) fn encrypt_response(
@@ -511,8 +515,8 @@ pub(crate) fn required_permission(method: &NwcMethod) -> Option<Permission> {
         NwcMethod::GetInfo => Some(Permission::NodeInfo),
         NwcMethod::MakeInvoice => Some(Permission::CreateInvoice),
         NwcMethod::LookupInvoice => Some(Permission::GetPaymentById),
-        NwcMethod::ListTransactions
-        | NwcMethod::GetBalance
+        NwcMethod::ListTransactions => Some(Permission::GetUpdatedPayments),
+        NwcMethod::GetBalance
         | NwcMethod::MultiPayKeysend
         | NwcMethod::PayKeysend
         | NwcMethod::MultiPayInvoice
@@ -1203,6 +1207,27 @@ mod test {
         assert_eq!(request(Some("nip04")).unwrap(), NwcEncryption::Nip04);
         assert_eq!(request(Some("nip44_v2")).unwrap(), NwcEncryption::Nip44);
         request(Some("nip44_v3")).unwrap_err();
+    }
+
+    /// Pins [`NwcClient::MAX_RESPONSE_LEN`] to `nostr`'s limit.
+    #[test]
+    fn test_max_response_len() {
+        let mut rng = FastRng::from_u64(2026103001);
+        let now = TimestampMs::from_secs_u32(2026103001);
+        let (client, _) = NwcClient::new(
+            &mut rng,
+            &test_nwc_master_key(),
+            DeployEnv::Prod,
+            &test_username(),
+            test_data("test"),
+            now,
+        );
+        let mut encrypt = |len| {
+            let response = "x".repeat(len);
+            client.encrypt_response(&mut rng, NwcEncryption::Nip44, &response)
+        };
+        encrypt(NwcClient::MAX_RESPONSE_LEN).unwrap();
+        encrypt(NwcClient::MAX_RESPONSE_LEN + 1).unwrap_err();
     }
 
     #[test]

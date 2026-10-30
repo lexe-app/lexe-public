@@ -20,17 +20,23 @@
 //!
 //! [`NWC_REQUEST_MAX_CLOCK_SKEW`]: lexe_common::constants::NWC_REQUEST_MAX_CLOCK_SKEW
 
+use std::time::Duration;
+
 use anyhow::Context;
 use bytes::Bytes;
 use lexe_api::{
     error::NodeApiError,
     models::{
         command::CreateInvoiceRequest,
-        nwc::nip47::{
-            GetInfoResponse, LookupInvoiceRequest, MakeInvoiceRequest,
-            NwcError, NwcErrorCode, NwcMethod, NwcRequestPayload,
-            NwcResponsePayload, NwcTransaction, NwcTransactionState,
-            NwcTransactionType,
+        nwc::{
+            NwcListPayments,
+            nip47::{
+                GetInfoResponse, ListTransactionsRequest,
+                ListTransactionsResponse, LookupInvoiceRequest,
+                MakeInvoiceRequest, NwcError, NwcErrorCode, NwcMethod,
+                NwcRequestPayload, NwcResponsePayload, NwcTransaction,
+                NwcTransactionState, NwcTransactionType,
+            },
         },
     },
     types::{
@@ -57,6 +63,10 @@ use crate::{
 
 /// `LxColors.moneyGoUp`
 const NODE_COLOR: &str = "14b87d";
+
+/// The max transactions per `list_transactions` page. NWC-05 recommends small
+/// pages, and each must fit in [`NwcClient::MAX_RESPONSE_LEN`].
+const LIST_TRANSACTIONS_MAX_LIMIT: u16 = 20;
 
 /// Handle a signed NWC request event for `user_pk`'s node. Returns the signed
 /// response event.
@@ -177,6 +187,8 @@ async fn dispatch(
         NwcMethod::MakeInvoice => call(req, |p| make_invoice(state, p)).await,
         NwcMethod::LookupInvoice =>
             call(req, |p| lookup_invoice(state, p)).await,
+        NwcMethod::ListTransactions =>
+            call(req, |p| list_transactions(state, p)).await,
         _ => not_implemented(),
     }
 }
@@ -221,8 +233,15 @@ fn response_json<R: Serialize>(
         result,
         error,
     };
-    serde_json::to_string(&payload)
-        .expect("NwcResponsePayload serialization cannot fail")
+    let json = serde_json::to_string(&payload)
+        .expect("NwcResponsePayload serialization cannot fail");
+
+    // The client couldn't decrypt it, so ask for less instead
+    if json.len() > NwcClient::MAX_RESPONSE_LEN {
+        let error = NwcError::other("Response too large; request less");
+        return error_json(method, error);
+    }
+    json
 }
 
 async fn get_info(
@@ -346,6 +365,65 @@ async fn lookup_invoice(
         .ok_or_else(|| NwcError::not_found("Invoice not found"))?;
     nwc_transaction(pwm)
         .ok_or_else(|| NwcError::internal("Not a Lightning payment"))
+}
+
+async fn list_transactions(
+    state: &RouterState,
+    req: ListTransactionsRequest,
+) -> Result<ListTransactionsResponse, NwcError> {
+    // Some clients send `0` for an unset `limit` or `until`
+    let limit = req.limit.filter(|&limit| limit != 0);
+    let until_secs = req.until_secs.filter(|&secs| secs != 0);
+
+    let to_timestamp =
+        |secs| TimestampMs::from_secs(secs).map_err(NwcError::other);
+    let created_from = req.from_secs.map(to_timestamp).transpose()?;
+    // `until` is inclusive, so include all of its second
+    let created_until = until_secs
+        .map(to_timestamp)
+        .transpose()?
+        .map(|until| until.saturating_add(Duration::from_millis(999)));
+
+    let direction = req.transaction_type.map(|tx_type| match tx_type {
+        NwcTransactionType::Incoming => PaymentDirection::Inbound,
+        NwcTransactionType::Outgoing => PaymentDirection::Outbound,
+    });
+    // Without `unpaid`, list only settled transactions
+    let status = (!req.unpaid).then_some(PaymentStatus::Completed);
+
+    let max = LIST_TRANSACTIONS_MAX_LIMIT;
+    let limit =
+        limit.map_or(max, |limit| u16::try_from(limit).unwrap_or(max).min(max));
+
+    let nwc_req = NwcListPayments {
+        created_from,
+        created_until,
+        direction,
+        status,
+        offset: req.offset.unwrap_or(0),
+        limit,
+    };
+    let (pwms, total_count) = state
+        .persister
+        .read_nwc_payments(&nwc_req)
+        .await
+        .map_err(NwcError::internal)?;
+    // Skipping a payment would make `total_count` overcount, so the backend
+    // only lists payments NWC can represent
+    let transactions = pwms
+        .into_iter()
+        .map(|pwm| {
+            let id = pwm.payment.id();
+            nwc_transaction(pwm).ok_or_else(|| {
+                NwcError::internal(format!("Payment {id} isn't a transaction"))
+            })
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+
+    Ok(ListTransactionsResponse {
+        transactions,
+        total_count,
+    })
 }
 
 /// The NIP-47 transaction for a payment, or `None` if NWC can't represent it,

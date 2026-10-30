@@ -35,7 +35,12 @@
 //! - Archive: Copy the primary monitor to the archive namespace, queue backups,
 //!   then delete the primary live monitor.
 
-use std::{collections::HashMap, str::FromStr, sync::Arc, time::SystemTime};
+use std::{
+    collections::{HashMap, HashSet},
+    str::FromStr,
+    sync::Arc,
+    time::SystemTime,
+};
 
 use anyhow::{Context, anyhow, ensure};
 use async_trait::async_trait;
@@ -51,7 +56,10 @@ use lexe_api::{
             GetNewPayments, GetUpdatedPaymentMetadata, GetUpdatedPayments,
             PaymentIdStruct, VecPaymentId,
         },
-        nwc::{DbNwcClient, DbNwcClientFields, GetNwcClients},
+        nwc::{
+            DbNwcClient, DbNwcClientFields, GetNwcClients, NwcListPayments,
+            NwcListPaymentsResponse,
+        },
     },
     types::{
         Empty,
@@ -604,6 +612,77 @@ impl NodePersister {
             .transpose()?;
 
         Ok(maybe_basic_payment)
+    }
+
+    /// Fetch a page of Lightning payments for NWC's `list_transactions`, and
+    /// the number matching `req` across all pages.
+    pub(crate) async fn read_nwc_payments(
+        &self,
+        req: &NwcListPayments,
+    ) -> anyhow::Result<(Vec<PaymentWithMetadata>, u32)> {
+        let token = self.get_token().await?;
+        let NwcListPaymentsResponse {
+            payments: db_payments,
+            total_count,
+        } = self
+            .backend_api
+            .nwc_list_payments(req, token)
+            .await
+            .context("Could not fetch NWC payments")?;
+        let num_payments = db_payments.len();
+        let limit = req.limit;
+        ensure!(
+            num_payments <= usize::from(limit),
+            "Got {num_payments} payments, over the limit of {limit}",
+        );
+
+        // Fetch corresponding metadata
+        let ids = db_payments
+            .iter()
+            .map(|p| PaymentId::from_str(&p.id))
+            .collect::<Result<Vec<_>, _>>()
+            .context("Invalid payment id")?;
+        let unique_ids = ids.iter().collect::<HashSet<_>>();
+        ensure!(unique_ids.len() == ids.len(), "Got duplicate payments");
+        let mut metadatas = self
+            .get_payment_metadatas_by_ids(ids)
+            .await?
+            .into_iter()
+            .map(|m| (m.id.clone(), m))
+            .collect::<HashMap<_, _>>();
+
+        // Decrypt, ensuring each payment matches the query
+        let in_range = |created_at: TimestampMs| {
+            req.created_from.is_none_or(|from| from <= created_at)
+                && req.created_until.is_none_or(|until| created_at <= until)
+        };
+        let matches = |payment: &PaymentV2| {
+            req.direction.is_none_or(|d| payment.direction() == d)
+                && req.status.is_none_or(|s| payment.status() == s)
+                && payment.created_at().is_none_or(in_range)
+        };
+        let pwms = db_payments
+            .into_iter()
+            .map(|p| {
+                let metadata = metadatas.remove(&p.id);
+                let pwm = self.decrypt_payment_with_metadata(p, metadata)?;
+                let id = pwm.payment.id();
+                ensure!(
+                    matches(&pwm.payment),
+                    "Payment {id} doesn't match the query",
+                );
+                Ok(pwm)
+            })
+            .collect::<anyhow::Result<Vec<_>>>()?;
+
+        // Newest first. Ties are ordered by the DB's `id` collation, so only
+        // `created_at` is checked.
+        let newest_first = pwms.is_sorted_by(|a, b| {
+            a.payment.created_at() >= b.payment.created_at()
+        });
+        ensure!(newest_first, "Payments aren't newest first");
+
+        Ok((pwms, total_count))
     }
 
     pub(crate) async fn read_payments_by_ids(

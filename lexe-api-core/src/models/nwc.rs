@@ -440,6 +440,41 @@ pub mod nip47 {
         pub invoice: Option<Invoice>,
     }
 
+    /// Request for the `list_transactions` method ([NWC-05]).
+    ///
+    /// [NWC-05]: https://github.com/nostr-wallet-connect/nwc/blob/main/05.md
+    #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+    #[cfg_attr(any(test, feature = "test-utils"), derive(Arbitrary))]
+    pub struct ListTransactionsRequest {
+        /// Unix timestamp, inclusive.
+        #[serde(rename = "from", skip_serializing_if = "Option::is_none")]
+        pub from_secs: Option<u64>,
+        /// Unix timestamp, inclusive.
+        #[serde(rename = "until", skip_serializing_if = "Option::is_none")]
+        pub until_secs: Option<u64>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pub limit: Option<u32>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pub offset: Option<u32>,
+        /// Whether to include unpaid transactions.
+        #[serde(default)]
+        pub unpaid: bool,
+        /// `None` lists both incoming and outgoing transactions.
+        #[serde(rename = "type", skip_serializing_if = "Option::is_none")]
+        pub transaction_type: Option<NwcTransactionType>,
+    }
+
+    /// Response for the `list_transactions` method: the page of transactions,
+    /// newest first.
+    #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+    #[cfg_attr(any(test, feature = "test-utils"), derive(Arbitrary))]
+    pub struct ListTransactionsResponse {
+        pub transactions: Vec<NwcTransaction>,
+        /// The number of transactions matching the request's filters, across
+        /// all pages.
+        pub total_count: u32,
+    }
+
     /// A NIP-47 transaction: an invoice or a payment. The result of e.g.
     /// `make_invoice` and `lookup_invoice`.
     #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -665,6 +700,8 @@ mod test {
         roundtrip::json_value_roundtrip_proptest::<GetInfoResponse>();
         roundtrip::json_value_roundtrip_proptest::<MakeInvoiceRequest>();
         roundtrip::json_value_roundtrip_proptest::<LookupInvoiceRequest>();
+        roundtrip::json_value_roundtrip_proptest::<ListTransactionsRequest>();
+        roundtrip::json_value_roundtrip_proptest::<ListTransactionsResponse>();
         roundtrip::json_value_roundtrip_proptest::<NwcTransaction>();
         roundtrip::json_value_roundtrip_proptest::<
             NwcResponsePayload<NwcTransaction>,
@@ -728,6 +765,37 @@ mod test {
         };
         assert_eq!(params.unwrap(), expected);
 
+        // The spec's `list_transactions` example, and its defaults.
+        let params = json!({
+            "from": 1693876973,
+            "until": 1703225078,
+            "limit": 10,
+            "offset": 0,
+            "unpaid": true,
+            "type": "incoming",
+        });
+        let params = serde_json::from_value::<ListTransactionsRequest>(params);
+        let expected = ListTransactionsRequest {
+            from_secs: Some(1693876973),
+            until_secs: Some(1703225078),
+            limit: Some(10),
+            offset: Some(0),
+            unpaid: true,
+            transaction_type: Some(NwcTransactionType::Incoming),
+        };
+        assert_eq!(params.unwrap(), expected);
+        let params =
+            serde_json::from_value::<ListTransactionsRequest>(json!({}));
+        let expected = ListTransactionsRequest {
+            from_secs: None,
+            until_secs: None,
+            limit: None,
+            offset: None,
+            unpaid: false,
+            transaction_type: None,
+        };
+        assert_eq!(params.unwrap(), expected);
+
         let result = NwcTransaction {
             transaction_type: NwcTransactionType::Incoming,
             state: NwcTransactionState::Settled,
@@ -756,6 +824,12 @@ mod test {
             "expires_at": 1_700_003_600,
             "settled_at": 1_700_000_060,
         });
+        assert_eq!(serde_json::to_value(&result).unwrap(), expected);
+        let result = ListTransactionsResponse {
+            transactions: vec![result],
+            total_count: 42,
+        };
+        let expected = json!({ "transactions": [expected], "total_count": 42 });
         assert_eq!(serde_json::to_value(result).unwrap(), expected);
 
         // Block hashes are in display order.
