@@ -112,9 +112,9 @@ pub mod legacy_sweep;
 
 /// Lexe's on-chain wallet, wrapping BDK's [`Wallet`]. Comes in two forms:
 ///
-/// - [`OnchainWallet::init`]: the live wallet, with External (receive),
-///   Internal (change), and SingleUse keychains.
-/// - [`OnchainWallet::init_legacy`]: the pre-node-v0.9.1 wallet swept by
+/// - [`OnchainWallet::new`]: the live wallet, with External (receive), Internal
+///   (change), and SingleUse keychains.
+/// - [`OnchainWallet::new_legacy`]: the pre-node-v0.9.1 wallet swept by
 ///   [`legacy_sweep`], with only the External and Internal keychains and its
 ///   own changeset file.
 #[derive(Clone)]
@@ -240,79 +240,31 @@ impl OnchainWallet {
     /// already cover, while [`Self::persist_and_wait`] waits for a free slot.
     const PERSISTER_CHANNEL_SIZE: usize = 16;
 
-    /// Init a [`OnchainWallet`] from a master extended private key and
-    /// [`ChangeSet`]. Wallet addresses are generated according to the
-    /// [BIP 84] standard. See also [BIP 44].
+    /// Loads an [`OnchainWallet`] from a master extended private key and
+    /// [`ChangeSet`], or creates it if there is no changeset. Wallet addresses
+    /// are generated according to the [BIP 84] standard. See also [BIP 44].
+    ///
+    /// Also returns whether the wallet was created. A created wallet has no tx
+    /// history until [`Self::full_sync`].
     ///
     /// The master xprv is normally from [`RootSeed::derive_bip32_master_xprv`].
     ///
     /// [BIP 84]: https://github.com/bitcoin/bips/blob/master/bip-0084.mediawiki
     /// [BIP 44]: https://github.com/bitcoin/bips/blob/master/bip-0044.mediawiki
     /// [`RootSeed::derive_bip32_master_xprv`]: lexe_common::root_seed::RootSeed::derive_bip32_master_xprv
-    pub async fn init(
+    pub fn new(
         master_xprv: bitcoin::bip32::Xpriv,
         network: Network,
-        esplora: &LexeEsplora,
         fee_estimates: Arc<FeeEstimates>,
         coin_selector: LexeCoinSelector,
         maybe_changeset: Option<ChangeSet>,
         scan_params: AddressScanParams,
-    ) -> anyhow::Result<(Self, mpsc::Receiver<WalletPersistRequest>)> {
-        let is_legacy = false;
-        Self::init_inner(
-            master_xprv,
-            network,
-            esplora,
-            fee_estimates,
-            coin_selector,
-            maybe_changeset,
-            scan_params,
-            is_legacy,
-        )
-        .await
-    }
-
-    /// Init the legacy (<= node-v0.9.1) on-chain wallet for [`legacy_sweep`].
-    /// Persists to the legacy changeset file. Has no single-use keychain and
-    /// no persister task: [`legacy_sweep`] persists it directly.
-    pub async fn init_legacy(
-        legacy_master_xprv: bitcoin::bip32::Xpriv,
-        network: Network,
-        esplora: &LexeEsplora,
-        fee_estimates: Arc<FeeEstimates>,
-        coin_selector: LexeCoinSelector,
-        maybe_changeset: Option<ChangeSet>,
-        scan_params: AddressScanParams,
-    ) -> anyhow::Result<Self> {
-        let is_legacy = true;
-        let (wallet, _wallet_persister_rx) = Self::init_inner(
-            legacy_master_xprv,
-            network,
-            esplora,
-            fee_estimates,
-            coin_selector,
-            maybe_changeset,
-            scan_params,
-            is_legacy,
-        )
-        .await?;
-        Ok(wallet)
-    }
-
-    #[instrument(skip_all, name = "(wallet-init)")]
-    async fn init_inner(
-        master_xprv: bitcoin::bip32::Xpriv,
-        network: Network,
-        esplora: &LexeEsplora,
-        fee_estimates: Arc<FeeEstimates>,
-        coin_selector: LexeCoinSelector,
-        maybe_changeset: Option<ChangeSet>,
-        scan_params: AddressScanParams,
-        is_legacy: bool,
-    ) -> anyhow::Result<(Self, mpsc::Receiver<WalletPersistRequest>)> {
+    ) -> anyhow::Result<(Self, mpsc::Receiver<WalletPersistRequest>, bool)>
+    {
         let (wallet_persister_tx, wallet_persister_rx) =
             mpsc::channel(Self::PERSISTER_CHANNEL_SIZE);
-        let (lexe_wallet, wallet_created) = Self::new(
+        let is_legacy = false;
+        let (wallet, wallet_created) = Self::new_inner(
             master_xprv,
             network,
             fee_estimates,
@@ -322,18 +274,36 @@ impl OnchainWallet {
             wallet_persister_tx,
             is_legacy,
         )?;
-
-        if wallet_created {
-            lexe_wallet
-                .full_sync(esplora)
-                .await
-                .context("Failed to conduct initial full sync")?;
-        }
-
-        Ok((lexe_wallet, wallet_persister_rx))
+        Ok((wallet, wallet_persister_rx, wallet_created))
     }
 
-    fn new(
+    /// [`Self::new`] for the legacy (<= node-v0.9.1) wallet swept by
+    /// [`legacy_sweep`]. It has no persister task, so [`legacy_sweep`]
+    /// persists it directly.
+    pub fn new_legacy(
+        legacy_master_xprv: bitcoin::bip32::Xpriv,
+        network: Network,
+        fee_estimates: Arc<FeeEstimates>,
+        coin_selector: LexeCoinSelector,
+        maybe_changeset: Option<ChangeSet>,
+        scan_params: AddressScanParams,
+    ) -> anyhow::Result<(Self, bool)> {
+        let (wallet_persister_tx, _wallet_persister_rx) =
+            mpsc::channel(Self::PERSISTER_CHANNEL_SIZE);
+        let is_legacy = true;
+        Self::new_inner(
+            legacy_master_xprv,
+            network,
+            fee_estimates,
+            coin_selector,
+            maybe_changeset,
+            scan_params,
+            wallet_persister_tx,
+            is_legacy,
+        )
+    }
+
+    fn new_inner(
         master_xprv: bitcoin::bip32::Xpriv,
         network: Network,
         fee_estimates: Arc<FeeEstimates>,
@@ -500,7 +470,7 @@ impl OnchainWallet {
         let (wallet_persister_tx, wallet_persister_rx) =
             mpsc::channel(Self::PERSISTER_CHANNEL_SIZE);
         let is_legacy = false;
-        let (wallet, _wallet_created) = OnchainWallet::new(
+        let (wallet, _wallet_created) = OnchainWallet::new_inner(
             master_xprv,
             network,
             fee_estimates,
@@ -3504,7 +3474,7 @@ mod test {
         let (wallet_persister_tx, _wallet_persister_rx) =
             mpsc::channel(OnchainWallet::PERSISTER_CHANNEL_SIZE);
         let is_legacy = true;
-        let (wallet, _wallet_created) = OnchainWallet::new(
+        let (wallet, _wallet_created) = OnchainWallet::new_inner(
             master_xprv,
             network,
             FeeEstimates::dummy(),
@@ -4421,7 +4391,7 @@ mod test {
             let our_su_desc = our_su_desc.unwrap();
 
             // BDK's implementation.
-            // This is also how we use `Bip84` in `OnchainWallet::init`
+            // This is also how we use `Bip84` in `OnchainWallet::new`
             let (bdk_desc_ext, _, _) =
                 Bip84(master_xprv, KeychainKind::External)
                     .build(network.to_bitcoin())

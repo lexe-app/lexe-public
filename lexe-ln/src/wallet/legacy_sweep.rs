@@ -89,26 +89,28 @@ async fn do_legacy_sweep<
         }
     };
 
-    // Initialize the legacy wallet. If no changeset exists, init will
-    // full_sync to discover any funds.
-    let legacy_wallet_res = OnchainWallet::init_legacy(
+    // Initialize the legacy wallet. A created wallet full syncs to discover
+    // any funds.
+    let legacy_wallet_res = OnchainWallet::new_legacy(
         ctx.legacy_master_xprv,
         ctx.network,
-        &ctx.esplora,
         ctx.fee_estimates.clone(),
         ctx.coin_selector,
         maybe_legacy_changeset,
         AddressScanParams::default(),
     )
-    .await
     .context("Failed to init legacy wallet");
-    let legacy_wallet = match legacy_wallet_res {
-        Ok(wallet) => wallet,
+    let (legacy_wallet, created) = match legacy_wallet_res {
+        Ok(wallet_created) => wallet_created,
         Err(err) => {
             error!("{err:#}");
             return;
         }
     };
+    if created && let Err(err) = legacy_wallet.full_sync(&ctx.esplora).await {
+        error!("Legacy wallet full sync failed: {err:#}");
+        return;
+    }
 
     // Sync and attempt to sweep the legacy wallet
     if let Err(err) = sync_and_sweep(&ctx, &legacy_wallet).await {

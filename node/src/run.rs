@@ -539,16 +539,14 @@ impl UserNode {
                 None
             };
 
-        let (wallet, wallet_persister_rx) = OnchainWallet::init(
+        let (wallet, wallet_persister_rx, wallet_created) = OnchainWallet::new(
             bip39_master_xprv,
             network,
-            &esplora,
             fee_estimates.clone(),
             coin_selector,
             maybe_changeset,
             AddressScanParams::default(),
         )
-        .await
         .context("Could not init BDK wallet")?;
         static_tasks.push(wallet::spawn_wallet_persister_task(
             persister.clone(),
@@ -683,19 +681,29 @@ impl UserNode {
         .context("Could not read channel manager")?;
 
         // Init the NodeChannelManager
-        let channel_manager = NodeChannelManager::new(
-            network,
-            (*config).clone(),
-            maybe_manager,
-            keys_manager.clone(),
-            fee_estimates.clone(),
-            chain_monitor.clone(),
-            tx_broadcaster.clone(),
-            router.clone(),
-            message_router.clone(),
-            logger.clone(),
-        )
-        .context("Could not init NodeChannelManager")?;
+        let (channel_manager, channel_manager_created) =
+            NodeChannelManager::new(
+                network,
+                (*config).clone(),
+                maybe_manager,
+                keys_manager.clone(),
+                fee_estimates.clone(),
+                chain_monitor.clone(),
+                tx_broadcaster.clone(),
+                router.clone(),
+                message_router.clone(),
+                logger.clone(),
+            )
+            .context("Could not init NodeChannelManager")?;
+
+        // A created wallet must discover its funds, unless the node itself is
+        // new and so has none.
+        if wallet_created && !channel_manager_created {
+            wallet
+                .full_sync(&esplora)
+                .await
+                .context("Failed to conduct initial full sync")?;
+        }
 
         // The active HBA offer ID, cached so the payments manager can label
         // inbound receives to it with `PaymentKind::HumanBitcoinAddress`.

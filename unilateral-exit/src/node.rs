@@ -143,17 +143,22 @@ impl RecoveryNode {
             .await
             .context("Failed to read wallet changeset")?;
         let master_xprv = args.root_seed.derive_bip32_master_xprv(network);
-        let (wallet, wallet_persister_rx) = OnchainWallet::init(
+        let (wallet, wallet_persister_rx, wallet_created) = OnchainWallet::new(
             master_xprv,
             network,
-            &esplora,
             fee_estimates.clone(),
             LexeCoinSelector::default(),
             maybe_changeset,
             RECOVERY_SCAN_PARAMS,
         )
-        .await
         .context("Failed to init BDK wallet")?;
+        // The backups do not include a wallet changeset.
+        if wallet_created {
+            wallet
+                .full_sync(&esplora)
+                .await
+                .context("Failed to conduct initial full sync")?;
+        }
         tasks.push(wallet::spawn_wallet_persister_task(
             persister.clone(),
             wallet.clone(),

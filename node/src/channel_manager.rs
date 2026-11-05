@@ -44,9 +44,10 @@ impl NodeChannelManager {
         router: Arc<RouterType>,
         message_router: Arc<MessageRouterType>,
         logger: LexeTracingLogger,
-    ) -> anyhow::Result<Self> {
+    ) -> anyhow::Result<(Self, bool)> {
         debug!("Initializing channel manager");
 
+        let created = maybe_manager.is_none();
         let (best_block, inner, label) = match maybe_manager {
             Some((best_block, mgr)) => (best_block, mgr, "persisted"),
             None => {
@@ -87,7 +88,7 @@ impl NodeChannelManager {
             "Loaded {label} channel manager"
         );
 
-        Ok(Self(Arc::new(inner)))
+        Ok((Self(Arc::new(inner)), created))
     }
 
     /// Ensures that all channels are using the most up-to-date channel config.
