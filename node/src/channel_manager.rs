@@ -33,7 +33,7 @@ impl Deref for NodeChannelManager {
 }
 
 impl NodeChannelManager {
-    pub(crate) fn init(
+    pub(crate) fn new(
         network: Network,
         config: UserConfig,
         maybe_manager: Option<(BlockLocator, ChannelManagerType)>,

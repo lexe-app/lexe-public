@@ -683,7 +683,7 @@ impl UserNode {
         .context("Could not read channel manager")?;
 
         // Init the NodeChannelManager
-        let channel_manager = NodeChannelManager::init(
+        let channel_manager = NodeChannelManager::new(
             network,
             (*config).clone(),
             maybe_manager,
