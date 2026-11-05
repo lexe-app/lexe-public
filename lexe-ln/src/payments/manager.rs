@@ -3,7 +3,7 @@ use std::{
     collections::{HashMap, HashSet},
     iter, slice,
     sync::{Arc, RwLock},
-    time::Duration,
+    time::{Duration, SystemTime},
 };
 
 use anyhow::{Context, anyhow, bail, ensure};
@@ -357,7 +357,6 @@ where
         fiat_rates_api: FRA,
         hba_offer_ids: Arc<RwLock<HashSet<OfferId>>>,
         finalized_cache_capacity: usize,
-        esplora: Arc<LexeEsplora>,
         pending_payments: Vec<PaymentWithMetadata>,
         client_budgets: ClientBudgets,
         wallet: OnchainWallet,
@@ -408,7 +407,6 @@ where
         let payments_tasks = [
             this.spawn_payment_expiry_checker(shutdown.clone()),
             this.spawn_onchain_checker(
-                esplora,
                 wallet,
                 tx_broadcaster,
                 onchain_recv_rx,
@@ -461,7 +459,6 @@ where
     /// BDK sync.
     fn spawn_onchain_checker(
         &self,
-        esplora: Arc<LexeEsplora>,
         wallet: OnchainWallet,
         tx_broadcaster: TxBroadcaster,
         mut onchain_recv_rx: notify::Receiver,
@@ -492,7 +489,6 @@ where
 
                     let res = tokio::select! {
                         res = payman.check_onchain(
-                            &esplora,
                             &wallet,
                             &tx_broadcaster,
                             check_new,
@@ -1690,7 +1686,6 @@ where
     /// block.
     async fn check_onchain(
         &self,
-        esplora: &LexeEsplora,
         wallet: &OnchainWallet,
         tx_broadcaster: &TxBroadcaster,
         check_new: bool,
@@ -1705,7 +1700,7 @@ where
 
         // query the conf status of our known, pending onchain payments, both
         // send and recv.
-        self.check_onchain_confs(esplora).await.context("confs")?;
+        self.check_onchain_confs(wallet).await.context("confs")?;
 
         // (re)broadcast any sends still stuck in the `Created` state, after
         // verifying that they're neither confirmed nor in the mempool
@@ -1830,64 +1825,51 @@ where
         Ok(())
     }
 
-    /// Checks the confirmation status of our onchain payments.
-    /// This function should be called regularly.
+    /// Checks the confirmation status of our onchain payments against the
+    /// synced wallet state. This function should be called regularly.
     #[instrument(skip_all, name = "(check-onchain-confs)")]
     async fn check_onchain_confs(
         &self,
-        // TODO(max): Since these checks aren't security critical, and since
-        // there may be lots of API calls, this esplora client should point to
-        // Lexe's 'internal' instance.
-        esplora: &LexeEsplora,
+        wallet: &OnchainWallet,
     ) -> anyhow::Result<()> {
         debug!("Checking onchain confs");
+        let mut locked_data = self.data.lock().await;
 
-        // We drop the lock here so that off-chain payments can make progress
-        // while we make multiple Esplora API calls. It's okay if a new onchain
-        // tx is added before the lock is reacquired because the onchain confs
-        // checker will update the new tx the next time its timer ticks.
-        let payment_ids_pending_queries = {
-            let locked_data = self.data.lock().await;
-
-            // Construct a `(PaymentId, TxConfQuery)` for every pending
-            // onchain payment.
-            locked_data
-                .pending
-                .values()
-                .map(|pwm: &PaymentWithMetadata| -> anyhow::Result<_> {
-                    match &pwm.payment {
-                        PaymentV2::OnchainSend(os) => {
-                            let tx_query = os
-                                .to_tx_conf_query()
-                                .context("OnchainSend::to_tx_conf_query")?;
-                            Ok(Some((os.id(), tx_query)))
-                        }
-                        PaymentV2::OnchainReceive(or) => {
-                            let tx_query = or
-                                .to_tx_conf_query()
-                                .context("OnchainReceive::to_tx_conf_query")?;
-                            Ok(Some((or.id(), tx_query)))
-                        }
-                        _ => Ok(None),
+        // Construct a `(PaymentId, TxConfQuery)` for every pending onchain
+        // payment.
+        let payment_ids_pending_queries = locked_data
+            .pending
+            .values()
+            .map(|pwm: &PaymentWithMetadata| -> anyhow::Result<_> {
+                match &pwm.payment {
+                    PaymentV2::OnchainSend(os) => {
+                        let tx_query = os
+                            .to_tx_conf_query()
+                            .context("OnchainSend::to_tx_conf_query")?;
+                        Ok(Some((os.id(), tx_query)))
                     }
-                })
-                .collect::<anyhow::Result<Vec<Option<_>>>>()?
-                .into_iter()
-                .flatten()
-                .collect::<Vec<_>>()
-        };
+                    PaymentV2::OnchainReceive(or) => {
+                        let tx_query = or
+                            .to_tx_conf_query()
+                            .context("OnchainReceive::to_tx_conf_query")?;
+                        Ok(Some((or.id(), tx_query)))
+                    }
+                    _ => Ok(None),
+                }
+            })
+            .collect::<anyhow::Result<Vec<Option<_>>>>()?
+            .into_iter()
+            .flatten()
+            .collect::<Vec<_>>();
 
         // Determine the conf statuses of all our pending payments.
         let pending_queries =
             payment_ids_pending_queries.iter().map(|(_, q)| q);
-        let tx_conf_statuses = esplora
-            .get_tx_conf_statuses(pending_queries)
-            .await
-            .context("Error while computing conf statuses")?;
+        let tx_conf_statuses =
+            wallet.tx_conf_statuses(SystemTime::now(), pending_queries);
 
         // Check
         let ids = payment_ids_pending_queries.iter().map(|(id, _)| id);
-        let mut locked_data = self.data.lock().await;
         let all_checked = locked_data
             .check_onchain_confs(ids, tx_conf_statuses)
             .context("Invalid tx conf state transition")?;

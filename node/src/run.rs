@@ -787,7 +787,6 @@ impl UserNode {
             backend_api.clone(),
             hba_offer_ids.clone(),
             finalized_cache_capacity,
-            esplora.clone(),
             pending_payments,
             client_budgets,
             wallet.clone(),

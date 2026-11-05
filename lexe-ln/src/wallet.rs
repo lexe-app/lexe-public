@@ -42,6 +42,7 @@ use std::{
     iter,
     ops::DerefMut,
     sync::{Arc, RwLockReadGuard, RwLockWriteGuard},
+    time::{Duration, SystemTime},
 };
 
 use anyhow::{Context, anyhow, ensure};
@@ -98,7 +99,10 @@ use tokio::sync::{mpsc, oneshot};
 use tracing::{debug, error, info, instrument, warn};
 
 use crate::{
-    esplora::{FeeEstimates, LexeEsplora},
+    esplora::{
+        BITCOIN_CORE_MEMPOOL_EXPIRY, FeeEstimates, LexeEsplora, TxConfQuery,
+        TxConfStatus,
+    },
     payments::{PaymentWithMetadata, onchain::OnchainSendV2},
     traits::LexePersister,
 };
@@ -1064,6 +1068,66 @@ impl OnchainWallet {
     pub fn get_utxos(&self) -> Vec<bdk_wallet::LocalOutput> {
         let locked_wallet = self.read();
         locked_wallet.list_unspent().collect()
+    }
+
+    /// The [`TxConfStatus`] of each query's tx, from the synced wallet state.
+    ///
+    /// A replacement is only known if it also touches the wallet, e.g. our own
+    /// fee bump or a payer's. A receive the payer double-spends elsewhere stays
+    /// `ZeroConf` until it is `Dropped`.
+    pub fn tx_conf_statuses<'query>(
+        &self,
+        now: SystemTime,
+        queries: impl Iterator<Item = &'query TxConfQuery>,
+    ) -> Vec<TxConfStatus> {
+        let locked_wallet = self.read();
+        let tip_height = locked_wallet.latest_checkpoint().height();
+
+        // Confirmations of every confirmed canonical tx.
+        let confs_by_txid = locked_wallet
+            .transactions()
+            .filter_map(|wallet_tx| match wallet_tx.chain_position {
+                ChainPosition::Confirmed { anchor, .. } => {
+                    let height = anchor.block_id.height;
+                    let confs = tip_height.saturating_sub(height) + 1;
+                    Some((wallet_tx.tx_node.txid, confs))
+                }
+                ChainPosition::Unconfirmed { .. } => None,
+            })
+            .collect::<HashMap<_, _>>();
+
+        let graph = locked_wallet.tx_graph();
+        queries
+            .map(|query| {
+                if let Some(&confs) = confs_by_txid.get(&query.txid.0) {
+                    return TxConfStatus::InBestChain { confs };
+                }
+
+                // A confirmed tx spending one of the tx's inputs replaces it.
+                let maybe_replacement = query
+                    .inputs
+                    .iter()
+                    .flat_map(|outpoint| graph.outspends(*outpoint))
+                    .filter(|rp_txid| **rp_txid != query.txid.0)
+                    .filter_map(|rp_txid| {
+                        let confs = *confs_by_txid.get(rp_txid)?;
+                        Some((Txid(*rp_txid), confs))
+                    })
+                    .max_by_key(|(_rp_txid, confs)| *confs);
+                if let Some((rp_txid, confs)) = maybe_replacement {
+                    return TxConfStatus::HasReplacement { confs, rp_txid };
+                }
+
+                let tx_age = now
+                    .duration_since(query.created_at)
+                    .unwrap_or(Duration::ZERO);
+                if tx_age > BITCOIN_CORE_MEMPOOL_EXPIRY {
+                    TxConfStatus::Dropped
+                } else {
+                    TxConfStatus::ZeroConf
+                }
+            })
+            .collect()
     }
 
     /// Txids of txs with unspent outputs on our receive keychains
@@ -3948,6 +4012,66 @@ mod test {
         assert_eq!(
             h.wr().derivation_of_spk(change.script_pubkey.clone()),
             Some((Internal, next_change_idx)),
+        );
+    }
+
+    #[test]
+    fn tx_conf_statuses_from_wallet_state() {
+        let h = Harness::new(777000777);
+        let now = SystemTime::from(h.now());
+        let query = |tx: &Transaction| TxConfQuery {
+            txid: Txid(tx.compute_txid()),
+            inputs: tx.input.iter().map(|txin| txin.previous_output).collect(),
+            created_at: now,
+        };
+        let statuses = |now, queries: &[TxConfQuery]| {
+            h.wallet.tx_conf_statuses(now, queries.iter())
+        };
+
+        // A finalized receive, an unconfirmed receive, and an unconfirmed send.
+        let (recv_tx0, _, _) = h.ww().fund(External, sat!(100_000));
+        let (recv_tx1, _, _) = h.ww().fund_unconfirmed(External, sat!(50_000));
+        let send_tx = h.spend_unconfirmed(address3p(), sat!(20_000)).payment.tx;
+        let queries = [query(&recv_tx0), query(&recv_tx1), query(&send_tx)];
+        assert_eq!(
+            statuses(now, &queries),
+            vec![
+                TxConfStatus::InBestChain {
+                    confs: OnchainWallet::CONFS_TO_FINALIZE
+                },
+                TxConfStatus::ZeroConf,
+                TxConfStatus::ZeroConf,
+            ],
+        );
+
+        // Past the mempool expiry, unconfirmed txs are dropped.
+        let later = now + BITCOIN_CORE_MEMPOOL_EXPIRY + Duration::from_secs(1);
+        assert_eq!(
+            statuses(later, &queries[1..]),
+            vec![TxConfStatus::Dropped, TxConfStatus::Dropped],
+        );
+
+        // A confirmed tx spending the send's inputs replaces it.
+        let mut rp_tx = send_tx.as_ref().clone();
+        rp_tx.output[0].value = rp_tx.output[0]
+            .value
+            .checked_sub(bitcoin::Amount::ONE_SAT)
+            .unwrap();
+        let rp_txid = rp_tx.compute_txid();
+        h.ww().add_unconfirmed_tx(&rp_tx);
+        h.ww().confirm_txids(2, &[rp_txid]);
+        assert_eq!(
+            statuses(later, &queries),
+            vec![
+                TxConfStatus::InBestChain {
+                    confs: OnchainWallet::CONFS_TO_FINALIZE + 2
+                },
+                TxConfStatus::Dropped,
+                TxConfStatus::HasReplacement {
+                    confs: 2,
+                    rp_txid: Txid(rp_txid)
+                },
+            ],
         );
     }
 

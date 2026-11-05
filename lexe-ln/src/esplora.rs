@@ -38,7 +38,7 @@ const REFRESH_FEE_ESTIMATES_INTERVAL: Duration = Duration::from_secs(60 * 60);
 /// transaction is older than this and still hasn't been confirmed, it is
 /// likely that most nodes will have evicted this tx from their mempool. Txs
 /// which have reached this age should be considered to be dropped.
-const BITCOIN_CORE_MEMPOOL_EXPIRY: Duration =
+pub(crate) const BITCOIN_CORE_MEMPOOL_EXPIRY: Duration =
     Duration::from_secs(60 * 60 * 24 * 14);
 
 /// The feerate we fall back to if fee rate lookup fails: 1 sat/vB.
@@ -101,7 +101,7 @@ pub struct TxConfQuery {
 }
 
 /// The possible confirmation statuses of a given [`bitcoin::Transaction`].
-#[cfg_attr(test, derive(Debug))]
+#[cfg_attr(test, derive(Debug, Eq, PartialEq))]
 pub enum TxConfStatus {
     /// The tx has not been included in a block, or the containing block has
     /// been orphaned.
