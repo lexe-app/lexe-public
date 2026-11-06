@@ -1040,6 +1040,20 @@ impl OnchainWallet {
         locked_wallet.list_unspent().collect()
     }
 
+    /// Whether any tx is unconfirmed or short of `CONFS_TO_FINALIZE` confs.
+    pub fn has_unfinalized_txs(&self) -> bool {
+        let locked_wallet = self.read();
+        let tip_height = locked_wallet.latest_checkpoint().height();
+        locked_wallet.transactions().any(|wallet_tx| {
+            match wallet_tx.chain_position {
+                ChainPosition::Confirmed { anchor, .. } =>
+                    Self::num_confs(tip_height, anchor.block_id.height)
+                        < Self::CONFS_TO_FINALIZE,
+                ChainPosition::Unconfirmed { .. } => true,
+            }
+        })
+    }
+
     /// The [`TxConfStatus`] of each query's tx, from the synced wallet state.
     ///
     /// A replacement is only known if it also touches the wallet, e.g. our own
@@ -1058,8 +1072,8 @@ impl OnchainWallet {
             .transactions()
             .filter_map(|wallet_tx| match wallet_tx.chain_position {
                 ChainPosition::Confirmed { anchor, .. } => {
-                    let height = anchor.block_id.height;
-                    let confs = tip_height.saturating_sub(height) + 1;
+                    let confs =
+                        Self::num_confs(tip_height, anchor.block_id.height);
                     Some((wallet_tx.tx_node.txid, confs))
                 }
                 ChainPosition::Unconfirmed { .. } => None,
@@ -1098,6 +1112,11 @@ impl OnchainWallet {
                 }
             })
             .collect()
+    }
+
+    /// Confirmations of a tx anchored at `anchor_height`.
+    fn num_confs(tip_height: u32, anchor_height: u32) -> u32 {
+        tip_height.saturating_sub(anchor_height) + 1
     }
 
     /// Txids of txs with unspent outputs on our receive keychains
@@ -3983,6 +4002,23 @@ mod test {
             h.wr().derivation_of_spk(change.script_pubkey.clone()),
             Some((Internal, next_change_idx)),
         );
+    }
+
+    #[test]
+    fn has_unfinalized_txs() {
+        let h = Harness::new(555000555);
+        assert!(!h.wallet.has_unfinalized_txs());
+
+        let (tx, _, _) = h.ww().fund_unconfirmed(External, sat!(10_000));
+        assert!(h.wallet.has_unfinalized_txs());
+
+        let txid = tx.compute_txid();
+        h.ww()
+            .confirm_txids(OnchainWallet::CONFS_TO_FINALIZE - 1, &[txid]);
+        assert!(h.wallet.has_unfinalized_txs());
+
+        h.ww().add_checkpoint(1);
+        assert!(!h.wallet.has_unfinalized_txs());
     }
 
     #[test]

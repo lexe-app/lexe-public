@@ -26,6 +26,10 @@ use crate::{
 // API which makes HTTP requests to third party services.
 const SYNC_INTERVAL: Duration = Duration::from_secs(60 * 10);
 
+/// How often the BDK sync task polls the chain tip while any tx is
+/// unfinalized, syncing early once a new block arrives.
+const TIP_POLL_INTERVAL: Duration = Duration::from_secs(60);
+
 /// The # of times a failed sync attempt is retried after the initial attempt.
 //
 // (2026-08-11): 0 retries -> 1 retry because `bitreq` only supports HTTP/1.1,
@@ -54,24 +58,54 @@ pub fn spawn_bdk_sync_task(
     mut shutdown: NotifyOnce,
     sync_timeout: Duration,
 ) -> LxTask<()> {
+    /// Whether Esplora's chain tip is past the wallet's.
+    async fn tip_advanced(
+        esplora: &LexeEsplora,
+        wallet: &OnchainWallet,
+    ) -> bool {
+        let wallet_height = wallet.read().latest_checkpoint().height();
+        match esplora.client().get_height().await {
+            Ok(height) => height > wallet_height,
+            Err(e) => {
+                warn!("Failed to fetch chain tip: {e:#}");
+                false
+            }
+        }
+    }
+
     LxTask::spawn("bdk sync", async move {
         let mut sync_timer = time::interval(SYNC_INTERVAL);
+        let mut tip_timer = time::interval_at(
+            time::Instant::now() + TIP_POLL_INTERVAL,
+            TIP_POLL_INTERVAL,
+        );
         let mut maybe_first_bdk_sync_tx = Some(first_bdk_sync_tx);
         // Holds the `oneshot::Sender`s which we'll notify when sync completes.
         let mut synced_txs: Vec<oneshot::Sender<()>> = Vec::new();
 
         loop {
-            // A future which completes when *either* the timer ticks or we
-            // receive a signal via bdk_resync_rx.
+            // A future which completes when the timer ticks, we receive a
+            // signal via bdk_resync_rx, or a new block arrives while a tx is
+            // unfinalized.
             let sync_trigger_fut = async {
                 let mut is_full_sync = false;
 
-                tokio::select! {
-                    _ = sync_timer.tick() => (),
-                    Some(req) = bdk_resync_rx.recv() => {
-                        is_full_sync |= req.full_sync;
-                        synced_txs.push(req.tx);
-                    },
+                loop {
+                    tokio::select! {
+                        _ = sync_timer.tick() => break,
+                        Some(req) = bdk_resync_rx.recv() => {
+                            is_full_sync |= req.full_sync;
+                            synced_txs.push(req.tx);
+                            break;
+                        },
+                        _ = tip_timer.tick() => {
+                            if wallet.has_unfinalized_txs()
+                                && tip_advanced(&esplora, &wallet).await
+                            {
+                                break;
+                            }
+                        }
+                    }
                 }
 
                 // We're about to sync; clear out any remaining txs
@@ -86,6 +120,7 @@ pub fn spawn_bdk_sync_task(
             tokio::select! {
                 is_full_sync = sync_trigger_fut => {
                     info!(is_full_sync, "Starting BDK sync");
+                    sync_timer.reset();
                     let start = Instant::now();
 
                     let mut sync = || {
