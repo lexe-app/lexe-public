@@ -32,9 +32,10 @@ use crate::tls_acceptor::VerifiedTlsClientCert;
 ///
 /// Route gates use [`require`] on this request's authorization snapshot.
 /// Credential mutations must use [`require_create_covered`] or
-/// [`require_update_covered`] under the store's write lock. These revalidate
-/// the caller and enforce endpoint permission and grant attenuation. Handlers
-/// enforce budget attenuation with [`require_unlimited_budget`] beforehand.
+/// [`require_update_covered`] under the store's persist lock. These
+/// revalidate the caller and enforce endpoint permission and grant
+/// attenuation. Handlers enforce budget attenuation with
+/// [`require_unlimited_budget`] beforehand.
 ///
 /// The resolved [`PermissionSet`] depends on the cert's issuing CA:
 ///
@@ -127,7 +128,7 @@ impl VerifiedClientAuthorization {
     }
 
     /// Authorize client creation against the current store.
-    /// Keep the store write-locked through authorization and insertion.
+    /// Hold the store's persist lock through authorization and insertion.
     pub fn require_create_covered(
         &self,
         client: &RevocableClient,
@@ -140,7 +141,7 @@ impl VerifiedClientAuthorization {
     }
 
     /// Authorize a client update against the current store.
-    /// Keep the store write-locked through authorization and mutation.
+    /// Hold the store's persist lock through authorization and mutation.
     ///
     /// If the expiration, permissions, or budget are updated, our own
     /// credential must cover the target's resulting expiration and
@@ -337,8 +338,7 @@ where
         let authz = match cert_kind {
             ClientCertKind::Ephemeral => Self::root_seed(),
             ClientCertKind::Revocable { .. } => {
-                let clients =
-                    state.list_revocable_clients_handle().0.read().unwrap();
+                let clients = state.list_revocable_clients_handle().read();
                 Self::resolve(cert_kind, &clients)?
             }
         };

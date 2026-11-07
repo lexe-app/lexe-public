@@ -6,14 +6,14 @@
 //!
 //! [`PaymentsManager`]: crate::payments::manager::PaymentsManager
 
-use std::{collections::HashMap, sync::RwLock};
+use std::collections::HashMap;
 
 use anyhow::Context;
 use lexe_api::{
     budget::{Budget, ClientBudgets, ClientPk},
     def::FiatRatesBackendApi,
     models::command::GetFiatRatesRequest,
-    revocable_clients::RevocableClients,
+    revocable_clients::RevocableClientsHandle,
     types::payments::{PaymentCreatedIndex, PaymentDirection},
 };
 use lexe_common::api::fiat_rates::IsoCurrencyCode;
@@ -30,7 +30,7 @@ use crate::{payments::PaymentWithMetadata, traits::LexePaymentsPersister};
 // compat: Added in node-v0.10.9.
 pub async fn create_missing_at_startup<PS: LexePaymentsPersister>(
     budgets: &mut ClientBudgets,
-    revocable_clients: &RwLock<RevocableClients>,
+    revocable_clients: &RevocableClientsHandle,
     pending_payments: &[PaymentWithMetadata],
     fiat_currency: IsoCurrencyCode,
     fiat_rates_api: &impl FiatRatesBackendApi,
@@ -38,7 +38,6 @@ pub async fn create_missing_at_startup<PS: LexePaymentsPersister>(
 ) -> anyhow::Result<()> {
     let clients_without_budget = revocable_clients
         .read()
-        .unwrap()
         .clients
         .keys()
         .map(|pk| ClientPk::Revocable(*pk))

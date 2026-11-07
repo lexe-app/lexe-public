@@ -561,7 +561,7 @@ impl ClientCertVerifier for SharedSeedClientCertVerifier {
 
 #[cfg(test)]
 mod test {
-    use std::sync::{Arc, RwLock};
+    use std::sync::Arc;
 
     use certs::RevocableClientCert;
     use lexe_api_core::revocable_clients::{
@@ -624,9 +624,9 @@ mod test {
                 eph_ca_cert.serialize_der_self_signed().unwrap();
             let rev_ca_cert =
                 RevocableIssuingCaCert::from_root_seed(server_seed);
-            let clients = Arc::new(RevocableClientsHandle(RwLock::new(
+            let clients = Arc::new(RevocableClientsHandle::new(
                 RevocableClients::default(),
-            )));
+            ));
 
             node_run_server_config(
                 &mut rng,
@@ -731,13 +731,11 @@ mod test {
             is_revoked,
         };
         let rev_client_certs = {
-            let revocable_clients = RwLock::new(RevocableClients::default());
+            let mut revocable_clients = RevocableClients::default();
             revocable_clients
-                .write()
-                .unwrap()
                 .clients
                 .insert(*rev_client_cert_pk, rev_client);
-            Arc::new(RevocableClientsHandle(revocable_clients))
+            Arc::new(RevocableClientsHandle::new(revocable_clients))
         };
 
         // SDK client config

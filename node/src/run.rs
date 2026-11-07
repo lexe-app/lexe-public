@@ -480,7 +480,7 @@ impl UserNode {
         let revocable_clients = try_maybe_revocable_clients
             .context("Could not read revocable clients")?
             .unwrap_or_default()
-            .apply(|rcs| Arc::new(RevocableClientsHandle(RwLock::new(rcs))));
+            .apply(|rcs| Arc::new(RevocableClientsHandle::new(rcs)));
         let nwc_clients = try_nwc_clients
             .context("Could not read NWC clients")?
             .apply(Arc::new);
@@ -492,7 +492,7 @@ impl UserNode {
         if !initial_migrations.is_applied(migrations::MARKER_CLIENT_BUDGETS) {
             lexe_ln::budget::create_missing_at_startup(
                 &mut client_budgets,
-                &revocable_clients.0,
+                &revocable_clients,
                 &pending_payments,
                 fiat_currency,
                 backend_api.as_ref(),

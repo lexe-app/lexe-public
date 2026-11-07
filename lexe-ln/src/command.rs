@@ -1,12 +1,6 @@
 use std::{
-    borrow::Cow,
-    collections::HashMap,
-    convert::Infallible,
-    fmt,
-    num::NonZeroU64,
-    pin::Pin,
-    sync::{Arc, RwLock},
-    time::Duration,
+    borrow::Cow, collections::HashMap, convert::Infallible, fmt,
+    num::NonZeroU64, pin::Pin, sync::Arc, time::Duration,
 };
 
 use anyhow::{Context, anyhow, bail, ensure};
@@ -2667,7 +2661,7 @@ mod validate {
 /// `user_pk` is the user whose node is serving the request, if any.
 pub async fn client_info<CM, PS, FRA>(
     authz: &VerifiedClientAuthorization,
-    revocable_clients: &RwLock<RevocableClients>,
+    revocable_clients: &RevocableClientsHandle,
     payments_manager: &PaymentsManager<CM, PS, FRA>,
     user_pk: Option<UserPk>,
 ) -> Result<GetClientInfoResponse, CommonApiError>
@@ -2702,7 +2696,7 @@ where
                 .await
                 .map_err(CommonApiError::general)?;
 
-            let locked_clients = revocable_clients.read().unwrap();
+            let locked_clients = revocable_clients.read();
             let client =
                 locked_clients.clients.get(&client_pk).ok_or_else(|| {
                     // The authz extractor just resolved this client, so it can
@@ -2727,7 +2721,7 @@ where
 #[instrument(skip_all, name = "(list-revocable-clients)")]
 pub async fn list_revocable_clients<CM, PS, FRA>(
     req: ListRevocableClients,
-    revocable_clients: &RwLock<RevocableClients>,
+    revocable_clients: &RevocableClientsHandle,
     payments_manager: &PaymentsManager<CM, PS, FRA>,
 ) -> ListRevocableClientsResponse
 where
@@ -2736,7 +2730,7 @@ where
     FRA: LexeFiatRatesApi,
 {
     let RevocableClients { clients } = {
-        let locked_revocable_clients = revocable_clients.read().unwrap();
+        let locked_revocable_clients = revocable_clients.read();
         if req.valid_only {
             let clients = locked_revocable_clients
                 .iter_valid()
@@ -2775,7 +2769,7 @@ pub async fn create_revocable_client<CM, PS, FRA>(
     payments_manager: &PaymentsManager<CM, PS, FRA>,
     eph_ca_cert_der: LxCertificateDer,
     rev_ca_cert: &RevocableIssuingCaCert,
-    revocable_clients: &RwLock<RevocableClients>,
+    revocable_clients: &RevocableClientsHandle,
     default_fiat_currency: IsoCurrencyCode,
     req: CreateRevocableClientRequest,
 ) -> Result<CreateRevocableClientResponse, CommonApiError>
@@ -2784,6 +2778,7 @@ where
     PS: LexePaymentsPersister,
     FRA: LexeFiatRatesApi,
 {
+    let persist_lock = revocable_clients.persist_lock().await;
     authz.require_unlimited_budget(payments_manager).await?;
 
     let mut rng = SysRng::new();
@@ -2835,7 +2830,7 @@ where
         .map_err(CommonApiError::general)?;
 
     let (clients_file, evicted) = {
-        let mut revocable_clients = revocable_clients.write().unwrap();
+        let mut revocable_clients = persist_lock.clients().write().unwrap();
 
         authz.require_create_covered(&revocable_client, &revocable_clients)?;
 
@@ -2867,18 +2862,6 @@ where
 
     // Persist the clients atomically with the new client's budget, deleting
     // the evicted clients' budgets.
-    // TODO(nicole): Rarely, the new client is stored without a budget:
-    // 1. The new client is added to memory above.
-    // 2. A concurrent create or update persists the clients file, which
-    //    includes the new client.
-    // 3. This persist fails.
-    // This create then returns an error, so the user doesn't know about the
-    // client, and `list_revocable_clients` skips it, keeping it that way. Only
-    // the client's own payments need its budget otherwise, so no endpoint
-    // breaks, and the client just takes up a slot until it expires, if ever.
-    // This is rare and its impact limited, so we leave it for now. Holding a
-    // `tokio::sync::Mutex<()>` across each client write would fix it (see the
-    // NOTE in `update_revocable_client`).
     let upserts = vec![clients_file];
     let deletions = evicted.into_iter().map(ClientPk::Revocable).collect();
     let budget = payments_manager
@@ -2892,7 +2875,12 @@ where
         .await
         .inspect_err(|_| {
             // Don't leave the client in memory without a budget.
-            revocable_clients.write().unwrap().clients.remove(&pubkey);
+            persist_lock
+                .clients()
+                .write()
+                .unwrap()
+                .clients
+                .remove(&pubkey);
         })
         .context("Failed to persist the client and its budget")
         .map_err(CommonApiError::general)?;
@@ -2969,6 +2957,7 @@ where
     PS: LexePaymentsPersister,
     FRA: LexeFiatRatesApi,
 {
+    let persist_lock = revocable_clients.persist_lock().await;
     if req.changes_grant() {
         authz.require_unlimited_budget(payments_manager).await?;
     }
@@ -2989,7 +2978,7 @@ where
     }
 
     let (clients_file, updated_client, budget_update) = {
-        let mut revocable_clients = revocable_clients.0.write().unwrap();
+        let mut revocable_clients = persist_lock.clients().write().unwrap();
 
         authz.require_update_covered(&req, &revocable_clients)?;
         let UpdateClientWithBudgetRequest {

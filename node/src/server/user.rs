@@ -738,7 +738,7 @@ pub(super) async fn client_info(
 ) -> Result<LxJson<GetClientInfoResponse>, NodeApiError> {
     lexe_ln::command::client_info(
         &permissions,
-        &state.revocable_clients.0,
+        &state.revocable_clients,
         &state.payments_manager,
         Some(state.user_pk),
     )
@@ -753,7 +753,7 @@ pub(super) async fn list_revocable_clients(
 ) -> Result<LxJson<ListRevocableClientsResponse>, NodeApiError> {
     let revocable_clients = lexe_ln::command::list_revocable_clients(
         req,
-        &state.revocable_clients.0,
+        &state.revocable_clients,
         &state.payments_manager,
     )
     .await;
@@ -780,7 +780,7 @@ pub(super) async fn create_revocable_client(
         &state.payments_manager,
         state.eph_ca_cert_der.deref().clone(),
         &state.rev_ca_cert,
-        &state.revocable_clients.0,
+        &state.revocable_clients,
         default_fiat_currency,
         req,
     )
@@ -1068,7 +1068,7 @@ pub(super) async fn create_nwc_client(
     auth.require_nwc_create_covered(
         &nwc::required_permissions(&methods),
         req.expires_at,
-        &state.revocable_clients.0.read().unwrap(),
+        &state.revocable_clients.read(),
     )
     .map_err(NodeApiError::from)?;
 
@@ -1209,7 +1209,7 @@ pub(super) async fn update_nwc_client(
         &req,
         &nwc::required_permissions(nwc_client.methods()),
         nwc_client.expires_at(),
-        &state.revocable_clients.0.read().unwrap(),
+        &state.revocable_clients.read(),
     )
     .map_err(NodeApiError::from)?;
 

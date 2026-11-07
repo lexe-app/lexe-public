@@ -2,7 +2,7 @@
 
 use std::{
     collections::HashMap,
-    sync::{Arc, RwLock},
+    sync::{Arc, RwLock, RwLockReadGuard},
 };
 
 use anyhow::anyhow;
@@ -42,10 +42,53 @@ impl<T: ListRevocableClientsHandle + ?Sized> ListRevocableClientsHandle
     }
 }
 
-/// A locked [`RevocableClients`], newtyped so it can implement
-/// [`GetRevocableClientStatus`]. Share via `Arc<RevocableClientsHandle>`.
+/// The [`RevocableClients`] store behind its locks. Share via
+/// `Arc<RevocableClientsHandle>`.
 #[derive(Debug)]
-pub struct RevocableClientsHandle(pub RwLock<RevocableClients>);
+pub struct RevocableClientsHandle {
+    /// The in-memory store. The TLS client cert verifier reads it and cannot
+    /// await, so its lock is sync.
+    clients: RwLock<RevocableClients>,
+    /// A writer cannot hold the sync lock on `clients` across its persist, so
+    /// it holds this lock across the whole write instead.
+    persist_lock: futures::lock::Mutex<()>,
+}
+
+impl RevocableClientsHandle {
+    pub fn new(clients: RevocableClients) -> Self {
+        Self {
+            clients: RwLock::new(clients),
+            persist_lock: futures::lock::Mutex::new(()),
+        }
+    }
+
+    pub fn read(&self) -> RwLockReadGuard<'_, RevocableClients> {
+        self.clients.read().unwrap()
+    }
+
+    /// Take the persist lock. The guard gives access to the store's `RwLock`
+    /// through [`clients`](RevocableClientsPersistGuard::clients).
+    pub async fn persist_lock(&self) -> RevocableClientsPersistGuard<'_> {
+        let guard = self.persist_lock.lock().await;
+        RevocableClientsPersistGuard {
+            clients: &self.clients,
+            _guard: guard,
+        }
+    }
+}
+
+/// Holds a [`RevocableClientsHandle`]'s persist lock, and is the only way to
+/// write the store.
+pub struct RevocableClientsPersistGuard<'a> {
+    clients: &'a RwLock<RevocableClients>,
+    _guard: futures::lock::MutexGuard<'a, ()>,
+}
+
+impl RevocableClientsPersistGuard<'_> {
+    pub fn clients(&self) -> &RwLock<RevocableClients> {
+        self.clients
+    }
+}
 
 impl GetRevocableClientStatus for RevocableClientsHandle {
     fn get_client_status(
@@ -53,7 +96,7 @@ impl GetRevocableClientStatus for RevocableClientsHandle {
         client_pk: &ed25519::PublicKey,
         now: TimestampMs,
     ) -> Option<RevocableClientStatus> {
-        let clients = self.0.read().unwrap();
+        let clients = self.read();
         let client = clients.clients.get(client_pk)?;
         let status = if client.is_revoked {
             RevocableClientStatus::Revoked
