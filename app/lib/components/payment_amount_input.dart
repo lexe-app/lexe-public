@@ -1,10 +1,13 @@
 /// The payment amount input.
 library;
 
-import 'package:app_rs_dart/ffi/api.dart' show FiatRate;
+import 'package:app_rs_dart/ffi/api.dart'
+    show FiatCurrency, FiatRate, FiatRates;
+import 'package:app_rs_dart/ffi/api.ext.dart' show FiatRatesExt;
 import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:flutter/material.dart';
-import 'package:lexeapp/components.dart' show baseInputDecoration;
+import 'package:lexeapp/components.dart'
+    show FiatCurrencyPicker, SheetDragHandle, baseInputDecoration, satsCode;
 import 'package:lexeapp/currency_format.dart' as currency_format;
 import 'package:lexeapp/input_formatter.dart' show DecimalInputFormatter;
 import 'package:lexeapp/prelude.dart';
@@ -13,7 +16,9 @@ import 'package:lexeapp/style.dart' show Fonts, LxColors, LxIcons, Space;
 /// A large, auto-formatting payment amount input.
 ///
 /// The amount is BTC-denominated, but given a [fiatRate] it is also shown in
-/// fiat, and the user can switch the field to type in fiat instead.
+/// fiat, and the user can switch the field to type in fiat instead. Given
+/// [fiatRates] too, the currency symbol opens a menu of every input currency:
+/// sats or any fiat currency.
 ///
 /// Read the entered amount (in msat) via a [GlobalKey]: pass a
 /// `GlobalKey<PaymentAmountInputState>` as [key], then read the live
@@ -24,6 +29,7 @@ class PaymentAmountInput extends StatefulWidget {
     required this.allowEmpty,
     required this.allowZero,
     this.fiatRate,
+    this.fiatRates,
     this.validate,
     this.onMsatAmountChanged,
     this.onEditingComplete,
@@ -41,6 +47,10 @@ class PaymentAmountInput extends StatefulWidget {
   /// The rate of the fiat currency offered alongside BTC, or `null` for BTC
   /// only.
   final FiatRate? fiatRate;
+
+  /// Rates for every fiat currency the user may switch to, or `null` to
+  /// disable switching.
+  final FiatRates? fiatRates;
 
   /// Additional validation to perform on the value. We already validate that
   /// the value is a non-zero unsigned integer. Return `Err(null)` to prevent
@@ -74,7 +84,7 @@ class PaymentAmountInputState extends State<PaymentAmountInput> {
   late final _Btc _btc = _Btc(decimal: this.widget.decimal);
 
   /// The fiat currency shown alongside BTC, or `null` without a rate.
-  late final _Fiat? _fiat = switch (this.widget.fiatRate) {
+  late _Fiat? _fiat = switch (this.widget.fiatRate) {
     null => null,
     final rate => _Fiat(rate, decimal: this.widget.decimal),
   };
@@ -82,7 +92,10 @@ class PaymentAmountInputState extends State<PaymentAmountInput> {
   /// The currency the field is denominated in.
   late _InputCurrency _inputCurrency = this._btc;
 
-  /// The field's text. Written by the user, or by [_toggleInputCurrency].
+  /// Whether the currency sheet is up, holding its symbol pressed.
+  final ValueNotifier<bool> _pickingInputCurrency = ValueNotifier(false);
+
+  /// The field's text. Written by the user, or by [_setInputCurrency].
   late final TextEditingController _controller = TextEditingController(
     // Prefill with 0 for style; doesn't affect input UX.
     text: this._btc.format(this.widget.initialMsatValue ?? 0),
@@ -101,19 +114,50 @@ class PaymentAmountInputState extends State<PaymentAmountInput> {
   /// entered amount is valid.
   bool validate() => this._fieldKey.currentState?.validate() ?? false;
 
-  /// Switch the field between BTC and [_fiat]. Only the text changes, not the
-  /// amount, so switching back and forth never rounds it.
+  /// Switch the field between BTC and [_fiat].
   void _toggleInputCurrency() {
     final fiat = this._fiat;
     if (fiat == null) return;
-    final newInputCurrency = switch (this._inputCurrency) {
+    this._setInputCurrency(switch (this._inputCurrency) {
       _Btc() => fiat,
       _Fiat() => this._btc,
+    });
+  }
+
+  /// Let the user pick the input currency: sats or a fiat currency.
+  Future<void> _pickInputCurrency(FiatRates fiatRates) async {
+    final selected = switch (this._inputCurrency) {
+      _Btc() => satsCode,
+      _Fiat(:final rate) => rate.fiat,
     };
+    this._pickingInputCurrency.value = true;
+    final code = await showModalBottomSheet<String>(
+      context: this.context,
+      backgroundColor: LxColors.background,
+      isScrollControlled: true,
+      useSafeArea: true,
+      builder: (_) =>
+          _InputCurrencySheet(fiatRates: fiatRates, selected: selected),
+    );
+    if (!this.mounted) return;
+    this._pickingInputCurrency.value = false;
+    if (code == null) return;
+
+    if (code == satsCode) return this._setInputCurrency(this._btc);
+    final rate = fiatRates.findByFiat(code);
+    if (rate == null) return;
+    final fiat = _Fiat(rate, decimal: this.widget.decimal);
+    this._fiat = fiat;
+    this._setInputCurrency(fiat);
+  }
+
+  /// Redenominate the field in [inputCurrency]. Only the text changes, not the
+  /// amount, so switching back and forth never rounds it.
+  void _setInputCurrency(_InputCurrency inputCurrency) {
     final msat = this._msat.value;
-    final text = (msat == null) ? "" : newInputCurrency.format(msat);
+    final text = (msat == null) ? "" : inputCurrency.format(msat);
     this.setState(() {
-      this._inputCurrency = newInputCurrency;
+      this._inputCurrency = inputCurrency;
       this._controller.value = TextEditingValue(
         text: text,
         selection: TextSelection.collapsed(offset: text.length),
@@ -169,6 +213,7 @@ class PaymentAmountInputState extends State<PaymentAmountInput> {
     this._controller.dispose();
     this._errorText.dispose();
     this._msat.dispose();
+    this._pickingInputCurrency.dispose();
     super.dispose();
   }
 
@@ -176,6 +221,7 @@ class PaymentAmountInputState extends State<PaymentAmountInput> {
   Widget build(BuildContext context) {
     final inputCurrency = this._inputCurrency;
     final fiat = this._fiat;
+    final fiatRates = this.widget.fiatRates;
 
     // Check locale-specific positioning by formatting a dummy amount in the
     // currently active locale.
@@ -214,6 +260,10 @@ class PaymentAmountInputState extends State<PaymentAmountInput> {
     symbolPainter.dispose();
 
     // "₿ <amount>" or "<amount> ₿" depending on locale
+    final onPickInputCurrency = (fiat == null || fiatRates == null)
+        ? null
+        : () => this._pickInputCurrency(fiatRates);
+
     return Column(
       mainAxisAlignment: MainAxisAlignment.center,
       mainAxisSize: MainAxisSize.min,
@@ -230,6 +280,8 @@ class PaymentAmountInputState extends State<PaymentAmountInput> {
                 child: _InputCurrencySymbol(
                   symbol: inputCurrency.symbol,
                   style: amountTextStyle,
+                  onTap: onPickInputCurrency,
+                  held: this._pickingInputCurrency,
                 ),
               ),
             Flexible(
@@ -284,6 +336,8 @@ class PaymentAmountInputState extends State<PaymentAmountInput> {
                 child: _InputCurrencySymbol(
                   symbol: inputCurrency.symbol,
                   style: amountTextStyle,
+                  onTap: onPickInputCurrency,
+                  held: this._pickingInputCurrency,
                 ),
               ),
             if (!currencyOnRight) SizedBox(width: counterweight),
@@ -422,21 +476,64 @@ class _Fiat extends _InputCurrency {
   }
 }
 
-/// The field's currency symbol.
+/// The field's currency symbol. Given [onTap], tapping it opens the currency
+/// menu, with no visible affordance.
 class _InputCurrencySymbol extends StatelessWidget {
-  const _InputCurrencySymbol({required this.symbol, required this.style});
+  const _InputCurrencySymbol({
+    required this.symbol,
+    required this.style,
+    required this.onTap,
+    required this.held,
+  });
 
   final String symbol;
   final TextStyle style;
+  final VoidCallback? onTap;
+
+  /// Whether to look pressed, as while the sheet a tap opened is up.
+  final ValueListenable<bool> held;
 
   @override
-  Widget build(BuildContext context) => Padding(
-    padding: const EdgeInsets.symmetric(horizontal: Space.s100),
-    child: Text(
+  Widget build(BuildContext context) {
+    final text = Text(
       this.symbol,
       style: this.style.copyWith(color: LxColors.grey700),
-    ),
-  );
+    );
+    final onTap = this.onTap;
+    if (onTap == null) {
+      return Padding(
+        padding: const EdgeInsets.symmetric(horizontal: Space.s100),
+        child: text,
+      );
+    }
+
+    // Opaque, so the tap's fading highlight beneath can't show through.
+    final heldColor = Color.alphaBlend(
+      Theme.of(context).highlightColor,
+      LxColors.background,
+    );
+    return InkWell(
+      onTap: onTap,
+      customBorder: const StadiumBorder(),
+      child: ValueListenableBuilder<bool>(
+        valueListenable: this.held,
+        builder: (_, held, child) => AnimatedContainer(
+          // Snaps on at full highlight; fades out as the sheet lowers.
+          duration: held ? Duration.zero : const Duration(milliseconds: 200),
+          decoration: ShapeDecoration(
+            shape: const StadiumBorder(),
+            color: held ? heldColor : heldColor.withAlpha(0),
+          ),
+          padding: const EdgeInsets.symmetric(
+            horizontal: Space.s100,
+            vertical: Space.s200,
+          ),
+          child: child,
+        ),
+        child: text,
+      ),
+    );
+  }
 }
 
 /// The amount in the other currency, e.g. "$1.34", below the field. The
@@ -522,4 +619,48 @@ class _LiftedInkWell extends InkResponse {
   @override
   RectCallback? getRectCallback(RenderBox referenceBox) =>
       () => Offset(0, -this.lift) & referenceBox.size;
+}
+
+/// A bottom sheet to pick the input currency: sats, then every fiat currency.
+/// Pops with the picked code, [satsCode] for sats.
+class _InputCurrencySheet extends StatelessWidget {
+  const _InputCurrencySheet({required this.fiatRates, required this.selected});
+
+  final FiatRates fiatRates;
+  final String selected;
+
+  @override
+  Widget build(BuildContext context) => SizedBox(
+    // A fixed height keeps the sheet in place whether or not the keyboard,
+    // which the picker's search field raises on open, is up.
+    height: MediaQuery.sizeOf(context).height * 0.85,
+    child: Padding(
+      padding: EdgeInsets.only(
+        left: Space.s400,
+        right: Space.s400,
+        // Stay above the keyboard, or the home indicator while it's down.
+        bottom:
+            MediaQuery.viewInsetsOf(context).bottom +
+            MediaQuery.paddingOf(context).bottom,
+      ),
+      child: Column(
+        children: [
+          const SheetDragHandle(),
+          const SizedBox(height: Space.s300),
+          // Shrinks above the keyboard rather than overflowing the sheet.
+          Flexible(
+            child: FiatCurrencyPicker(
+              currencies: [
+                const FiatCurrency(code: satsCode, name: "Bitcoin (sats)"),
+                ...this.fiatRates.currencies(),
+              ],
+              selected: this.selected,
+              onSelected: (code) => Navigator.of(context).pop(code),
+              compact: true,
+            ),
+          ),
+        ],
+      ),
+    ),
+  );
 }

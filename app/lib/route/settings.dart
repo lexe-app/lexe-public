@@ -100,6 +100,9 @@ class _FiatCurrencySettingState extends State<_FiatCurrencySetting> {
   Future<void> onFiatCurrencySelected(String fiatCurrency) async {
     // Ignore picks while an update is in flight
     if (this.widget.userSettingsService.isUpdating.value) return;
+    // Ignore re-picks of the current currency.
+    final current = this.widget.userSettingsService.preferredFiatCurrency.value;
+    if (fiatCurrency == current) return;
 
     final res = await this.widget.userSettingsService.update(
       preferredFiatCurrency: fiatCurrency,

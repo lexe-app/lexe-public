@@ -1,4 +1,5 @@
-import 'package:app_rs_dart/ffi/api.dart' show FiatRate;
+import 'package:app_rs_dart/app_rs_dart.dart' as app_rs_dart;
+import 'package:app_rs_dart/ffi/api.dart' show FiatRate, FiatRates;
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:intl/intl.dart' show Intl;
@@ -8,9 +9,14 @@ import 'package:lexeapp/result.dart' show Ok, Result;
 import 'package:lexeapp/style.dart' show LxIcons;
 
 const usd = FiatRate(fiat: "USD", rate: 50000);
+const eur = FiatRate(fiat: "EUR", rate: 40000);
+const usdEur = FiatRates(timestampMs: 0, rates: [usd, eur]);
 
 void main() {
-  setUpAll(() => Intl.defaultLocale = 'en_US');
+  setUpAll(() async {
+    Intl.defaultLocale = 'en_US';
+    await app_rs_dart.init();
+  });
 
   group('exposes typed amounts as msat', () {
     testWidgets('whole-sat mode scales sats up to msat', (tester) async {
@@ -360,6 +366,121 @@ void main() {
       expect(key.currentState!.validate(), isFalse);
     });
   });
+
+  group('picks the input currency from the symbol', () {
+    testWidgets('the symbol opens nothing without all rates', (tester) async {
+      await pumpAmountInput(tester, fiatRate: usd);
+
+      await openInputCurrencyMenu(tester, "₿");
+      expect(find.byType(RadioListTile<String>), findsNothing);
+    });
+
+    testWidgets('the symbol opens the menu with all rates', (tester) async {
+      await pumpAmountInput(tester, fiatRate: usd, fiatRates: usdEur);
+
+      await openInputCurrencyMenu(tester, "₿");
+      expect(find.byType(RadioListTile<String>), findsWidgets);
+    });
+
+    testWidgets('the menu lists sats, then the currencies with a rate', (
+      tester,
+    ) async {
+      await pumpAmountInput(tester, fiatRate: usd, fiatRates: usdEur);
+      await openInputCurrencyMenu(tester, "₿");
+
+      expect(inputCurrencyCodes(tester), ["BTC", "USD", "EUR"]);
+      expect(find.text("Bitcoin (sats)"), findsOneWidget);
+      expect(find.text("Japanese Yen"), findsNothing);
+    });
+
+    testWidgets('the menu marks the current input currency', (tester) async {
+      await pumpAmountInput(tester, fiatRate: usd, fiatRates: usdEur);
+      await type(tester, '2000');
+      await openInputCurrencyMenu(tester, "₿");
+      expect(selectedInputCurrency(tester), "BTC");
+      await pickInputCurrency(tester, "BTC");
+      expect(fieldText(tester), "2,000");
+
+      await toggleInputCurrency(tester);
+      expect(fieldText(tester), "1");
+      await openInputCurrencyMenu(tester, "\$");
+      expect(selectedInputCurrency(tester), "USD");
+    });
+
+    testWidgets('picking a currency switches the field to it', (tester) async {
+      // ₿2,000 is $1.00, or €0.80.
+      final key = await pumpAmountInput(
+        tester,
+        fiatRate: usd,
+        fiatRates: usdEur,
+      );
+      await type(tester, '2000');
+
+      // BTC → EUR, via the menu.
+      await openInputCurrencyMenu(tester, "₿");
+      await pickInputCurrency(tester, "EUR");
+      expect(find.text("€"), findsOneWidget);
+      expect(fieldText(tester), "0.8");
+      expect(find.text("₿2,000"), findsOneWidget);
+
+      // EUR → USD, via the menu.
+      await openInputCurrencyMenu(tester, "€");
+      await pickInputCurrency(tester, "USD");
+      expect(find.text("\$"), findsOneWidget);
+      expect(fieldText(tester), "1");
+      expect(find.text("₿2,000"), findsOneWidget);
+
+      // USD → BTC, via the swap line.
+      await toggleInputCurrency(tester);
+      expect(find.text("₿"), findsOneWidget);
+      expect(fieldText(tester), "2,000");
+      expect(find.text("\$1.00"), findsOneWidget);
+
+      // BTC → USD: the swap returns to the last picked currency.
+      await toggleInputCurrency(tester);
+      expect(find.text("\$"), findsOneWidget);
+      expect(fieldText(tester), "1");
+      expect(find.text("₿2,000"), findsOneWidget);
+
+      // None of it touched the amount.
+      expect(key.currentState!.msat.value, 2000000);
+    });
+
+    testWidgets('picking sats switches the field back', (tester) async {
+      final key = await pumpAmountInput(
+        tester,
+        fiatRate: usd,
+        fiatRates: usdEur,
+      );
+      await type(tester, '2000');
+      await toggleInputCurrency(tester);
+      expect(fieldText(tester), "1");
+
+      await openInputCurrencyMenu(tester, "\$");
+      await pickInputCurrency(tester, "BTC");
+      expect(fieldText(tester), "2,000");
+      expect(key.currentState!.msat.value, 2000000);
+      expect(find.text("\$1.00"), findsOneWidget);
+    });
+
+    testWidgets('picking while already typing fiat keeps the amount', (
+      tester,
+    ) async {
+      final key = await pumpAmountInput(
+        tester,
+        fiatRate: usd,
+        fiatRates: usdEur,
+      );
+      await type(tester, '2000');
+      await toggleInputCurrency(tester);
+      expect(fieldText(tester), "1");
+
+      await openInputCurrencyMenu(tester, "\$");
+      await pickInputCurrency(tester, "EUR");
+      expect(fieldText(tester), "0.8");
+      expect(key.currentState!.msat.value, 2000000);
+    });
+  });
 }
 
 /// Mount a [PaymentAmountInput], returning the key its state is read through.
@@ -369,6 +490,7 @@ Future<GlobalKey<PaymentAmountInputState>> pumpAmountInput(
   bool allowEmpty = true,
   bool allowZero = true,
   FiatRate? fiatRate,
+  FiatRates? fiatRates,
   int? initialMsatValue,
   ValueChanged<int?>? onMsatAmountChanged,
   Result<(), String> Function({required int msat})? validate,
@@ -383,6 +505,7 @@ Future<GlobalKey<PaymentAmountInputState>> pumpAmountInput(
           allowZero: allowZero,
           decimal: decimal,
           fiatRate: fiatRate,
+          fiatRates: fiatRates,
           initialMsatValue: initialMsatValue,
           onMsatAmountChanged: onMsatAmountChanged,
           validate: validate,
@@ -408,3 +531,30 @@ Future<void> toggleInputCurrency(WidgetTester tester) async {
   await tester.tap(find.byIcon(LxIcons.swapCurrency));
   await tester.pump();
 }
+
+/// Tap the field's currency [symbol], opening the currency menu.
+Future<void> openInputCurrencyMenu(WidgetTester tester, String symbol) async {
+  await tester.tap(find.text(symbol));
+  await tester.pumpAndSettle();
+}
+
+/// Pick the input currency [code] in the open menu; "BTC" is sats.
+Future<void> pickInputCurrency(WidgetTester tester, String code) async {
+  await tester.tap(
+    find.byWidgetPredicate(
+      (widget) => widget is RadioListTile<String> && widget.value == code,
+    ),
+  );
+  await tester.pumpAndSettle();
+}
+
+/// The codes the open currency menu lists, in order.
+List<String> inputCurrencyCodes(WidgetTester tester) => tester
+    .widgetList<RadioListTile<String>>(find.byType(RadioListTile<String>))
+    .map((tile) => tile.value)
+    .toList();
+
+/// The code the open currency menu marks as current.
+String? selectedInputCurrency(WidgetTester tester) => tester
+    .widget<RadioGroup<String>>(find.byType(RadioGroup<String>))
+    .groupValue;

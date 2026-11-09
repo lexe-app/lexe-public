@@ -1189,6 +1189,7 @@ class FiatCurrencyPicker extends StatefulWidget {
     required this.currencies,
     required this.selected,
     required this.onSelected,
+    this.compact = false,
     this.errorMessage,
   });
 
@@ -1198,7 +1199,12 @@ class FiatCurrencyPicker extends StatefulWidget {
   /// The code of the currently selected currency.
   final String selected;
 
+  /// Called with the picked code, even when it is already [selected].
   final ValueChanged<String> onSelected;
+
+  /// Lay each currency out on one line, code beside name, fitting more before
+  /// the list scrolls. Otherwise the code sits above the name.
+  final bool compact;
 
   /// Shown between the search field and the list.
   final ErrorMessage? errorMessage;
@@ -1264,8 +1270,8 @@ class _FiatCurrencyPickerState extends State<FiatCurrencyPicker> {
         // Error message
         ErrorMessageSection(this.widget.errorMessage),
 
-        // Currencies matching the search. Long lists scroll within the card.
-        // ~7.5 rows, so the cut-off row hints that it scrolls.
+        // Currencies matching the search. Long lists scroll within the card;
+        // the cut-off last row hints that it scrolls.
         Flexible(
           child: Padding(
             padding: const EdgeInsets.symmetric(vertical: Space.s200),
@@ -1275,8 +1281,12 @@ class _FiatCurrencyPickerState extends State<FiatCurrencyPicker> {
               color: LxColors.grey1000,
               elevation: 0.0,
               margin: EdgeInsets.zero,
+              // Inset the rows by about their own padding, so the first and
+              // last sit as far from the card's edges as from each other.
               child: Padding(
-                padding: const EdgeInsets.symmetric(vertical: Space.s300 / 2),
+                padding: EdgeInsets.symmetric(
+                  vertical: this.widget.compact ? Space.s300 : Space.s300 / 2,
+                ),
                 child: ListenableBuilder(
                   listenable: this.query,
                   builder: (context, child) {
@@ -1309,11 +1319,17 @@ class _FiatCurrencyPickerState extends State<FiatCurrencyPicker> {
                       );
                     }
 
+                    final rowHeight = this.widget.compact
+                        ? _compactCurrencyRowHeight
+                        : _currencyRowHeight;
                     return RadioGroup<String>(
                       groupValue: selected,
-                      onChanged: (code) {
-                        if (code != null) this.widget.onSelected(code);
-                      },
+                      // The group only reports changes, so with toggleable
+                      // tiles a tap on the current choice arrives as `null`.
+                      // Report it as a pick of the current one, which lets a
+                      // sheet close on it.
+                      onChanged: (code) =>
+                          this.widget.onSelected(code ?? selected),
                       // Constrains the `ListView` below precisely to avoid
                       // `shrinkWrap: true`, which sizes the list by its
                       // content. Since scrolling changes which rows are laid
@@ -1321,30 +1337,76 @@ class _FiatCurrencyPickerState extends State<FiatCurrencyPicker> {
                       // on every scroll.
                       child: ConstrainedBox(
                         constraints: BoxConstraints(
-                          maxHeight: min(
-                            450.0,
-                            matches.length * _currencyRowHeight,
-                          ),
+                          maxHeight: min(450.0, matches.length * rowHeight),
                         ),
                         child: _ScrollEdgeFade(
                           color: LxColors.grey1000,
                           child: ListView.builder(
                             padding: EdgeInsets.zero,
-                            itemExtent: _currencyRowHeight,
+                            itemExtent: rowHeight,
                             itemCount: matches.length,
                             // Each row paints its own ink; on the card's
                             // Material it would repaint the card per frame.
-                            itemBuilder: (context, index) => Material(
-                              type: MaterialType.transparency,
-                              child: RadioListTile<String>(
-                                value: matches[index].code,
-                                title: Text(matches[index].code),
-                                subtitle: Text(matches[index].name),
-                                visualDensity: const VisualDensity(
-                                  vertical: VisualDensity.minimumDensity,
-                                ),
-                              ),
-                            ),
+                            itemBuilder: (context, index) {
+                              final currency = matches[index];
+                              return Material(
+                                type: MaterialType.transparency,
+                                child: this.widget.compact
+                                    // Compact version: one line, the code
+                                    // then the name.
+                                    ? RadioListTile<String>(
+                                        value: currency.code,
+                                        toggleable: true,
+                                        title: Row(
+                                          children: [
+                                            SizedBox(
+                                              width: Space.s700,
+                                              child: Text(
+                                                currency.code,
+                                                style: Fonts.fontUI.copyWith(
+                                                  fontSize: Fonts.size300,
+                                                  fontVariations: [
+                                                    Fonts.weightMedium,
+                                                  ],
+                                                  color: LxColors.foreground,
+                                                ),
+                                              ),
+                                            ),
+                                            Expanded(
+                                              child: Text(
+                                                currency.name,
+                                                overflow: TextOverflow.ellipsis,
+                                                style: Fonts.fontUI.copyWith(
+                                                  fontSize: Fonts.size200,
+                                                  color: LxColors.fgSecondary,
+                                                ),
+                                              ),
+                                            ),
+                                          ],
+                                        ),
+                                        contentPadding: const EdgeInsets.only(
+                                          left: Space.s300,
+                                          right: Space.s400,
+                                        ),
+                                        // Size the tile to the row extent, so
+                                        // its content stays centered.
+                                        minTileHeight:
+                                            _compactCurrencyRowHeight,
+                                      )
+                                    // Non-compact version: two lines, the
+                                    // code over the name.
+                                    : RadioListTile<String>(
+                                        value: currency.code,
+                                        toggleable: true,
+                                        title: Text(currency.code),
+                                        subtitle: Text(currency.name),
+                                        visualDensity: const VisualDensity(
+                                          vertical:
+                                              VisualDensity.minimumDensity,
+                                        ),
+                                      ),
+                              );
+                            },
                           ),
                         ),
                       ),
@@ -1461,6 +1523,9 @@ class _EdgeFade extends StatelessWidget {
   );
 }
 
+/// The currency code for sats, which [FiatCurrencyPicker] lists first.
+const String satsCode = "BTC";
+
 /// [currencies] with [selected] first, then [_pinnedFiatCurrencies] in order,
 /// then the rest by code.
 List<FiatCurrency> _orderCurrencies(
@@ -1468,6 +1533,7 @@ List<FiatCurrency> _orderCurrencies(
   String selected,
 ) {
   int rank(FiatCurrency currency) {
+    if (currency.code == satsCode) return -1;
     if (currency.code == selected) return 0;
     final pinned = _pinnedFiatCurrencies.indexOf(currency.code);
     return (pinned < 0) ? _pinnedFiatCurrencies.length + 1 : pinned + 1;
@@ -1487,6 +1553,10 @@ const List<String> _pinnedFiatCurrencies = ["USD", "EUR", "GBP", "CAD", "AUD"];
 /// The height of a currency row: a [RadioListTile] with a title and a subtitle
 /// at minimum density. The list is sized from it rather than measured.
 const double _currencyRowHeight = 58.0;
+
+/// The height of a compact currency row: a [RadioListTile] with a one-line
+/// title.
+const double _compactCurrencyRowHeight = 44.0;
 
 typedef StateStreamWidgetBuilder<T> =
     Widget Function(BuildContext context, T data);
