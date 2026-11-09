@@ -505,7 +505,7 @@ impl LexeEsplora {
         if let Some(height) = tx_status.block_height {
             // Compute the # of confirmations by subtracting the containing
             // block height from the tip height. An occasional race is ok
-            // because the confs checker task will try again later.
+            // because callers retry later.
             let height_diff = best_height.checked_sub(height).context(
                 "Best height wasn't actually the best height, OR \
                 we hit a rare (but acceptable) TOCTTOU race",

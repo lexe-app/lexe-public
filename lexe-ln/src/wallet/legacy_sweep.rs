@@ -143,7 +143,8 @@ async fn sync_and_sweep<
 
     let is_legacy = true;
     let elapsed_ms = start.elapsed().as_millis();
-    sync_stats.log_sync_complete(is_legacy, elapsed_ms);
+    let hook_ms = None;
+    sync_stats.log_sync_complete(is_legacy, elapsed_ms, hook_ms);
 
     // Check if there's any balance to sweep
     let balance = legacy_wallet.get_balance();

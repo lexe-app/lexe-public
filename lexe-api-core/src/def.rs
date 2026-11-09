@@ -649,7 +649,8 @@ pub trait LexeNodeRunApi {
     /// POST /lexe/resync [`ResyncRequest`] -> [`Empty`]
     ///
     /// Triggers an immediate resync of BDK and LDK. Optionally full sync the
-    /// BDK wallet. Returns only once sync has either completed or timed out.
+    /// BDK wallet. Returns only once sync, including onchain payment
+    /// reconciliation, has either completed or timed out.
     async fn resync(&self, req: ResyncRequest) -> Result<Empty, NodeApiError>;
 
     /// POST /lexe/check_address [`NodeCheckAddressRequest`]

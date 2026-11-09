@@ -60,8 +60,8 @@ pub struct OnchainSendV2 {
 #[cfg_attr(test, derive(Arbitrary, strum::VariantArray))]
 pub enum OnchainSendStatus {
     /// (Pending, not broadcasted) The tx has been created and signed but
-    /// hasn't been broadcasted yet. The onchain checker rebroadcasts sends
-    /// stuck in this state, e.g. if we crashed before broadcasting.
+    /// hasn't been broadcasted yet. Each BDK sync rebroadcasts sends stuck
+    /// in this state, e.g. if we crashed before broadcasting.
     Created,
 
     /// (Pending, zeroconf) The tx has been broadcasted and is awaiting its
@@ -214,8 +214,7 @@ impl OnchainSendV2 {
     }
 
     // Event sources:
-    // - `PaymentsManager::spawn_onchain_checker` task via
-    //   `rebroadcast_created_sends`
+    // - BDK sync task (via `rebroadcast_created_sends`)
     pub(crate) fn cancel(&self, now: TimestampMs) -> anyhow::Result<Self> {
         use OnchainSendStatus::*;
 
@@ -237,8 +236,8 @@ impl OnchainSendV2 {
     }
 
     // Event sources:
-    // - `PaymentsManager::spawn_onchain_checker` task (via
-    //   `check_onchain_confs`)
+    // - BDK sync task (via `check_onchain_confs`)
+    // - `check_address` API (via `check_onchain_confs`)
     pub(crate) fn check_onchain_conf(
         &self,
         conf_status: TxConfStatus,
@@ -489,8 +488,8 @@ pub enum OnchainReceiveStatus {
 
 impl OnchainReceiveV2 {
     // Event sources:
-    // - `PaymentsManager::spawn_onchain_checker` task (via
-    //   `check_onchain_receives`)
+    // - BDK sync task (via `check_onchain_recvs`)
+    // - `check_address` API (via `check_onchain_recvs`)
     pub(crate) fn new(
         tx: Arc<bitcoin::Transaction>,
         kind: PaymentKind,
@@ -505,7 +504,7 @@ impl OnchainReceiveV2 {
             kind,
             tx,
             amount,
-            // Start at zeroconf and let the checker update it later.
+            // Start at zeroconf and let conf tracking update it later.
             status: OnchainReceiveStatus::Zeroconf,
             created_at: None,
             finalized_at: None,
@@ -528,8 +527,8 @@ impl OnchainReceiveV2 {
     }
 
     /// Event sources:
-    /// - `PaymentsManager::spawn_onchain_confs_checker` task (via
-    ///   `check_onchain_confs`)
+    /// - BDK sync task (via `check_onchain_confs`)
+    /// - `check_address` API (via `check_onchain_confs`)
     ///
     /// Returns `Ok((None, None))` if nothing changed.
     pub(crate) fn check_onchain_conf(

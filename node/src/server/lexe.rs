@@ -64,6 +64,14 @@ pub(super) async fn check_address(
         .await
         .context("Failed to check onchain recvs")
         .map_err(NodeApiError::command)?;
+    // The address sync updated the wallet outside the BDK sync task, so
+    // reconcile confs here too, e.g. to complete an already-final receive.
+    state
+        .payments_manager
+        .check_onchain_confs(&state.wallet)
+        .await
+        .context("Failed to check onchain confs")
+        .map_err(NodeApiError::command)?;
 
     let payment_ids = txids
         .into_iter()

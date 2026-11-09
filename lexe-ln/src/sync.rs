@@ -6,7 +6,7 @@ use futures::{
     future::{BoxFuture, Either},
 };
 use lexe_std::backoff;
-use lexe_tokio::{notify, notify_once::NotifyOnce, task::LxTask};
+use lexe_tokio::{notify_once::NotifyOnce, task::LxTask};
 use lightning::chain::Confirm;
 use tokio::{
     sync::{mpsc, oneshot},
@@ -15,6 +15,7 @@ use tokio::{
 use tracing::{error, info, warn};
 
 use crate::{
+    BoxedAnyhowFuture,
     alias::EsploraSyncClientType,
     esplora::LexeEsplora,
     traits::{LexeChainMonitor, LexeChannelManager, LexePersister},
@@ -48,11 +49,15 @@ pub struct BdkSyncRequest {
     pub tx: oneshot::Sender<()>,
 }
 
+/// The type of the hook called after each successful BDK sync, before its
+/// [`BdkSyncRequest`]s are acked.
+pub type PostSyncHook = Box<dyn FnMut() -> BoxedAnyhowFuture + Send>;
+
 /// Spawns a task that periodically restarts BDK sync.
 pub fn spawn_bdk_sync_task(
     esplora: Arc<LexeEsplora>,
     wallet: OnchainWallet,
-    onchain_recv_tx: notify::Sender,
+    mut post_sync_hook: Option<PostSyncHook>,
     first_bdk_sync_tx: oneshot::Sender<anyhow::Result<()>>,
     mut bdk_resync_rx: mpsc::Receiver<BdkSyncRequest>,
     mut shutdown: NotifyOnce,
@@ -157,9 +162,27 @@ pub fn spawn_bdk_sync_task(
 
                     match sync_res {
                         Ok(sync_stats) => {
+                            // The hook's bookkeeping counts as part of the
+                            // sync, so log once it's done.
+                            let mut hook_ms = None;
+                            if let Some(hook) = &mut post_sync_hook {
+                                let hook_start = Instant::now();
+                                let hook_res = tokio::select! {
+                                    res = hook() => res,
+                                    () = shutdown.recv() => break,
+                                };
+                                if let Err(e) = hook_res {
+                                    error!("BDK post-sync hook failed: {e:#}");
+                                }
+                                let hook_elapsed = hook_start.elapsed();
+                                hook_ms = Some(hook_elapsed.as_millis());
+                            }
+                            let elapsed_ms = start.elapsed().as_millis();
                             let is_legacy = false;
-                            sync_stats.log_sync_complete(is_legacy, elapsed_ms);
-                            onchain_recv_tx.send();
+                            sync_stats.log_sync_complete(
+                                is_legacy, elapsed_ms, hook_ms,
+                            );
+
                             for tx in synced_txs.drain(..) {
                                 let _ = tx.send(());
                             }

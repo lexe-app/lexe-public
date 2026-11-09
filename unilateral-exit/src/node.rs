@@ -77,7 +77,6 @@ pub struct SyncContext {
     bdk_resync_rx: mpsc::Receiver<BdkSyncRequest>,
     ldk_resync_rx: mpsc::Receiver<oneshot::Sender<()>>,
     ldk_sync_client: Arc<EsploraSyncClientType>,
-    onchain_recv_tx: notify::Sender,
     wallet_synced: NotifyOnceWithDrop,
 }
 
@@ -410,7 +409,6 @@ impl RecoveryNode {
         ));
 
         // Set up the chain sync channels for `sync`.
-        let (onchain_recv_tx, _onchain_recv_rx) = notify::channel();
         let (bdk_resync_tx, bdk_resync_rx) =
             mpsc::channel(SMALLER_CHANNEL_SIZE);
         let (ldk_resync_tx, ldk_resync_rx) =
@@ -455,7 +453,6 @@ impl RecoveryNode {
             bdk_resync_rx,
             ldk_resync_rx,
             ldk_sync_client,
-            onchain_recv_tx,
             wallet_synced,
         };
         let run_ctx = RunContext { eph_tasks_rx };
@@ -466,10 +463,11 @@ impl RecoveryNode {
     /// each to complete.
     pub async fn sync(&mut self, sync_ctx: SyncContext) -> anyhow::Result<()> {
         let (first_bdk_sync_tx, first_bdk_sync_rx) = oneshot::channel();
+        let post_sync_hook = None;
         self.tasks.push(sync::spawn_bdk_sync_task(
             self.ctx.esplora.clone(),
             self.ctx.wallet.clone(),
-            sync_ctx.onchain_recv_tx,
+            post_sync_hook,
             first_bdk_sync_tx,
             sync_ctx.bdk_resync_rx,
             self.ctx.shutdown.clone(),

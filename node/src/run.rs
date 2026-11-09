@@ -196,7 +196,6 @@ pub struct SyncContext {
     init_start: Instant,
     ldk_sync_client: Arc<EsploraSyncClientType>,
     sync_timeout: Duration,
-    onchain_recv_tx: notify::Sender,
     bdk_resync_rx: mpsc::Receiver<BdkSyncRequest>,
     ldk_resync_rx: mpsc::Receiver<oneshot::Sender<()>>,
     lsp_connected: NotifyOnce,
@@ -786,9 +785,8 @@ impl UserNode {
         static_tasks.push(process_events_task);
 
         // Init payments manager
-        let (onchain_recv_tx, onchain_recv_rx) = notify::channel();
         let finalized_cache_capacity = 64;
-        let (payments_manager, payments_tasks) = PaymentsManager::new(
+        let (payments_manager, payments_task) = PaymentsManager::new(
             persister.clone(),
             channel_manager.clone(),
             router.clone(),
@@ -797,13 +795,10 @@ impl UserNode {
             finalized_cache_capacity,
             pending_payments,
             client_budgets,
-            wallet.clone(),
-            tx_broadcaster.clone(),
-            onchain_recv_rx,
             test_event_tx.clone(),
             shutdown.clone(),
         );
-        static_tasks.extend(payments_tasks);
+        static_tasks.push(payments_task);
 
         // Notify NWC clients of completed payments, if we can reach the relay.
         // Subscribe now, before any payments finalize.
@@ -1218,7 +1213,6 @@ impl UserNode {
             init_start,
             ldk_sync_client,
             sync_timeout: usernode_sync_timeout,
-            onchain_recv_tx,
             bdk_resync_rx,
             ldk_resync_rx,
             lsp_connected,
@@ -1232,10 +1226,14 @@ impl UserNode {
 
         // BDK: Do initial wallet sync
         let (first_bdk_sync_tx, first_bdk_sync_rx) = oneshot::channel();
+        let check_onchain_hook = self.payments_manager.check_onchain_hook(
+            self.wallet.clone(),
+            self.tx_broadcaster.clone(),
+        );
         self.static_tasks.push(sync::spawn_bdk_sync_task(
             self.esplora.clone(),
             self.wallet.clone(),
-            sync_ctx.onchain_recv_tx,
+            Some(check_onchain_hook),
             first_bdk_sync_tx,
             sync_ctx.bdk_resync_rx,
             self.shutdown.clone(),

@@ -1957,8 +1957,18 @@ impl SyncStats {
         self.evicted += tx.evicted_ats.len() as u32;
     }
 
-    pub(crate) fn log_sync_complete(&self, is_legacy: bool, elapsed_ms: u128) {
+    /// Logs the completed sync. `elapsed_ms` includes `hook_ms`, the time
+    /// spent in the post-sync hook, if one ran.
+    pub(crate) fn log_sync_complete(
+        &self,
+        is_legacy: bool,
+        elapsed_ms: u128,
+        hook_ms: Option<u128>,
+    ) {
         let kind = if is_legacy { "Legacy " } else { "" };
+        let hook = hook_ms
+            .map(|hook_ms| format!(", hook {hook_ms}ms"))
+            .unwrap_or_default();
         let num_ext = self.total_external;
         let sync_ext = self.syncing_external;
         let num_int = self.total_internal;
@@ -1972,14 +1982,14 @@ impl SyncStats {
         let evicted = self.evicted;
         if self.is_full_sync {
             info!(
-                "{kind}BDK full sync complete <{elapsed_ms}ms> | \
+                "{kind}BDK full sync complete <{elapsed_ms}ms{hook}> | \
                  {num_int} int, {num_ext} ext, {num_su} su | \
                  resp: txs={txs}, txouts={txouts}, anchors={anchors}, \
                  seen={seen}, evicted={evicted}",
             );
         } else {
             info!(
-                "{kind}BDK sync complete <{elapsed_ms}ms> | \
+                "{kind}BDK sync complete <{elapsed_ms}ms{hook}> | \
                  req: {sync_int}/{num_int} int, {sync_ext}/{num_ext} ext, \
                  {sync_su}/{num_su} su | \
                  resp: txs={txs}, txouts={txouts}, anchors={anchors}, \

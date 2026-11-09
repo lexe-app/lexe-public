@@ -7,6 +7,7 @@ use std::{
 };
 
 use anyhow::{Context, anyhow, bail, ensure};
+use futures::FutureExt;
 use lexe_api::{
     budget::{
         BitcoinBudgetInfo, Budget, BudgetExceeded, BudgetPaymentStatus,
@@ -40,7 +41,6 @@ use lexe_common::{
 use lexe_logger::debug_panic_release_log;
 use lexe_tokio::{
     events_bus::{EventsBus, EventsRx},
-    notify,
     notify_once::NotifyOnce,
     task::LxTask,
 };
@@ -74,6 +74,7 @@ use crate::{
     },
     persister::{NodeState, PaymentsPersisterMethods},
     route::{self, LexeRouter, RouteTarget, RoutingContext, RoutingResult},
+    sync::PostSyncHook,
     test_event::TestEventSender,
     traits::{LexeChannelManager, LexeFiatRatesApi, LexePaymentsPersister},
     tx_broadcaster::TxBroadcaster,
@@ -83,10 +84,7 @@ use crate::{
 /// The interval at which we check our pending payments for expired
 /// invoices/offers.
 const PAYMENT_EXPIRY_CHECK_INTERVAL: Duration = Duration::from_secs(120);
-/// The interval at which we check our onchain payments for confirmations.
-const ONCHAIN_PAYMENT_CHECK_INTERVAL: Duration = Duration::from_secs(120);
 const PAYMENT_EXPIRY_CHECK_DELAY: Duration = Duration::from_secs(1);
-const ONCHAIN_PAYMENT_CHECK_DELAY: Duration = Duration::from_secs(2);
 /// How long after an onchain send's `created_at` we keep retrying to broadcast
 /// it before giving up and canceling it.
 const CREATED_SEND_REBROADCAST_TIMEOUT: Duration =
@@ -353,7 +351,7 @@ where
     PS: LexePaymentsPersister,
     FRA: LexeFiatRatesApi,
 {
-    /// Instantiates a new [`PaymentsManager`] and spawns associated tasks.
+    /// Instantiates a new [`PaymentsManager`] and spawns its expiry checker.
     pub fn new(
         persister: PS,
         channel_manager: CM,
@@ -363,12 +361,9 @@ where
         finalized_cache_capacity: usize,
         pending_payments: Vec<PaymentWithMetadata>,
         client_budgets: ClientBudgets,
-        wallet: OnchainWallet,
-        tx_broadcaster: TxBroadcaster,
-        onchain_recv_rx: notify::Receiver,
         test_event_tx: TestEventSender,
         shutdown: NotifyOnce,
-    ) -> (Self, [LxTask<()>; 2]) {
+    ) -> (Self, LxTask<()>) {
         let pending = pending_payments
             .into_iter()
             // Check that payments are indeed pending before adding to hashmap
@@ -409,17 +404,9 @@ where
             test_event_tx,
         };
 
-        let payments_tasks = [
-            this.spawn_payment_expiry_checker(shutdown.clone()),
-            this.spawn_onchain_checker(
-                wallet,
-                tx_broadcaster,
-                onchain_recv_rx,
-                shutdown.clone(),
-            ),
-        ];
+        let expiry_checker_task = this.spawn_payment_expiry_checker(shutdown);
 
-        (this, payments_tasks)
+        (this, expiry_checker_task)
     }
 
     fn spawn_payment_expiry_checker(
@@ -457,58 +444,25 @@ where
         )
     }
 
-    /// Spawns a task that calls `check_onchain` periodically, or when notified
-    /// by BDK sync completion.
-    ///
-    /// We only check for new / previously unknown payments after a successful
-    /// BDK sync.
-    fn spawn_onchain_checker(
+    /// Returns a BDK [`PostSyncHook`] which runs `check_onchain`.
+    pub fn check_onchain_hook(
         &self,
         wallet: OnchainWallet,
         tx_broadcaster: TxBroadcaster,
-        mut onchain_recv_rx: notify::Receiver,
-        mut shutdown: NotifyOnce,
-    ) -> LxTask<()> {
+    ) -> PostSyncHook {
         let payman = self.clone();
-        LxTask::spawn_with_span(
-            "onchain checker",
-            info_span!("(onchain-checker)"),
+        Box::new(move || {
+            let payman = payman.clone();
+            let wallet = wallet.clone();
+            let tx_broadcaster = tx_broadcaster.clone();
             async move {
-                let mut timer = tokio::time::interval_at(
-                    Instant::now() + ONCHAIN_PAYMENT_CHECK_DELAY,
-                    ONCHAIN_PAYMENT_CHECK_INTERVAL,
-                );
-                loop {
-                    // only check for new payments after BDK sync
-                    let check_new = tokio::select! {
-                        // triggered when we complete an on-chain BDK sync
-                        () = onchain_recv_rx.recv() => {
-                            timer.reset();
-                            true
-                        },
-                        // triggered periodically. don't try to look for new
-                        // onchain recvs until we complete the next sync.
-                        _ = timer.tick() => false,
-                        () = shutdown.recv() => break,
-                    };
-
-                    let res = tokio::select! {
-                        res = payman.check_onchain(
-                            &wallet,
-                            &tx_broadcaster,
-                            check_new,
-                        ) => res,
-                        () = shutdown.recv() => break,
-                    };
-
-                    if let Err(e) = res {
-                        error!("Error checking onchain: {e:#}");
-                    }
-                }
-
-                info!("Onchain receive checker task shutting down");
-            },
-        )
+                payman
+                    .check_onchain(&wallet, &tx_broadcaster)
+                    .await
+                    .context("Failed to check onchain payments")
+            }
+            .boxed()
+        })
     }
 
     /// Spawns an ephemeral task which runs
@@ -1683,37 +1637,32 @@ where
         Ok(())
     }
 
-    /// After a BDK sync, or periodically, sync onchain state with the payment
-    /// manager.
-    ///
-    /// These used to be driven by two separate tasks, but then we would have
-    /// onchain confs potentially delayed, even though we just BDK sync'd a new
-    /// block.
+    /// Reconciles our onchain payments with the synced wallet: registers new
+    /// recvs, updates confs, and rebroadcasts stuck sends.
     async fn check_onchain(
         &self,
         wallet: &OnchainWallet,
         tx_broadcaster: &TxBroadcaster,
-        check_new: bool,
     ) -> anyhow::Result<()> {
-        // if we completed a BDK sync, check wallet for any new onchain recvs
-        if check_new {
-            let synced_txids = &[];
-            self.check_onchain_recvs(wallet, synced_txids)
-                .await
-                .context("recvs")?;
-        }
+        // Check the wallet for any new onchain recvs. A failure here
+        // shouldn't block the checks below, so it's returned last.
+        let synced_txids = &[];
+        let recvs_res = self
+            .check_onchain_recvs(wallet, synced_txids)
+            .await
+            .context("recvs");
 
-        // query the conf status of our known, pending onchain payments, both
+        // Query the conf status of our known, pending onchain payments, both
         // send and recv.
         self.check_onchain_confs(wallet).await.context("confs")?;
 
-        // (re)broadcast any sends still stuck in the `Created` state, after
-        // verifying that they're neither confirmed nor in the mempool
+        // (Re)broadcast any sends still stuck in the `Created` state, after
+        // verifying that they're neither confirmed nor in the mempool.
         self.rebroadcast_created_sends(tx_broadcaster)
             .await
             .context("rebroadcast")?;
 
-        Ok(())
+        recvs_res
     }
 
     /// (Re)broadcasts any onchain sends still stuck in the [`Created`] state.
@@ -1831,9 +1780,9 @@ where
     }
 
     /// Checks the confirmation status of our onchain payments against the
-    /// synced wallet state. This function should be called regularly.
+    /// synced wallet state.
     #[instrument(skip_all, name = "(check-onchain-confs)")]
-    async fn check_onchain_confs(
+    pub async fn check_onchain_confs(
         &self,
         wallet: &OnchainWallet,
     ) -> anyhow::Result<()> {
@@ -2636,7 +2585,8 @@ impl PaymentsData {
     }
 
     // Event sources:
-    // - `PaymentsManager::spawn_onchain_confs_checker` task
+    // - BDK sync task (via `PaymentsManager::check_onchain_confs`)
+    // - `check_address` API (via `PaymentsManager::check_onchain_confs`)
     fn check_onchain_confs<'id>(
         &self,
         ids: impl Iterator<Item = &'id PaymentId>,
