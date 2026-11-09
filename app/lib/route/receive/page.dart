@@ -722,7 +722,10 @@ class ReceivePaymentPageInnerState extends State<ReceivePaymentPageInner> {
 
     final AmountDescription? flowResult = await Navigator.of(this.context).push(
       MaterialPageRoute(
-        builder: (_) => ReceiveInvoicePaymentEditPage(prev: prev),
+        builder: (_) => ReceiveInvoicePaymentEditPage(
+          prev: prev,
+          fiatRate: this.widget.fiatRate,
+        ),
       ),
     );
 
@@ -1437,13 +1440,19 @@ class LightningToggleButton extends StatelessWidget {
 // }
 
 class ReceiveInvoicePaymentEditPage extends StatelessWidget {
-  const ReceiveInvoicePaymentEditPage({super.key, required this.prev});
+  const ReceiveInvoicePaymentEditPage({
+    super.key,
+    required this.prev,
+    required this.fiatRate,
+  });
   final AmountDescription prev;
+  final ValueListenable<FiatRate?> fiatRate;
 
   @override
   Widget build(BuildContext context) {
     return ReceivePaymentEditPage(
       prev: this.prev,
+      fiatRate: this.fiatRate,
       title: "Set amount and description",
       subtitle: "Both amount and description are optional",
       descriptionHelper: "Description (visible to sender)",
@@ -1484,6 +1493,7 @@ class ReceivePaymentEditPage extends StatefulWidget {
   const ReceivePaymentEditPage({
     super.key,
     required this.prev,
+    this.fiatRate,
     required this.title,
     required this.subtitle,
     required this.descriptionHelper,
@@ -1491,6 +1501,9 @@ class ReceivePaymentEditPage extends StatefulWidget {
   });
 
   final AmountDescription prev;
+
+  /// The fiat rate the amount is converted with, or `null` for BTC only.
+  final ValueListenable<FiatRate?>? fiatRate;
   final String title;
   final String subtitle;
   final String descriptionHelper;
@@ -1502,6 +1515,10 @@ class ReceivePaymentEditPage extends StatefulWidget {
 
 class _ReceivePaymentEditPageState extends State<ReceivePaymentEditPage> {
   final GlobalKey<PaymentAmountInputState> amountKey = GlobalKey();
+
+  /// The fiat rate when this page was shown.
+  late final FiatRate? frozenFiatRate = this.widget.fiatRate?.value;
+
   final GlobalKey<FormFieldState<String>> descriptionFieldKey = GlobalKey();
 
   void onConfirm() {
@@ -1542,6 +1559,7 @@ class _ReceivePaymentEditPageState extends State<ReceivePaymentEditPage> {
           // <amount> sats
           PaymentAmountInput(
             key: this.amountKey,
+            fiatRate: this.frozenFiatRate,
             allowEmpty: true,
             allowZero: true,
             initialMsatValue: switch (this.widget.prev.amountSats) {

@@ -948,17 +948,21 @@ class _LexeDesignPageState extends State<LexeDesignPage> {
       ),
       Component(
         "ReceiveInvoicePaymentEditPage",
-        (context) => const ReceiveInvoicePaymentEditPage(
-          prev: AmountDescription(amountSats: null, description: null),
+        (context) => ReceiveInvoicePaymentEditPage(
+          prev: const AmountDescription(amountSats: null, description: null),
+          fiatRate: mockFiatRate,
         ),
       ),
       Component(
         "ReceiveOfferPaymentEditPage",
         (context) => ReceiveOfferPaymentEditPage(
-          prev: AmountDescription(amountSats: null, description: null),
+          prev: const AmountDescription(amountSats: null, description: null),
         ),
       ),
-      Component("BuyPage", (context) => BuyPage(app: mockApp)),
+      Component(
+        "BuyPage",
+        (context) => BuyPage(app: mockApp, fiatRate: mockFiatRate),
+      ),
       Component(
         "PaymentDetailPage",
         subtitle: "Onchain outbound (failed)",

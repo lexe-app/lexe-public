@@ -625,7 +625,12 @@ class WalletPageState extends State<WalletPage> {
   /// deep link to pay it.
   Future<void> onBuyPressed() async {
     await Navigator.of(this.context).push(
-      MaterialPageRoute(builder: (context) => BuyPage(app: this.widget.app)),
+      MaterialPageRoute(
+        builder: (context) => BuyPage(
+          app: this.widget.app,
+          fiatRate: this.fiatRateService.fiatRate,
+        ),
+      ),
     );
     if (!this.mounted) return;
 
