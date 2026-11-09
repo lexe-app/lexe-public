@@ -56,7 +56,7 @@ use bdk_esplora::EsploraAsyncExt;
 pub use bdk_wallet::ChangeSet;
 use bdk_wallet::{
     CreateParams, KeychainKind, LoadParams, SignOptions, TxBuilder, TxDetails,
-    Wallet, WeightedUtxo,
+    Wallet, WalletTx, WeightedUtxo,
     coin_selection::{
         CoinSelectionAlgorithm, CoinSelectionResult, InsufficientFunds,
     },
@@ -629,31 +629,18 @@ impl OnchainWallet {
 
     /// Txids of txs paying `spk` that are unconfirmed, or confirmed at or
     /// after `since_height` (all of them if `None`).
-    ///
-    /// Esplora's address index may lag its tip, so a tx confirmed at the
-    /// height a check synced to may not have been seen by that check. Thus,
-    /// unlike payment cursors, the bound is inclusive, and a tx in that one
-    /// block may be reported twice.
     fn spk_txids_since(
         &self,
         spk: &bitcoin::Script,
         since_height: Option<u32>,
     ) -> Vec<bitcoin::Txid> {
-        self.read()
-            .transactions()
+        helpers::txs_since(&self.read(), since_height.unwrap_or(0))
             .filter(|wtx| {
-                let pays_spk = wtx
-                    .tx_node
+                wtx.tx_node
                     .tx
                     .output
                     .iter()
-                    .any(|o| o.script_pubkey.as_script() == spk);
-                pays_spk
-                    && match wtx.chain_position {
-                        ChainPosition::Unconfirmed { .. } => true,
-                        ChainPosition::Confirmed { anchor, .. } => since_height
-                            .is_none_or(|h| anchor.block_id.height >= h),
-                    }
+                    .any(|o| o.script_pubkey.as_script() == spk)
             })
             .map(|wtx| wtx.tx_node.txid)
             .collect()
@@ -1119,22 +1106,43 @@ impl OnchainWallet {
         tip_height.saturating_sub(anchor_height) + 1
     }
 
-    /// Txids of txs with unspent outputs on our receive keychains
-    /// (External and SingleUse).
-    pub fn get_recv_txids(&self) -> BTreeSet<bitcoin::Txid> {
-        self.read()
+    /// The tip height, and the txids of txs paying our receive keychains
+    /// (External and SingleUse) that are unconfirmed, confirmed at or after
+    /// `prev_tip_height` (the tip if `None`), or still have unspent receive
+    /// outputs.
+    pub fn get_recv_txids(
+        &self,
+        prev_tip_height: Option<u32>,
+    ) -> (u32, BTreeSet<bitcoin::Txid>) {
+        let locked_wallet = self.read();
+        let tip_height = locked_wallet.latest_checkpoint().height();
+
+        // Only count receives to the receive keychains, so there aren't
+        // entries for channel closes / splices / etc.
+        // TODO(max): We actually want to remove this in the future, so
+        // that we can track the sweeping of funds from closed channels;
+        // OnchainRecv would include channel sweeps and anything that
+        // spends to the BDK wallet. We should match the channel sweep
+        // credit with the channel close debit, but channel opens / closes
+        // need to be tracked separately.
+        let unspent_txids = locked_wallet
             .list_unspent()
-            // Only count receives to the receive keychains, so there aren't
-            // entries for channel closes / splices / etc.
-            // TODO(max): We actually want to remove this in the future, so
-            // that we can track the sweeping of funds from closed channels;
-            // OnchainRecv would include channel sweeps and anything that
-            // spends to the BDK wallet. We should match the channel sweep
-            // credit with the channel close debit, but channel opens / closes
-            // need to be tracked separately.
             .filter(|o| helpers::is_receive_keychain(o.keychain))
-            .map(|o| o.outpoint.txid)
-            .collect()
+            .map(|o| o.outpoint.txid);
+
+        // Recent receives, whether or not they're still unspent.
+        let since_height = prev_tip_height.unwrap_or(tip_height);
+        let recent_txids = helpers::txs_since(&locked_wallet, since_height)
+            .filter(|wtx| {
+                wtx.tx_node.tx.output.iter().any(|o| {
+                    helpers::recv_keychain(&locked_wallet, &o.script_pubkey)
+                        .is_some()
+                })
+            })
+            .map(|wtx| wtx.tx_node.txid);
+
+        let txids = unspent_txids.chain(recent_txids).collect();
+        (tip_height, txids)
     }
 
     /// Info about the onchain receive with the given txid. Errors if the
@@ -1158,10 +1166,8 @@ impl OnchainWallet {
             .iter()
             .filter_map(|txout| {
                 let spk = &txout.script_pubkey;
-                let (keychain, _idx) =
-                    locked_wallet.derivation_of_spk(spk.clone())?;
-                helpers::is_receive_keychain(keychain)
-                    .then_some((keychain, spk))
+                let keychain = helpers::recv_keychain(&locked_wallet, spk)?;
+                Some((keychain, spk))
             })
             .collect::<Vec<_>>();
         // A tx paying several of our receive addresses is still one payment,
@@ -2217,6 +2223,35 @@ mod helpers {
             KeychainKind::Internal => false,
         }
     }
+
+    /// The keychain of a wallet `spk`, if it's a receive keychain.
+    pub fn recv_keychain(
+        wallet: &Wallet,
+        spk: &bitcoin::Script,
+    ) -> Option<KeychainKind> {
+        let (keychain, _idx) = wallet.derivation_of_spk(spk.to_owned())?;
+        is_receive_keychain(keychain).then_some(keychain)
+    }
+
+    /// The wallet's txs that are unconfirmed, or confirmed at or after
+    /// `since_height`.
+    ///
+    /// Esplora's address index may lag its tip, so a tx confirmed at the
+    /// height a sync reached may not have been seen by that sync. Thus,
+    /// unlike payment cursors, the bound is inclusive, and a tx in that one
+    /// block may be reported twice.
+    pub fn txs_since(
+        wallet: &Wallet,
+        since_height: u32,
+    ) -> impl Iterator<Item = WalletTx<'_>> {
+        wallet
+            .transactions()
+            .filter(move |wtx| match wtx.chain_position {
+                ChainPosition::Unconfirmed { .. } => true,
+                ChainPosition::Confirmed { anchor, .. } =>
+                    anchor.block_id.height >= since_height,
+            })
+    }
 }
 
 #[cfg(test)]
@@ -2553,6 +2588,16 @@ mod test {
             self.reveal_single_use_with(Err(anyhow!("test: persist failed")))
                 .await
                 .unwrap_err();
+        }
+
+        /// [`OnchainWallet::get_recv_txids`] without the tip height.
+        fn recv_txids(
+            &self,
+            prev_tip_height: Option<u32>,
+        ) -> BTreeSet<bitcoin::Txid> {
+            let (_tip_height, txids) =
+                self.wallet.get_recv_txids(prev_tip_height);
+            txids
         }
 
         /// Assert that the BDK wallet believes we can spend a given amount and
@@ -3668,12 +3713,12 @@ mod test {
 
         // Internal (change) receives are not detected as recvs.
         let (int_tx, _, _) = h.ww().fund(Internal, sat!(5_000));
-        assert!(!h.wallet.get_recv_txids().contains(&int_tx.compute_txid()));
+        assert!(!h.recv_txids(None).contains(&int_tx.compute_txid()));
 
         // An External receive is a regular onchain receive.
         let (ext_tx, ext_info, _) = h.ww().fund(External, sat!(8_000));
         let ext_txid = ext_tx.compute_txid();
-        assert!(h.wallet.get_recv_txids().contains(&ext_txid));
+        assert!(h.recv_txids(None).contains(&ext_txid));
         let info = h.wallet.get_recv_info(ext_txid).unwrap();
         assert_eq!(info.received.to_sat(), 8_000);
         assert_eq!(info.address, Some(ext_info.address.into_unchecked()));
@@ -3684,7 +3729,7 @@ mod test {
         let (su_tx, _, su_spk) = h.ww().fund(SingleUse, sat!(12_000));
         assert_eq!(su_spk, su_addr.script_pubkey());
         let su_txid = su_tx.compute_txid();
-        assert!(h.wallet.get_recv_txids().contains(&su_txid));
+        assert!(h.recv_txids(None).contains(&su_txid));
         let info = h.wallet.get_recv_info(su_txid).unwrap();
         assert_eq!(info.received.to_sat(), 12_000);
         assert_eq!(info.address, Some(su_addr.into_unchecked()));
@@ -3711,7 +3756,7 @@ mod test {
         h.wallet.transactions_broadcasted_at(h.now(), vec![tx]);
 
         // The two-keychain txid appears once; no internal.
-        let txids = h.wallet.get_recv_txids();
+        let txids = h.recv_txids(None);
         assert_eq!(txids, BTreeSet::from([ext_txid, su_txid, txid]));
 
         let info = h.wallet.get_recv_info(txid).unwrap();
@@ -3741,6 +3786,70 @@ mod test {
         let info = h.wallet.get_recv_info(txid).unwrap();
         assert_eq!(info.received.to_sat(), 7_000);
         assert_eq!(info.address, Some(su_addr4.into_unchecked()));
+    }
+
+    /// Receives are reported while unspent, and while unconfirmed or confirmed
+    /// at or after the bound, even if spent.
+    #[test]
+    fn recv_txids_since() {
+        let h = Harness::new(20261109);
+
+        // Spends `tx`'s first output to a third party.
+        let spend = |tx: &Transaction| {
+            let spend_tx = Transaction {
+                input: vec![bitcoin::TxIn {
+                    previous_output: bitcoin::OutPoint::new(
+                        tx.compute_txid(),
+                        0,
+                    ),
+                    ..Default::default()
+                }],
+                output: vec![TxOut {
+                    value: sat!(1_000).into(),
+                    script_pubkey: spk3p(),
+                }],
+                ..new_tx()
+            };
+            h.ww().add_unconfirmed_tx(&spend_tx);
+            spend_tx.compute_txid()
+        };
+
+        // Change is never reported, even while unconfirmed.
+        h.ww().fund_unconfirmed(Internal, sat!(5_000));
+
+        // Two old receives, one of them spent.
+        let (unspent_tx, _, _) = h.ww().fund(External, sat!(10_000));
+        let (spent_tx, _, _) = h.ww().fund(External, sat!(20_000));
+        let old_spend_txid = spend(&spent_tx);
+        h.ww().confirm_txids(1, &[old_spend_txid]);
+        let unspent_txid = unspent_tx.compute_txid();
+        let spent_txid = spent_tx.compute_txid();
+
+        // Bounded at the tip, the old spent receive is excluded; bounded below
+        // its confirmation, it's included.
+        let (tip_height, txids) = h.wallet.get_recv_txids(None);
+        assert_eq!(tip_height, h.wr().height());
+        assert_eq!(txids, set! { unspent_txid });
+        let txids = h.recv_txids(Some(0));
+        assert_eq!(txids, set! { unspent_txid, spent_txid });
+
+        // A spent receive is included while unconfirmed,
+        let (recv_tx, _, _) = h.ww().fund_unconfirmed(SingleUse, sat!(30_000));
+        let recv_txid = recv_tx.compute_txid();
+        let recv_spend_txid = spend(&recv_tx);
+        assert_eq!(h.recv_txids(None), set! { unspent_txid, recv_txid });
+
+        // and once confirmed, for bounds at or below its confirmation height,
+        // including the tip if unbounded.
+        h.ww().confirm_txids(1, &[recv_txid, recv_spend_txid]);
+        let conf_height = h.wr().height();
+        assert_eq!(h.recv_txids(None), set! { unspent_txid, recv_txid });
+        h.ww().add_checkpoint(1);
+        assert_eq!(h.recv_txids(None), set! { unspent_txid });
+        let txids = h.recv_txids(Some(conf_height));
+        assert_eq!(txids, set! { unspent_txid, recv_txid });
+        let txids = h.recv_txids(Some(conf_height + 1));
+        assert_eq!(txids, set! { unspent_txid });
     }
 
     // --- Spending single-use utxos --- //

@@ -217,6 +217,10 @@ struct PaymentsData {
     //
     // TODO(nicole): Store an entry for each NWC client.
     budgets: ClientBudgets,
+    /// The wallet tip height at the last successful [`check_onchain_recvs`].
+    ///
+    /// [`check_onchain_recvs`]: PaymentsManager::check_onchain_recvs
+    recv_check_height: Option<u32>,
 }
 
 /// In-memory state for an outbound payment that is currently being retried.
@@ -391,6 +395,7 @@ where
             finalized_payments_cache,
             in_flight: HashMap::new(),
             budgets: client_budgets,
+            recv_check_height: None,
         }));
 
         let this = Self {
@@ -1888,14 +1893,16 @@ where
         Ok(())
     }
 
-    /// Queries the [`bdk_wallet::Wallet`] to see if there are any onchain
-    /// receives that the [`PaymentsManager`] doesn't yet know about. If so,
-    /// the [`OnchainReceiveV2`] is constructed and registered with the
-    /// [`PaymentsManager`].
+    /// Registers an [`OnchainReceiveV2`] for each receive from
+    /// [`OnchainWallet::get_recv_txids`] that the [`PaymentsManager`] doesn't
+    /// yet know about. Its bound is the wallet tip as of the last successful
+    /// check (the current tip on the first check after boot), so a receive
+    /// spent before its first check is still found unless it confirmed below
+    /// that tip.
     ///
-    /// Only unspent receives are found this way, so a caller that just synced
-    /// specific txs passes their `synced_txids` to have them registered even
-    /// if already spent.
+    /// `synced_txids` are registered too, as a single-address sync (e.g.
+    /// [`OnchainWallet::check_address`]) can add older receives, which a
+    /// concurrent send may spend before this check.
     ///
     /// This function should be called regularly.
     #[instrument(skip_all, name = "(check-onchain-recvs)")]
@@ -1907,9 +1914,9 @@ where
         debug!("Checking for onchain recvs");
         let mut locked_data = self.data.lock().await;
 
-        // The txids of receive UTXOs owned by us (from BDK's perspective),
-        // plus the ones the caller just synced, which may already be spent.
-        let mut recv_txids = wallet.get_recv_txids();
+        // Candidate receives from the wallet, plus the ones the caller synced.
+        let (tip_height, mut recv_txids) =
+            wallet.get_recv_txids(locked_data.recv_check_height);
         recv_txids.extend(synced_txids);
 
         // Filter out txids we've already seen (already registered).
@@ -1955,6 +1962,7 @@ where
                 .await
                 .context("Failed to register new onchain recv")?;
         }
+        locked_data.recv_check_height = Some(tip_height);
         debug!("Successfully checked for and registered new onchain recvs");
 
         // The PaymentsData lock is finally dropped here.
@@ -2835,6 +2843,7 @@ mod test {
                 finalized_payments_cache,
                 in_flight: HashMap::new(),
                 budgets: ClientBudgets::empty(),
+                recv_check_height: None,
             };
             for payment in payments {
                 let id = payment.id();
