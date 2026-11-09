@@ -8,6 +8,7 @@ import 'package:app_rs_dart/ffi/api.dart'
         Balance,
         FeeEstimate,
         FiatRate,
+        FiatRates,
         PayInvoicePreflightResponse,
         PayInvoiceResponse,
         PayOfferPreflightResponse,
@@ -75,6 +76,7 @@ Balance testBalance({
 void main() {
   late MockAppHandleConfigurable mockApp;
   late ValueNotifier<FiatRate?> fiatRate;
+  late ValueNotifier<FiatRates?> fiatRates;
 
   setUpAll(() async {
     await app_rs_dart.init();
@@ -83,11 +85,13 @@ void main() {
   setUp(() {
     mockApp = MockAppHandleConfigurable();
     fiatRate = ValueNotifier(null);
+    fiatRates = ValueNotifier(null);
   });
 
   tearDown(() {
     mockApp.reset();
     fiatRate.dispose();
+    fiatRates.dispose();
   });
 
   group('SendState_NeedUri', () {
@@ -102,6 +106,7 @@ void main() {
         balance: testBalance(),
         clientPaymentId: testClientPaymentId(),
         fiatRate: fiatRate,
+        fiatRates: fiatRates,
       );
 
       final result = await state.enterSendFlow(paymentMethod);
@@ -133,6 +138,7 @@ void main() {
           balance: testBalance(),
           clientPaymentId: testClientPaymentId(),
           fiatRate: fiatRate,
+          fiatRates: fiatRates,
         );
 
         final result = await state.enterSendFlow(paymentMethod);
@@ -154,6 +160,7 @@ void main() {
         balance: testBalance(),
         clientPaymentId: testClientPaymentId(),
         fiatRate: fiatRate,
+        fiatRates: fiatRates,
       );
 
       final result = await state.resolve('invalid');
@@ -179,6 +186,7 @@ void main() {
           balance: testBalance(),
           clientPaymentId: testClientPaymentId(),
           fiatRate: fiatRate,
+          fiatRates: fiatRates,
         );
 
         final result = await state.enterSendFlow(paymentMethod);
@@ -201,6 +209,7 @@ void main() {
         balance: testBalance(),
         clientPaymentId: testClientPaymentId(),
         fiatRate: fiatRate,
+        fiatRates: fiatRates,
         paymentMethod: const PaymentMethod.onchain(onchain),
       );
 
@@ -217,6 +226,7 @@ void main() {
         balance: testBalance(),
         clientPaymentId: testClientPaymentId(),
         fiatRate: fiatRate,
+        fiatRates: fiatRates,
         paymentMethod: const PaymentMethod.onchain(onchain),
       );
 
@@ -237,6 +247,7 @@ void main() {
         balance: testBalance(),
         clientPaymentId: testClientPaymentId(),
         fiatRate: fiatRate,
+        fiatRates: fiatRates,
         paymentMethod: const PaymentMethod.invoice(invoice),
       );
 
@@ -263,6 +274,7 @@ void main() {
         balance: testBalance(),
         clientPaymentId: clientPaymentId,
         fiatRate: fiatRate,
+        fiatRates: fiatRates,
         paymentMethod: const PaymentMethod.onchain(onchain),
       );
 
@@ -294,6 +306,7 @@ void main() {
         balance: testBalance(),
         clientPaymentId: testClientPaymentId(),
         fiatRate: fiatRate,
+        fiatRates: fiatRates,
         paymentMethod: const PaymentMethod.invoice(invoice),
       );
 
@@ -333,6 +346,7 @@ void main() {
         balance: testBalance(),
         clientPaymentId: testClientPaymentId(),
         fiatRate: fiatRate,
+        fiatRates: fiatRates,
         paymentMethod: const PaymentMethod.invoice(invoice),
       );
 
@@ -356,6 +370,7 @@ void main() {
         balance: testBalance(),
         clientPaymentId: testClientPaymentId(),
         fiatRate: fiatRate,
+        fiatRates: fiatRates,
         paymentMethod: const PaymentMethod.offer(offer),
       );
 
@@ -383,6 +398,7 @@ void main() {
         balance: testBalance(),
         clientPaymentId: testClientPaymentId(),
         fiatRate: fiatRate,
+        fiatRates: fiatRates,
         paymentMethod: const PaymentMethod.onchain(onchain),
       );
 
@@ -489,6 +505,7 @@ void main() {
           balance: testBalance(),
           clientPaymentId: testClientPaymentId(),
           fiatRate: fiatRate,
+          fiatRates: fiatRates,
         );
 
         // Step 2: Resolve URI -> NeedAmount

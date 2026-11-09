@@ -45,10 +45,12 @@ class ClaimState_NeedAmount extends ClaimState {
     required this.claimMethod,
     required this.app,
     required this.fiatRate,
+    required this.fiatRates,
   });
 
   final AppHandle app;
   final ValueListenable<FiatRate?> fiatRate;
+  final ValueListenable<FiatRates?> fiatRates;
 
   final ClaimMethod claimMethod;
 

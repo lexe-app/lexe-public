@@ -500,6 +500,7 @@ class WalletPageState extends State<WalletPage> {
           builder: (context) => ChannelsPage(
             app: this.widget.app,
             fiatRate: this.fiatRateService.fiatRate,
+            fiatRates: this.fiatRateService.fiatRates,
             balanceState: this.balanceState,
             nodeInfoService: this.nodeInfoService,
           ),
@@ -520,6 +521,7 @@ class WalletPageState extends State<WalletPage> {
           builder: (context) => OpenChannelPage(
             app: this.widget.app,
             balanceState: this.balanceState,
+            fiatRates: this.fiatRateService.fiatRates,
           ),
         ),
       );
@@ -546,6 +548,7 @@ class WalletPageState extends State<WalletPage> {
             featureFlags: this.widget.featureFlags,
             provisionService: this.provisionService,
             fiatRate: this.fiatRateService.fiatRate,
+            fiatRates: this.fiatRateService.fiatRates,
             settings: this.widget.settings,
             uriFlowCtx: uriFlowCtx,
           ),
@@ -566,8 +569,10 @@ class WalletPageState extends State<WalletPage> {
   Future<void> onInitialDepositBannerTap() async {
     await Navigator.of(this.context).push(
       MaterialPageRoute(
-        builder: (context) =>
-            InitialDepositPage(fiatRate: this.fiatRateService.fiatRate),
+        builder: (context) => InitialDepositPage(
+          fiatRate: this.fiatRateService.fiatRate,
+          fiatRates: this.fiatRateService.fiatRates,
+        ),
       ),
     );
     if (!this.mounted) return;
@@ -584,6 +589,7 @@ class WalletPageState extends State<WalletPage> {
         builder: (context) => InitialDepositPage(
           lightningOnly: true,
           fiatRate: this.fiatRateService.fiatRate,
+          fiatRates: this.fiatRateService.fiatRates,
         ),
       ),
     );
@@ -629,6 +635,7 @@ class WalletPageState extends State<WalletPage> {
         builder: (context) => BuyPage(
           app: this.widget.app,
           fiatRate: this.fiatRateService.fiatRate,
+          fiatRates: this.fiatRateService.fiatRates,
         ),
       ),
     );
@@ -696,6 +703,7 @@ class WalletPageState extends State<WalletPage> {
     balance: nodeInfo.balance,
     clientPaymentId: ClientPaymentId.generate(),
     fiatRate: this.fiatRateService.fiatRate,
+    fiatRates: this.fiatRateService.fiatRates,
   );
 
   /// Called after the user has successfully sent a new payment and the send

@@ -3,7 +3,7 @@
 import 'dart:async' show unawaited;
 
 import 'package:app_rs_dart/ffi/api.dart'
-    show FeeEstimate, FiatRate, PayOnchainPreflightResponse;
+    show FeeEstimate, FiatRate, FiatRates, PayOnchainPreflightResponse;
 import 'package:app_rs_dart/ffi/api.ext.dart';
 import 'package:app_rs_dart/ffi/types.dart'
     show
@@ -104,6 +104,9 @@ class _SendPaymentAmountPageState extends State<SendPaymentAmountPage> {
 
   /// The fiat rate when this page was shown.
   late final FiatRate? frozenFiatRate = this.widget.sendCtx.fiatRate.value;
+
+  /// All fiat rates when this page was shown.
+  late final FiatRates? frozenFiatRates = this.widget.sendCtx.fiatRates.value;
 
   final ValueNotifier<ErrorMessage?> estimateFeeError = ValueNotifier(null);
   final ValueNotifier<bool> estimatingFee = ValueNotifier(false);
@@ -320,6 +323,7 @@ class _SendPaymentAmountPageState extends State<SendPaymentAmountPage> {
           PaymentAmountInput(
             key: this.amountKey,
             fiatRate: this.frozenFiatRate,
+            fiatRates: this.frozenFiatRates,
             onEditingComplete: this.onNext,
             validate: this.validateMsatAmount,
             allowEmpty: false,

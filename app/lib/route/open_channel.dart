@@ -6,6 +6,7 @@ import 'dart:async' show unawaited;
 import 'package:app_rs_dart/ffi/api.dart'
     show
         FiatRate,
+        FiatRates,
         OpenChannelPreflightRequest,
         OpenChannelPreflightResponse,
         OpenChannelRequest;
@@ -52,6 +53,7 @@ class OpenChannelPage extends StatelessWidget {
     super.key,
     required this.app,
     required this.balanceState,
+    required this.fiatRates,
     this.designInitialAmount,
   });
 
@@ -59,6 +61,9 @@ class OpenChannelPage extends StatelessWidget {
 
   /// The current top-level balance.
   final ValueListenable<BalanceState> balanceState;
+
+  /// All fiat rates, for switching the amount input's currency.
+  final ValueListenable<FiatRates?> fiatRates;
 
   /// (Design mode screenshot automation only) Pre-fill channel amount.
   final int? designInitialAmount;
@@ -68,6 +73,7 @@ class OpenChannelPage extends StatelessWidget {
     builder: (context) => OpenChannelNeedValuePage(
       app: this.app,
       balanceState: this.balanceState,
+      fiatRates: this.fiatRates,
       designInitialAmount: this.designInitialAmount,
     ),
   );
@@ -80,6 +86,7 @@ class OpenChannelNeedValuePage extends StatefulWidget {
     super.key,
     required this.app,
     required this.balanceState,
+    required this.fiatRates,
     this.designInitialAmount,
   });
 
@@ -87,6 +94,9 @@ class OpenChannelNeedValuePage extends StatefulWidget {
 
   /// The current top-level balance.
   final ValueListenable<BalanceState> balanceState;
+
+  /// All fiat rates, for switching the amount input's currency.
+  final ValueListenable<FiatRates?> fiatRates;
 
   /// (Design mode screenshot automation only) Pre-fill channel amount.
   final int? designInitialAmount;
@@ -101,6 +111,9 @@ class _OpenChannelNeedValuePageState extends State<OpenChannelNeedValuePage> {
 
   /// The fiat rate when this page was shown.
   late final FiatRate? frozenFiatRate = this.widget.balanceState.value.fiatRate;
+
+  /// All fiat rates when this page was shown.
+  late final FiatRates? frozenFiatRates = this.widget.fiatRates.value;
 
   final ValueNotifier<ErrorMessage?> estimateFeeError = ValueNotifier(null);
   final ValueNotifier<bool> estimatingFee = ValueNotifier(false);
@@ -228,6 +241,7 @@ class _OpenChannelNeedValuePageState extends State<OpenChannelNeedValuePage> {
           PaymentAmountInput(
             key: this.amountKey,
             fiatRate: this.frozenFiatRate,
+            fiatRates: this.frozenFiatRates,
             onEditingComplete: this.onNext,
             validate: this.validateMsatAmount,
             allowEmpty: false,

@@ -4,7 +4,7 @@ library;
 
 import 'dart:async' show unawaited;
 
-import 'package:app_rs_dart/ffi/api.dart' show FiatRate;
+import 'package:app_rs_dart/ffi/api.dart' show FiatRate, FiatRates;
 import 'package:app_rs_dart/ffi/app.dart' show AppHandle;
 import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:flutter/material.dart';
@@ -22,12 +22,20 @@ import 'package:lexeapp/style.dart' show LxIcons, Space;
 import 'package:lexeapp/url.dart' as url;
 
 class BuyPage extends StatefulWidget {
-  const BuyPage({super.key, required this.app, required this.fiatRate});
+  const BuyPage({
+    super.key,
+    required this.app,
+    required this.fiatRate,
+    required this.fiatRates,
+  });
 
   final AppHandle app;
 
   /// Fiat rate for displaying fiat equivalent.
   final ValueListenable<FiatRate?> fiatRate;
+
+  /// All fiat rates, for switching the amount input's currency.
+  final ValueListenable<FiatRates?> fiatRates;
 
   @override
   State<BuyPage> createState() => _BuyPageState();
@@ -42,6 +50,9 @@ class _BuyPageState extends State<BuyPage> {
 
   /// The fiat rate when this page was shown.
   late final FiatRate? frozenFiatRate = this.widget.fiatRate.value;
+
+  /// All fiat rates when this page was shown.
+  late final FiatRates? frozenFiatRates = this.widget.fiatRates.value;
 
   Result<(), String> validateMsatAmount({required int msat}) =>
       (msat ~/ 1000) >= minimumBuySats
@@ -110,6 +121,7 @@ Make sure to set up Cash App on this device before you proceed.
           PaymentAmountInput(
             key: this.amountKey,
             fiatRate: this.frozenFiatRate,
+            fiatRates: this.frozenFiatRates,
             allowEmpty: false,
             allowZero: false,
             validate: this.validateMsatAmount,

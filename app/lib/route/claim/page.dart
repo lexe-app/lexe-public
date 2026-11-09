@@ -1,6 +1,6 @@
 import 'dart:async' show unawaited;
 
-import 'package:app_rs_dart/ffi/api.dart' show FiatRate;
+import 'package:app_rs_dart/ffi/api.dart' show FiatRate, FiatRates;
 import 'package:app_rs_dart/ffi/types.dart' show ClaimMethod_LnurlWithdraw;
 import 'package:flutter/material.dart';
 import 'package:lexeapp/components.dart'
@@ -80,6 +80,9 @@ class _ClaimPaymentAmountPageState extends State<ClaimPaymentAmountPage> {
 
   /// The fiat rate when this page was shown.
   late final FiatRate? frozenFiatRate = this.widget.claimCtx.fiatRate.value;
+
+  /// All fiat rates when this page was shown.
+  late final FiatRates? frozenFiatRates = this.widget.claimCtx.fiatRates.value;
 
   // final messageKey = GlobalKey<FormFieldState<String>>();
 
@@ -205,6 +208,7 @@ class _ClaimPaymentAmountPageState extends State<ClaimPaymentAmountPage> {
           PaymentAmountInput(
             key: this.amountKey,
             fiatRate: this.frozenFiatRate,
+            fiatRates: this.frozenFiatRates,
             // TODO(nicole): for LNURL-withdraw and pay, if we can't pay msat amounts,
             // we could run into an impossible request with bounds eg [1.4, 1.6] sat
             onEditingComplete: onNext,

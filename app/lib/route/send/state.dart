@@ -6,6 +6,7 @@ import 'package:app_rs_dart/ffi/api.dart'
     show
         Balance,
         FiatRate,
+        FiatRates,
         PayInvoicePreflightRequest,
         PayInvoicePreflightResponse,
         PayInvoiceRequest,
@@ -74,6 +75,7 @@ class SendState_NeedAmount implements SendState {
     required this.balance,
     required this.clientPaymentId,
     required this.fiatRate,
+    required this.fiatRates,
     required this.paymentMethod,
   });
 
@@ -82,6 +84,7 @@ class SendState_NeedAmount implements SendState {
   final Balance balance;
   final ClientPaymentId clientPaymentId;
   final ValueListenable<FiatRate?> fiatRate;
+  final ValueListenable<FiatRates?> fiatRates;
 
   /// The current payment method (onchain send, BOLT11 invoice send, BOLT12
   /// offer send) and associated details, like amount or description.

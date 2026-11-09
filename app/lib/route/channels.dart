@@ -2,7 +2,7 @@ import 'dart:async' show scheduleMicrotask;
 import 'dart:math' show max, min;
 
 import 'package:app_rs_dart/ffi/api.dart'
-    show FiatRate, ListChannelsResponse, NodeInfo;
+    show FiatRate, FiatRates, ListChannelsResponse, NodeInfo;
 import 'package:app_rs_dart/ffi/app.dart' show AppHandle;
 import 'package:app_rs_dart/ffi/types.dart' show LxChannelDetails;
 import 'package:collection/collection.dart' show IterableIntegerExtension;
@@ -43,6 +43,7 @@ class ChannelsPage extends StatefulWidget {
     super.key,
     required this.app,
     required this.fiatRate,
+    required this.fiatRates,
     required this.balanceState,
     required this.nodeInfoService,
   });
@@ -51,6 +52,9 @@ class ChannelsPage extends StatefulWidget {
 
   /// Updating stream of fiat rates.
   final ValueListenable<FiatRate?> fiatRate;
+
+  /// All fiat rates, for switching the amount input's currency.
+  final ValueListenable<FiatRates?> fiatRates;
 
   /// The current top-level balance.
   final ValueListenable<BalanceState> balanceState;
@@ -148,6 +152,7 @@ class _ChannelsPageState extends State<ChannelsPage> {
             builder: (context) => OpenChannelPage(
               app: this.widget.app,
               balanceState: this.widget.balanceState,
+              fiatRates: this.widget.fiatRates,
             ),
           ),
         );

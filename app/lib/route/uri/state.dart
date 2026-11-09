@@ -58,12 +58,14 @@ class NeedUriState {
     required this.balance,
     required this.clientPaymentId,
     required this.fiatRate,
+    required this.fiatRates,
   });
   final AppHandle app;
   final Network configNetwork;
   final Balance balance;
   final ClientPaymentId clientPaymentId;
   final ValueListenable<FiatRate?> fiatRate;
+  final ValueListenable<FiatRates?> fiatRates;
 
   Future<Result<BestPaymentUriMethods, String>> resolve(String uriStr) async {
     // Parse and resolve the URI
@@ -102,6 +104,7 @@ class NeedUriState {
       balance: this.balance,
       clientPaymentId: this.clientPaymentId,
       fiatRate: this.fiatRate,
+      fiatRates: this.fiatRates,
       paymentMethod: paymentMethod,
     );
 
@@ -127,6 +130,7 @@ class NeedUriState {
     final needAmountClaimCtx = ClaimState_NeedAmount(
       app: this.app,
       fiatRate: this.fiatRate,
+      fiatRates: this.fiatRates,
       claimMethod: claimMethod,
     );
 

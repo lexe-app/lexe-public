@@ -5,7 +5,7 @@ import 'dart:async' show Completer, unawaited;
 import 'dart:math' show min;
 
 import 'package:app_rs_dart/ffi/api.dart'
-    show CreateInvoiceRequest, CreateOfferRequest, FiatRate;
+    show CreateInvoiceRequest, CreateOfferRequest, FiatRate, FiatRates;
 import 'package:app_rs_dart/ffi/app.dart' show AppHandle;
 import 'package:app_rs_dart/ffi/settings.dart' show OnboardingStatus, Settings;
 import 'package:app_rs_dart/ffi/types.dart'
@@ -76,6 +76,7 @@ class ReceivePaymentPage extends StatelessWidget {
     required this.featureFlags,
     required this.provisionService,
     required this.fiatRate,
+    required this.fiatRates,
     required this.settings,
     required this.uriFlowCtx,
     this.designInitialPageIdx,
@@ -89,6 +90,9 @@ class ReceivePaymentPage extends StatelessWidget {
 
   /// Updating stream of fiat rates.
   final ValueListenable<FiatRate?> fiatRate;
+
+  /// All fiat rates, for switching the amount input's currency.
+  final ValueListenable<FiatRates?> fiatRates;
 
   /// User settings.
   final LxSettings settings;
@@ -109,6 +113,7 @@ class ReceivePaymentPage extends StatelessWidget {
     featureFlags: this.featureFlags,
     provisionService: this.provisionService,
     fiatRate: this.fiatRate,
+    fiatRates: this.fiatRates,
     settings: this.settings,
     uriFlowCtx: this.uriFlowCtx,
     viewportWidth: MediaQuery.sizeOf(context).width,
@@ -127,6 +132,7 @@ class ReceivePaymentPageInner extends StatefulWidget {
     required this.featureFlags,
     required this.provisionService,
     required this.fiatRate,
+    required this.fiatRates,
     required this.settings,
     required this.uriFlowCtx,
     required this.viewportWidth,
@@ -139,6 +145,7 @@ class ReceivePaymentPageInner extends StatefulWidget {
   final FeatureFlags featureFlags;
   final ProvisionService provisionService;
   final ValueListenable<FiatRate?> fiatRate;
+  final ValueListenable<FiatRates?> fiatRates;
   final LxSettings settings;
   final NeedUriState uriFlowCtx;
   final double viewportWidth;
@@ -725,6 +732,7 @@ class ReceivePaymentPageInnerState extends State<ReceivePaymentPageInner> {
         builder: (_) => ReceiveInvoicePaymentEditPage(
           prev: prev,
           fiatRate: this.widget.fiatRate,
+          fiatRates: this.widget.fiatRates,
         ),
       ),
     );
@@ -1444,15 +1452,18 @@ class ReceiveInvoicePaymentEditPage extends StatelessWidget {
     super.key,
     required this.prev,
     required this.fiatRate,
+    required this.fiatRates,
   });
   final AmountDescription prev;
   final ValueListenable<FiatRate?> fiatRate;
+  final ValueListenable<FiatRates?> fiatRates;
 
   @override
   Widget build(BuildContext context) {
     return ReceivePaymentEditPage(
       prev: this.prev,
       fiatRate: this.fiatRate,
+      fiatRates: this.fiatRates,
       title: "Set amount and description",
       subtitle: "Both amount and description are optional",
       descriptionHelper: "Description (visible to sender)",
@@ -1494,6 +1505,7 @@ class ReceivePaymentEditPage extends StatefulWidget {
     super.key,
     required this.prev,
     this.fiatRate,
+    this.fiatRates,
     required this.title,
     required this.subtitle,
     required this.descriptionHelper,
@@ -1504,6 +1516,9 @@ class ReceivePaymentEditPage extends StatefulWidget {
 
   /// The fiat rate the amount is converted with, or `null` for BTC only.
   final ValueListenable<FiatRate?>? fiatRate;
+
+  /// Rates for switching the amount's unit, or `null` to disable switching.
+  final ValueListenable<FiatRates?>? fiatRates;
   final String title;
   final String subtitle;
   final String descriptionHelper;
@@ -1518,6 +1533,9 @@ class _ReceivePaymentEditPageState extends State<ReceivePaymentEditPage> {
 
   /// The fiat rate when this page was shown.
   late final FiatRate? frozenFiatRate = this.widget.fiatRate?.value;
+
+  /// All fiat rates when this page was shown.
+  late final FiatRates? frozenFiatRates = this.widget.fiatRates?.value;
 
   final GlobalKey<FormFieldState<String>> descriptionFieldKey = GlobalKey();
 
@@ -1560,6 +1578,7 @@ class _ReceivePaymentEditPageState extends State<ReceivePaymentEditPage> {
           PaymentAmountInput(
             key: this.amountKey,
             fiatRate: this.frozenFiatRate,
+            fiatRates: this.frozenFiatRates,
             allowEmpty: true,
             allowZero: true,
             initialMsatValue: switch (this.widget.prev.amountSats) {

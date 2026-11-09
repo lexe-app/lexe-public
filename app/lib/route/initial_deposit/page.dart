@@ -3,7 +3,7 @@ library;
 
 import 'dart:async' show unawaited;
 
-import 'package:app_rs_dart/ffi/api.dart' show FiatRate;
+import 'package:app_rs_dart/ffi/api.dart' show FiatRate, FiatRates;
 import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:flutter/material.dart';
 import 'package:lexeapp/clipboard.dart' show LxClipboard;
@@ -45,6 +45,7 @@ class InitialDepositPage extends StatelessWidget {
     super.key,
     this.lightningOnly = false,
     required this.fiatRate,
+    required this.fiatRates,
   });
 
   /// If true, skip method selection and go directly to Lightning amount page.
@@ -53,20 +54,36 @@ class InitialDepositPage extends StatelessWidget {
   /// Fiat rate for displaying fiat equivalent.
   final ValueListenable<FiatRate?> fiatRate;
 
+  /// All fiat rates, for switching the amount input's currency.
+  final ValueListenable<FiatRates?> fiatRates;
+
   @override
   Widget build(BuildContext context) => MultistepFlow<void>(
     builder: (context) => this.lightningOnly
-        ? InitialDepositAmountPage(fiatRate: this.fiatRate)
-        : InitialDepositChooseMethodPage(fiatRate: this.fiatRate),
+        ? InitialDepositAmountPage(
+            fiatRate: this.fiatRate,
+            fiatRates: this.fiatRates,
+          )
+        : InitialDepositChooseMethodPage(
+            fiatRate: this.fiatRate,
+            fiatRates: this.fiatRates,
+          ),
   );
 }
 
 /// Choose between Lightning or On-chain deposit method.
 class InitialDepositChooseMethodPage extends StatelessWidget {
-  const InitialDepositChooseMethodPage({super.key, required this.fiatRate});
+  const InitialDepositChooseMethodPage({
+    super.key,
+    required this.fiatRate,
+    required this.fiatRates,
+  });
 
   /// Fiat rate for displaying fiat equivalent.
   final ValueListenable<FiatRate?> fiatRate;
+
+  /// All fiat rates, for switching the amount input's currency.
+  final ValueListenable<FiatRates?> fiatRates;
 
   @override
   Widget build(BuildContext context) {
@@ -117,8 +134,11 @@ class InitialDepositChooseMethodPage extends StatelessWidget {
   void _onMethodSelected(BuildContext context, DepositMethod method) {
     Navigator.of(context).push(
       MaterialPageRoute<void>(
-        builder: (_) =>
-            InitialDepositAmountPage(method: method, fiatRate: this.fiatRate),
+        builder: (_) => InitialDepositAmountPage(
+          method: method,
+          fiatRate: this.fiatRate,
+          fiatRates: this.fiatRates,
+        ),
       ),
     );
   }
@@ -233,6 +253,7 @@ class InitialDepositAmountPage extends StatefulWidget {
     super.key,
     this.method = DepositMethod.lightning,
     required this.fiatRate,
+    required this.fiatRates,
   });
 
   /// The deposit method to use after amount entry.
@@ -240,6 +261,9 @@ class InitialDepositAmountPage extends StatefulWidget {
 
   /// Fiat rate for displaying fiat equivalent.
   final ValueListenable<FiatRate?> fiatRate;
+
+  /// All fiat rates, for switching the amount input's currency.
+  final ValueListenable<FiatRates?> fiatRates;
 
   @override
   State<InitialDepositAmountPage> createState() =>
@@ -251,6 +275,9 @@ class _InitialDepositAmountPageState extends State<InitialDepositAmountPage> {
 
   /// The fiat rate when this page was shown.
   late final FiatRate? frozenFiatRate = this.widget.fiatRate.value;
+
+  /// All fiat rates when this page was shown.
+  late final FiatRates? frozenFiatRates = this.widget.fiatRates.value;
 
   final ValueNotifier<ErrorMessage?> errorMessage = ValueNotifier(null);
 
@@ -364,6 +391,7 @@ class _InitialDepositAmountPageState extends State<InitialDepositAmountPage> {
           PaymentAmountInput(
             key: this.amountKey,
             fiatRate: this.frozenFiatRate,
+            fiatRates: this.frozenFiatRates,
             onMsatAmountChanged: this.onMsatAmountChanged,
             onEditingComplete: this.onNext,
             allowEmpty: false,

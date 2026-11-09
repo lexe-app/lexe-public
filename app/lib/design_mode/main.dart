@@ -10,11 +10,13 @@ import 'package:app_rs_dart/ffi/api.dart'
         CloseChannelPreflightResponse,
         FeeEstimate,
         FiatRate,
+        FiatRates,
         ListChannelsResponse,
         NodeInfo,
         OpenChannelPreflightResponse,
         PayInvoicePreflightResponse,
         PayOnchainPreflightResponse;
+import 'package:app_rs_dart/ffi/api.ext.dart' show FiatRatesExt;
 import 'package:app_rs_dart/ffi/app.dart' show U8Array16;
 import 'package:app_rs_dart/ffi/settings.dart' show WalletFundingState;
 import 'package:app_rs_dart/ffi/types.dart'
@@ -318,8 +320,9 @@ class _LexeDesignPageState extends State<LexeDesignPage> {
       id: U8Array32(Uint8List.fromList(clientPaymentIdBytes)),
     );
 
+    final mockFiatRates = ValueNotifier<FiatRates?>(FiatRates.dummy());
     final mockFiatRate = ValueNotifier<FiatRate?>(
-      const FiatRate(fiat: "USD", rate: 96626.76),
+      mockFiatRates.value!.findByFiat("USD"),
     );
 
     final mockUriFlowCtx = NeedUriState(
@@ -328,6 +331,7 @@ class _LexeDesignPageState extends State<LexeDesignPage> {
       balance: mockApp.balance,
       clientPaymentId: clientPaymentId,
       fiatRate: mockFiatRate,
+      fiatRates: mockFiatRates,
     );
 
     const feeEstimates = PayOnchainPreflightResponse(
@@ -495,13 +499,19 @@ class _LexeDesignPageState extends State<LexeDesignPage> {
       ),
       Component(
         "Initial Deposit",
-        (context) => InitialDepositPage(fiatRate: mockFiatRate),
+        (context) => InitialDepositPage(
+          fiatRate: mockFiatRate,
+          fiatRates: mockFiatRates,
+        ),
         sublist: [
           Component(
             "Initial Deposit",
             subtitle: "lightning only",
-            (context) =>
-                InitialDepositPage(lightningOnly: true, fiatRate: mockFiatRate),
+            (context) => InitialDepositPage(
+              lightningOnly: true,
+              fiatRate: mockFiatRate,
+              fiatRates: mockFiatRates,
+            ),
           ),
         ],
       ),
@@ -682,6 +692,7 @@ class _LexeDesignPageState extends State<LexeDesignPage> {
           claimCtx: ClaimState_NeedAmount(
             app: mockApp,
             fiatRate: mockFiatRate,
+            fiatRates: mockFiatRates,
             claimMethod: ClaimMethod_LnurlWithdraw(
               httpUrl:
                   "https://send.laisee.org/withdraw/api/v1/lnurl/5AXKHMxBFNqFseJFFNSTye",
@@ -718,6 +729,7 @@ class _LexeDesignPageState extends State<LexeDesignPage> {
             balance: mockApp.balance,
             clientPaymentId: clientPaymentId,
             fiatRate: mockFiatRate,
+            fiatRates: mockFiatRates,
             paymentMethod: const PaymentMethod.onchain(
               Onchain(
                 address: "bc1qw508d6qejxtdg4y5r3zarvary0c5xw7kv8f3t4",
@@ -740,6 +752,7 @@ class _LexeDesignPageState extends State<LexeDesignPage> {
                 balance: mockApp.balance,
                 clientPaymentId: clientPaymentId,
                 fiatRate: mockFiatRate,
+                fiatRates: mockFiatRates,
                 paymentMethod: const PaymentMethod.invoice(
                   Invoice(
                     string:
@@ -767,6 +780,7 @@ class _LexeDesignPageState extends State<LexeDesignPage> {
                 balance: mockApp.balance,
                 clientPaymentId: clientPaymentId,
                 fiatRate: mockFiatRate,
+                fiatRates: mockFiatRates,
                 paymentMethod: const PaymentMethod.offer(mocks.defaultOffer),
               ),
             ),
@@ -782,6 +796,7 @@ class _LexeDesignPageState extends State<LexeDesignPage> {
                 balance: mockApp.balance,
                 clientPaymentId: clientPaymentId,
                 fiatRate: mockFiatRate,
+                fiatRates: mockFiatRates,
                 paymentMethod: PaymentMethod.offer(
                   Offer(
                     string: mocks.defaultOffer.string,
@@ -806,6 +821,7 @@ class _LexeDesignPageState extends State<LexeDesignPage> {
                 balance: mockApp.balance,
                 clientPaymentId: clientPaymentId,
                 fiatRate: mockFiatRate,
+                fiatRates: mockFiatRates,
                 paymentMethod: const PaymentMethod.onchain(
                   Onchain(
                     address: "bc1qw508d6qejxtdg4y5r3zarvary0c5xw7kv8f3t4",
@@ -828,6 +844,7 @@ class _LexeDesignPageState extends State<LexeDesignPage> {
                 balance: mockApp.balance,
                 clientPaymentId: clientPaymentId,
                 fiatRate: mockFiatRate,
+                fiatRates: mockFiatRates,
                 paymentMethod: PaymentMethod.lnurlPay(
                   LnurlPay(
                     payRequest: LnurlPayRequest(
@@ -914,6 +931,7 @@ class _LexeDesignPageState extends State<LexeDesignPage> {
           featureFlags: const FeatureFlags.all(),
           provisionService: ProvisionService(app: mockApp),
           fiatRate: this.makeFiatRateStream(),
+          fiatRates: mockFiatRates,
           settings: LxSettings(mockApp.settingsDb()),
           uriFlowCtx: mockUriFlowCtx,
         ),
@@ -927,6 +945,7 @@ class _LexeDesignPageState extends State<LexeDesignPage> {
               featureFlags: const FeatureFlags.all(),
               provisionService: ProvisionService(app: mockApp),
               fiatRate: this.makeFiatRateStream(),
+              fiatRates: mockFiatRates,
               settings: LxSettings(mocks.MockSettingsDbWithSeenHint()),
               uriFlowCtx: mockUriFlowCtx,
             ),
@@ -940,6 +959,7 @@ class _LexeDesignPageState extends State<LexeDesignPage> {
               featureFlags: const FeatureFlags.all(),
               provisionService: ProvisionService(app: mockApp),
               fiatRate: this.makeFiatRateStream(),
+              fiatRates: mockFiatRates,
               settings: LxSettings(mocks.MockSettingsDbWithSeenHint()),
               uriFlowCtx: mockUriFlowCtx,
             ),
@@ -951,6 +971,7 @@ class _LexeDesignPageState extends State<LexeDesignPage> {
         (context) => ReceiveInvoicePaymentEditPage(
           prev: const AmountDescription(amountSats: null, description: null),
           fiatRate: mockFiatRate,
+          fiatRates: mockFiatRates,
         ),
       ),
       Component(
@@ -961,7 +982,11 @@ class _LexeDesignPageState extends State<LexeDesignPage> {
       ),
       Component(
         "BuyPage",
-        (context) => BuyPage(app: mockApp, fiatRate: mockFiatRate),
+        (context) => BuyPage(
+          app: mockApp,
+          fiatRate: mockFiatRate,
+          fiatRates: mockFiatRates,
+        ),
       ),
       Component(
         "PaymentDetailPage",
@@ -1073,6 +1098,7 @@ class _LexeDesignPageState extends State<LexeDesignPage> {
         return ChannelsPage(
           app: mockApp,
           fiatRate: fiatRate,
+          fiatRates: mockFiatRates,
           nodeInfoService: nodeInfoService,
           balanceState: balanceState,
         );
@@ -1087,6 +1113,7 @@ class _LexeDesignPageState extends State<LexeDesignPage> {
               fiatRate: FiatRate(fiat: "USD", rate: 73111.19),
             ),
           ),
+          fiatRates: mockFiatRates,
         ),
         sublist: [
           Component(
@@ -1100,6 +1127,7 @@ class _LexeDesignPageState extends State<LexeDesignPage> {
                   fiatRate: FiatRate(fiat: "USD", rate: 73111.19),
                 ),
               ),
+              fiatRates: mockFiatRates,
             ),
           ),
         ],
@@ -1550,6 +1578,7 @@ class _LexeDesignPageState extends State<LexeDesignPage> {
                 fiatRate: ValueNotifier(
                   const FiatRate(fiat: "USD", rate: 96626.76),
                 ),
+                fiatRates: mockFiatRates,
                 settings: LxSettings(mocks.MockSettingsDbWithSeenHint()),
                 uriFlowCtx: mockUriFlowCtx,
                 designInitialLightningType: PaymentOfferKind.lightningOffer,
@@ -1675,6 +1704,7 @@ class _LexeDesignPageState extends State<LexeDesignPage> {
               featureFlags: const FeatureFlags.all(),
               provisionService: ProvisionService(app: mockApp),
               fiatRate: this.makeFiatRateStream(),
+              fiatRates: mockFiatRates,
               settings: LxSettings(mocks.MockSettingsDbWithSeenHint()),
               uriFlowCtx: mockUriFlowCtx,
             ),
@@ -1705,6 +1735,7 @@ class _LexeDesignPageState extends State<LexeDesignPage> {
               return ChannelsPage(
                 app: mockAppLightningOnly,
                 fiatRate: fiatRate,
+                fiatRates: mockFiatRates,
                 nodeInfoService: nodeInfoService,
                 balanceState: balanceState,
               );
@@ -1721,6 +1752,7 @@ class _LexeDesignPageState extends State<LexeDesignPage> {
               featureFlags: const FeatureFlags.all(),
               provisionService: ProvisionService(app: mockApp),
               fiatRate: this.makeFiatRateStream(),
+              fiatRates: mockFiatRates,
               settings: LxSettings(mockApp.settingsDb()),
               uriFlowCtx: mockUriFlowCtx,
               designInitialPageIdx: btcPageIdx,
@@ -1756,6 +1788,7 @@ class _LexeDesignPageState extends State<LexeDesignPage> {
                   fiatRate: FiatRate(fiat: "USD", rate: 94439.00),
                 ),
               ),
+              fiatRates: mockFiatRates,
               designInitialAmount: 80000,
             ),
             screenshot:
@@ -1803,6 +1836,7 @@ class _LexeDesignPageState extends State<LexeDesignPage> {
               return ChannelsPage(
                 app: mockAppOneChannel,
                 fiatRate: fiatRate,
+                fiatRates: mockFiatRates,
                 nodeInfoService: nodeInfoService,
                 balanceState: balanceState,
               );
