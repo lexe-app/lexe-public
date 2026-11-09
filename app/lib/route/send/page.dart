@@ -102,6 +102,9 @@ class SendPaymentAmountPage extends StatefulWidget {
 class _SendPaymentAmountPageState extends State<SendPaymentAmountPage> {
   final GlobalKey<PaymentAmountInputState> amountKey = GlobalKey();
 
+  /// The fiat rate when this page was shown.
+  late final FiatRate? frozenFiatRate = this.widget.sendCtx.fiatRate.value;
+
   final ValueNotifier<ErrorMessage?> estimateFeeError = ValueNotifier(null);
   final ValueNotifier<bool> estimatingFee = ValueNotifier(false);
 
@@ -316,6 +319,7 @@ class _SendPaymentAmountPageState extends State<SendPaymentAmountPage> {
           // "<amount> ₿" (fr_FR)
           PaymentAmountInput(
             key: this.amountKey,
+            fiatRate: this.frozenFiatRate,
             onEditingComplete: this.onNext,
             validate: this.validateMsatAmount,
             allowEmpty: false,

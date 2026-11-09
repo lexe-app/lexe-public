@@ -77,6 +77,10 @@ class ClaimPaymentAmountPage extends StatefulWidget {
 
 class _ClaimPaymentAmountPageState extends State<ClaimPaymentAmountPage> {
   final GlobalKey<PaymentAmountInputState> amountKey = GlobalKey();
+
+  /// The fiat rate when this page was shown.
+  late final FiatRate? frozenFiatRate = this.widget.claimCtx.fiatRate.value;
+
   // final messageKey = GlobalKey<FormFieldState<String>>();
 
   /// `true`  -> button loading animation plays;
@@ -200,6 +204,7 @@ class _ClaimPaymentAmountPageState extends State<ClaimPaymentAmountPage> {
           //                              "<amount> ₿" (fr_FR)
           PaymentAmountInput(
             key: this.amountKey,
+            fiatRate: this.frozenFiatRate,
             // TODO(nicole): for LNURL-withdraw and pay, if we can't pay msat amounts,
             // we could run into an impossible request with bounds eg [1.4, 1.6] sat
             onEditingComplete: onNext,

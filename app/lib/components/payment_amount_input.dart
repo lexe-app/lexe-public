@@ -1,18 +1,22 @@
 /// The payment amount input.
 library;
 
+import 'package:app_rs_dart/ffi/api.dart' show FiatRate;
 import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:flutter/material.dart';
 import 'package:lexeapp/components.dart' show baseInputDecoration;
 import 'package:lexeapp/currency_format.dart' as currency_format;
 import 'package:lexeapp/input_formatter.dart' show DecimalInputFormatter;
 import 'package:lexeapp/prelude.dart';
-import 'package:lexeapp/style.dart' show Fonts, LxColors;
+import 'package:lexeapp/style.dart' show Fonts, LxColors, Space;
 
 /// A sat is 1000 msat, so an msat amount is sats with 3 decimal places.
 const int _msatDecimalPlaces = 3;
 
-/// A large, auto-formatting BTC amount input.
+/// A large, auto-formatting payment amount input.
+///
+/// The amount is BTC-denominated, but given a [fiatRate] it is also shown in
+/// fiat.
 ///
 /// Read the entered amount (in msat) via a [GlobalKey]: pass a
 /// `GlobalKey<PaymentAmountInputState>` as [key], then read the live
@@ -22,6 +26,7 @@ class PaymentAmountInput extends StatefulWidget {
     super.key,
     required this.allowEmpty,
     required this.allowZero,
+    this.fiatRate,
     this.validate,
     this.onMsatAmountChanged,
     this.onEditingComplete,
@@ -35,6 +40,9 @@ class PaymentAmountInput extends StatefulWidget {
 
   /// If true, `.validate()` will allow a zero field value (`0`).
   final bool allowZero;
+
+  /// The fiat rate the amount is converted with, or `null` for BTC only.
+  final FiatRate? fiatRate;
 
   /// Additional validation to perform on the value. We already validate that
   /// the value is a non-zero unsigned integer. Return `Err(null)` to prevent
@@ -85,6 +93,9 @@ class PaymentAmountInputState extends State<PaymentAmountInput> {
         .ok,
   );
   ValueListenable<int?> get msat => this._msat;
+
+  /// The rate for the conversion shown alongside BTC, or `null` without one.
+  late final FiatRate? _fiatRate = this.widget.fiatRate;
 
   final ValueNotifier<String?> _errorText = ValueNotifier(null);
 
@@ -242,6 +253,16 @@ class PaymentAmountInputState extends State<PaymentAmountInput> {
               ),
           ],
         ),
+        if (this._fiatRate != null)
+          ValueListenableBuilder<int?>(
+            valueListenable: this._msat,
+            builder: (_, msat, _) => _ConversionAmountLine(
+              amount: currency_format.formatFiat(
+                currency_format.msatToBtc(msat ?? 0) * this._fiatRate.rate,
+                this._fiatRate.fiat,
+              ),
+            ),
+          ),
         // Error messages that are too long will be cut off because of IntrinsicWidth.
         // We hide the TextFormField error message above and display it here instead.
         Padding(
@@ -261,4 +282,29 @@ class PaymentAmountInputState extends State<PaymentAmountInput> {
       ],
     );
   }
+}
+
+/// The amount in the other currency, e.g. "$1.34", below the field.
+class _ConversionAmountLine extends StatelessWidget {
+  const _ConversionAmountLine({required this.amount});
+
+  final String amount;
+
+  @override
+  Widget build(BuildContext context) => SizedBox(
+    height: Space.s600,
+    // Top-aligned, so the text sits right under the field; the box's unused
+    // height below is the gap to the error line.
+    child: Align(
+      alignment: Alignment.topCenter,
+      child: Text(
+        this.amount,
+        style: Fonts.fontUI.copyWith(
+          fontSize: Fonts.size300,
+          color: LxColors.grey600,
+          height: 1.2,
+        ),
+      ),
+    ),
+  );
 }

@@ -1,9 +1,12 @@
+import 'package:app_rs_dart/ffi/api.dart' show FiatRate;
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:intl/intl.dart' show Intl;
 import 'package:lexeapp/components/payment_amount_input.dart'
     show PaymentAmountInput, PaymentAmountInputState;
 import 'package:lexeapp/result.dart' show Ok, Result;
+
+const usd = FiatRate(fiat: "USD", rate: 50000);
 
 void main() {
   setUpAll(() => Intl.defaultLocale = 'en_US');
@@ -198,6 +201,29 @@ void main() {
       expect(key.currentState!.validate(), isFalse);
     });
   });
+
+  group('shows the amount in fiat', () {
+    testWidgets('no fiat line if no given rate', (tester) async {
+      await pumpAmountInput(tester, fiatRate: null);
+      await type(tester, '2000');
+
+      expect(find.textContaining("\$"), findsNothing);
+    });
+
+    testWidgets('converts the typed amount', (tester) async {
+      await pumpAmountInput(tester, fiatRate: usd);
+      await type(tester, '2000');
+
+      expect(find.text("\$1.00"), findsOneWidget);
+    });
+
+    testWidgets('an empty field shows zero', (tester) async {
+      await pumpAmountInput(tester, fiatRate: usd);
+      await type(tester, '');
+
+      expect(find.text("\$0.00"), findsOneWidget);
+    });
+  });
 }
 
 /// Mount a [PaymentAmountInput], returning the key its state is read through.
@@ -206,6 +232,7 @@ Future<GlobalKey<PaymentAmountInputState>> pumpAmountInput(
   bool decimal = false,
   bool allowEmpty = true,
   bool allowZero = true,
+  FiatRate? fiatRate,
   int? initialMsatValue,
   ValueChanged<int?>? onMsatAmountChanged,
   Result<(), String> Function({required int msat})? validate,
@@ -219,6 +246,7 @@ Future<GlobalKey<PaymentAmountInputState>> pumpAmountInput(
           allowEmpty: allowEmpty,
           allowZero: allowZero,
           decimal: decimal,
+          fiatRate: fiatRate,
           initialMsatValue: initialMsatValue,
           onMsatAmountChanged: onMsatAmountChanged,
           validate: validate,

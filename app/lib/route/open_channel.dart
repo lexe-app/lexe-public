@@ -5,6 +5,7 @@ import 'dart:async' show unawaited;
 
 import 'package:app_rs_dart/ffi/api.dart'
     show
+        FiatRate,
         OpenChannelPreflightRequest,
         OpenChannelPreflightResponse,
         OpenChannelRequest;
@@ -97,6 +98,9 @@ class OpenChannelNeedValuePage extends StatefulWidget {
 
 class _OpenChannelNeedValuePageState extends State<OpenChannelNeedValuePage> {
   final GlobalKey<PaymentAmountInputState> amountKey = GlobalKey();
+
+  /// The fiat rate when this page was shown.
+  late final FiatRate? frozenFiatRate = this.widget.balanceState.value.fiatRate;
 
   final ValueNotifier<ErrorMessage?> estimateFeeError = ValueNotifier(null);
   final ValueNotifier<bool> estimatingFee = ValueNotifier(false);
@@ -223,6 +227,7 @@ class _OpenChannelNeedValuePageState extends State<OpenChannelNeedValuePage> {
           // <amount> sats
           PaymentAmountInput(
             key: this.amountKey,
+            fiatRate: this.frozenFiatRate,
             onEditingComplete: this.onNext,
             validate: this.validateMsatAmount,
             allowEmpty: false,

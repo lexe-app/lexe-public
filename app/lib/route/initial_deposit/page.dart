@@ -248,6 +248,10 @@ class InitialDepositAmountPage extends StatefulWidget {
 
 class _InitialDepositAmountPageState extends State<InitialDepositAmountPage> {
   final GlobalKey<PaymentAmountInputState> amountKey = GlobalKey();
+
+  /// The fiat rate when this page was shown.
+  late final FiatRate? frozenFiatRate = this.widget.fiatRate.value;
+
   final ValueNotifier<ErrorMessage?> errorMessage = ValueNotifier(null);
 
   /// Whether the current amount is valid (>= 1 sat).
@@ -359,6 +363,7 @@ class _InitialDepositAmountPageState extends State<InitialDepositAmountPage> {
 
           PaymentAmountInput(
             key: this.amountKey,
+            fiatRate: this.frozenFiatRate,
             onMsatAmountChanged: this.onMsatAmountChanged,
             onEditingComplete: this.onNext,
             allowEmpty: false,
