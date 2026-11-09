@@ -184,8 +184,8 @@ rec {
       "sha256-2O5LeLKT/Ns99hn7/Q3N+z19OmaGSEVeyXjio6I28i0=";
     "git+https://github.com/lexe-app/vss-client?branch=lexe-v0.6.0-2026_09_13#bf2eab2c2201a0342f3d5188fdedf0dcb599ba88" =
       "sha256-TNemLbrd+5S0VaPVkxwz3157ZPS61KtoSCOgcFKXpdI=";
-    "git+https://github.com/lexe-app/rust-esplora-client?branch=lexe-v0.13.0-2026_08_11#02a7371131b3c517a277e839389908bae324d894" =
-      "sha256-rKH7VHBVUNPTo4rpzkdu4j9aZLI63zHJtNKRRHedREc=";
+    "git+https://github.com/lexe-app/rust-esplora-client?branch=lexe-v0.13.0-2026_11_09#b3e113b313fa926cecff8fa8e750021bab7fba03" =
+      "sha256-AJlyRn8w7SFtRIbnkXpx585ReMht7Apoyt/Pps0Pzfw=";
     "git+https://github.com/lexe-app/rust-lightning?branch=lexe-v0.3-rc5-2026_12_08#960734b6dea2ff91df969f6c2caf0b93a2e17969" =
       "sha256-8qkMpAlaRIwWQ4flsu06T+6t17K5FD36X+iYzbRUkG8=";
     "git+https://github.com/lexe-app/rust-sgx?branch=lexe-b23e3383-2025_12_18#b23e3383d1a9a7955af8ba5695f95a7a80e6e62a" =

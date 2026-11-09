@@ -1672,7 +1672,7 @@ dependencies = [
 [[package]]
 name = "esplora-client"
 version = "0.13.0"
-source = "git+https://github.com/lexe-app/rust-esplora-client?branch=lexe-v0.13.0-2026_08_11#02a7371131b3c517a277e839389908bae324d894"
+source = "git+https://github.com/lexe-app/rust-esplora-client?branch=lexe-v0.13.0-2026_11_09#b3e113b313fa926cecff8fa8e750021bab7fba03"
 dependencies = [
  "bitcoin",
  "hex-conservative",

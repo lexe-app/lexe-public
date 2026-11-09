@@ -389,7 +389,10 @@ bdk_wallet = { git = "https://github.com/lexe-app/bdk_wallet", branch = "lexe-v2
 # * license: Add dual license information
 # * async: Change HTTP backend from bitreq to reqwest
 # * async: Log every esplora request
-esplora-client = { git = "https://github.com/lexe-app/rust-esplora-client", branch = "lexe-v0.13.0-2026_08_11" }
+# * async: Retry GETs on transport errors too
+# * async: Treat every 5xx as retryable
+# * async: Add AsyncClient::with_max_retries
+esplora-client = { git = "https://github.com/lexe-app/rust-esplora-client", branch = "lexe-v0.13.0-2026_11_09" }
 # esplora-client.path = "../../rust-esplora-client"
 
 # * license: Add dual license information
