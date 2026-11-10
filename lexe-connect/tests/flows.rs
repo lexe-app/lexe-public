@@ -4,6 +4,7 @@
 use std::{
     collections::BTreeSet,
     fs,
+    num::NonZeroU8,
     sync::{Arc, LazyLock, Mutex},
     time::{Duration, Instant},
 };
@@ -24,15 +25,19 @@ use lexe_connect::{
     http::LexeConnectClient,
     mailbox::{Address, MailboxStore, PutError},
     request::{
-        CredentialRequest, CredentialRequestParams, Delivery, OneTimeSecret,
-        RequestError,
+        BudgetCurrency, BudgetResetInterval, CredentialRequest,
+        CredentialRequestParams, Delivery, OneTimeSecret, RequestError,
     },
     requester::{AcceptError, PendingRequest},
-    response::{CredentialResponse, CredentialResult, ErrorCode, Grant},
+    response::{
+        CredentialResponse, CredentialResult, ErrorCode, Grant, GrantedBudget,
+        GrantedReset,
+    },
     wallet::{DeliveryAction, Outcome, RequesterDisplay},
 };
 use lexe_crypto::rng::SysRng;
 use lexe_tokio::{notify_once::NotifyOnce, task::LxTask};
+use rust_decimal::Decimal;
 use serde::Deserialize;
 use tracing::info_span;
 
@@ -53,6 +58,7 @@ fn params(delivery: Delivery) -> CredentialRequestParams {
         permissions: BTreeSet::new(),
         label: Some("BillSplit".into()),
         expires_at: None,
+        budget: None,
     }
 }
 
@@ -60,6 +66,7 @@ fn approved() -> Outcome {
     Outcome::Approved {
         credential: CREDENTIAL.clone(),
         expires_at: None,
+        budget: None,
     }
 }
 
@@ -347,6 +354,7 @@ fn forged_and_mismatched_responses_are_rejected() {
             scopes,
             permissions: BTreeSet::new(),
             expires_at: None,
+            budget: None,
         })
     };
     let accept = |response: &CredentialResponse,
@@ -438,6 +446,20 @@ fn largest_response_fits() {
                 .into(),
             permissions: ["cancel_payment".to_owned()].into(),
             expires_at: Some(TimestampMs::from_millis(1821484800000).unwrap()),
+            budget: Some(GrantedBudget {
+                // The longest decimal string: 29 digits and a point.
+                limit: Decimal::from_i128_with_scale(
+                    Decimal::MAX.mantissa(),
+                    28,
+                ),
+                currency: BudgetCurrency::Sats,
+                reset: Some(GrantedReset {
+                    interval: BudgetResetInterval::Monthly,
+                    interval_count: NonZeroU8::MAX,
+                    utc_offset_mins: -1439,
+                    next_reset: TimestampMs::MAX,
+                }),
+            }),
         }),
         one_time_secret: request.one_time_secret,
         account: request.params.account.clone(),

@@ -3,15 +3,19 @@
 use std::{
     collections::BTreeSet,
     fmt::{self, Display},
+    num::NonZeroU8,
     str::FromStr,
 };
 
 use lexe_byte_array::ByteArray;
-use lexe_common::time::TimestampMs;
+use lexe_common::{api::fiat_rates::IsoCurrencyCode, time::TimestampMs};
 #[cfg(feature = "crypto")]
 use lexe_crypto::hpke;
 use lexe_crypto::rng::{Crng, RngExt};
 use lexe_uri::Uri;
+use rust_decimal::Decimal;
+use serde::{Serialize, Serializer};
+use serde_with::DeserializeFromStr;
 
 #[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
 pub enum RequestError {
@@ -23,8 +27,6 @@ pub enum RequestError {
     Missing(&'static str),
     #[error("Invalid param {0}: {1}")]
     Invalid(&'static str, String),
-    #[error("Unsupported param: {0}")]
-    Unsupported(String),
 }
 
 /// A credential request, as carried by a connection string.
@@ -63,6 +65,9 @@ pub struct CredentialRequestParams {
     pub label: Option<String>,
     /// Prefills the credential expiration; the user may change it.
     pub expires_at: Option<TimestampMs>,
+    /// [`None`] if every budget param is unset, which leaves the budget to
+    /// the WALLET and the user.
+    pub budget: Option<Budget>,
 }
 
 impl CredentialRequestParams {
@@ -125,6 +130,56 @@ impl OneTimeSecret {
     }
 }
 
+/// A requested budget.
+//
+// Spec: Credential params, `budget_*`.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Budget {
+    /// Prefills the limit; the user may change or remove it. Denominated in
+    /// `currency`.
+    pub limit: Decimal,
+    /// Granted exactly as requested, or the request is rejected.
+    pub currency: BudgetCurrency,
+    /// Granted exactly as requested, or the request is rejected. [`None`] if
+    /// unset, so the limit never resets.
+    pub reset: Option<BudgetReset>,
+}
+
+/// `sats`, or an ISO 4217 code like `usd`. Parsed in either case, printed in
+/// lowercase.
+#[derive(Copy, Clone, Debug, Eq, PartialEq)]
+#[derive(DeserializeFromStr)]
+pub enum BudgetCurrency {
+    Sats,
+    /// Never [`IsoCurrencyCode::BTC`]; bitcoin budgets are in sats.
+    Fiat(IsoCurrencyCode),
+}
+
+/// A requested budget's reset schedule.
+#[derive(Copy, Clone, Debug, Eq, PartialEq)]
+pub struct BudgetReset {
+    /// Granted exactly as requested, or the request is rejected.
+    pub interval: BudgetResetInterval,
+    /// The days, weeks, months, or years between resets. Granted exactly as
+    /// requested, or the request is rejected. [`None`] if unset, which is
+    /// granted as 1.
+    pub interval_count: Option<NonZeroU8>,
+    /// The timezone in which resets are computed, as a UTC offset in minutes.
+    /// Granted exactly as requested, or the request is rejected. [`None`] if
+    /// unset, so the WALLET chooses the timezone.
+    pub utc_offset_mins: Option<i32>,
+}
+
+/// `daily`, `weekly`, `monthly`, or `yearly`.
+#[derive(Copy, Clone, Debug, Eq, PartialEq)]
+#[derive(DeserializeFromStr)]
+pub enum BudgetResetInterval {
+    Daily,
+    Weekly,
+    Monthly,
+    Yearly,
+}
+
 impl CredentialRequest {
     /// The protocol version this crate implements.
     //
@@ -182,6 +237,11 @@ impl CredentialRequest {
         let mut permissions = BTreeSet::new();
         let mut label = None;
         let mut expires_at = None;
+        let mut budget_limit = None;
+        let mut budget_currency = None;
+        let mut budget_reset_interval = None;
+        let mut budget_interval_count = None;
+        let mut budget_utc_offset_mins = None;
 
         // Later duplicates override earlier ones; unrecognized keys are
         // dropped.
@@ -207,11 +267,20 @@ impl CredentialRequest {
                 "label" => label = Some(value.into_owned()),
                 "expires_at" =>
                     expires_at = Some(parse_param("expires_at", &value)?),
-                // Budgets are planned. Some budget params are exact, so
-                // dropping them would grant a credential the REQUESTER
-                // didn't ask for.
-                key if key.starts_with("budget_") =>
-                    return Err(RequestError::Unsupported(key.to_owned())),
+                "budget_limit" =>
+                    budget_limit = Some(parse_param("budget_limit", &value)?),
+                "budget_currency" =>
+                    budget_currency =
+                        Some(parse_param("budget_currency", &value)?),
+                "budget_reset_interval" =>
+                    budget_reset_interval =
+                        Some(parse_param("budget_reset_interval", &value)?),
+                "budget_interval_count" =>
+                    budget_interval_count =
+                        Some(parse_param("budget_interval_count", &value)?),
+                "budget_utc_offset_mins" =>
+                    budget_utc_offset_mins =
+                        Some(parse_param("budget_utc_offset_mins", &value)?),
                 _ => (),
             }
         }
@@ -239,6 +308,13 @@ impl CredentialRequest {
 
         let one_time_secret =
             one_time_secret.ok_or(RequestError::Missing("one_time_secret"))?;
+        let budget = Budget::from_params(
+            budget_limit,
+            budget_currency,
+            budget_reset_interval,
+            budget_interval_count,
+            budget_utc_offset_mins,
+        )?;
 
         let request = Self {
             ephemeral_hpke_pubkey,
@@ -253,6 +329,7 @@ impl CredentialRequest {
                 permissions,
                 label,
                 expires_at,
+                budget,
             },
         };
         request.validate()?;
@@ -309,6 +386,22 @@ impl CredentialRequest {
         }
         if let Some(expires_at) = p.expires_at {
             uri.push_param("expires_at", expires_at.to_u64().to_string());
+        }
+        if let Some(budget) = &p.budget {
+            uri.push_param("budget_limit", budget.limit.to_string());
+            uri.push_param("budget_currency", budget.currency.to_string());
+            if let Some(reset) = budget.reset {
+                uri.push_param(
+                    "budget_reset_interval",
+                    reset.interval.to_string(),
+                );
+                if let Some(count) = reset.interval_count {
+                    uri.push_param("budget_interval_count", count.to_string());
+                }
+                if let Some(mins) = reset.utc_offset_mins {
+                    uri.push_param("budget_utc_offset_mins", mins.to_string());
+                }
+            }
         }
 
         uri
@@ -394,6 +487,10 @@ impl CredentialRequest {
             return Err(RequestError::Missing("scopes or permissions"));
         }
 
+        if let Some(budget) = &p.budget {
+            budget.validate()?;
+        }
+
         Ok(())
     }
 }
@@ -405,13 +502,189 @@ impl fmt::Display for CredentialRequest {
     }
 }
 
+impl Budget {
+    // Spec: Credential params, `budget_utc_offset_mins`.
+    const MAX_UTC_OFFSET_MINS: i32 = 1439;
+
+    /// Assembles the `budget_*` params, applying the spec's dependency rules.
+    /// [`None`] if every budget param is unset.
+    pub(crate) fn from_params(
+        limit: Option<Decimal>,
+        currency: Option<BudgetCurrency>,
+        reset_interval: Option<BudgetResetInterval>,
+        interval_count: Option<NonZeroU8>,
+        utc_offset_mins: Option<i32>,
+    ) -> Result<Option<Self>, RequestError> {
+        let invalid = |name, msg: &str| RequestError::Invalid(name, msg.into());
+
+        let (limit, currency) = match (limit, currency) {
+            (Some(limit), Some(currency)) => (limit, currency),
+            (Some(_), None) =>
+                return Err(RequestError::Missing("budget_currency")),
+            (None, Some(_)) =>
+                return Err(invalid("budget_currency", "Requires budget_limit")),
+            (None, None) => {
+                if reset_interval.is_some() {
+                    return Err(invalid(
+                        "budget_reset_interval",
+                        "Requires budget_limit",
+                    ));
+                }
+                if interval_count.is_some() {
+                    return Err(invalid(
+                        "budget_interval_count",
+                        "Requires budget_limit",
+                    ));
+                }
+                if utc_offset_mins.is_some() {
+                    return Err(invalid(
+                        "budget_utc_offset_mins",
+                        "Requires budget_limit",
+                    ));
+                }
+                return Ok(None);
+            }
+        };
+
+        let reset = match (reset_interval, interval_count, utc_offset_mins) {
+            (Some(interval), _, _) => Some(BudgetReset {
+                interval,
+                interval_count,
+                utc_offset_mins,
+            }),
+            (None, Some(_), _) =>
+                return Err(invalid(
+                    "budget_interval_count",
+                    "Requires budget_reset_interval",
+                )),
+            (None, None, Some(_)) =>
+                return Err(invalid(
+                    "budget_utc_offset_mins",
+                    "Requires budget_reset_interval",
+                )),
+            (None, None, None) => None,
+        };
+
+        Ok(Some(Self {
+            limit,
+            currency,
+            reset,
+        }))
+    }
+
+    /// Check the constraints on each param's value.
+    fn validate(&self) -> Result<(), RequestError> {
+        if self.limit.is_sign_negative() {
+            return Err(RequestError::Invalid(
+                "budget_limit",
+                "Must not be negative".into(),
+            ));
+        }
+
+        if self.currency == BudgetCurrency::Fiat(IsoCurrencyCode::BTC) {
+            return Err(RequestError::Invalid(
+                "budget_currency",
+                "Bitcoin budgets are denominated in sats".into(),
+            ));
+        }
+
+        let max = Self::MAX_UTC_OFFSET_MINS;
+        if let Some(BudgetReset {
+            utc_offset_mins: Some(mins),
+            ..
+        }) = self.reset
+            && !(-max..=max).contains(&mins)
+        {
+            return Err(RequestError::Invalid(
+                "budget_utc_offset_mins",
+                format!("Must be from -{max} to {max}"),
+            ));
+        }
+
+        Ok(())
+    }
+}
+
+impl FromStr for BudgetCurrency {
+    type Err = String;
+
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        if s.eq_ignore_ascii_case("sats") {
+            return Ok(Self::Sats);
+        }
+        let code = IsoCurrencyCode::from_str(&s.to_ascii_uppercase())
+            .map_err(|e| format!("Expected sats or a currency code: {e}"))?;
+        if code == IsoCurrencyCode::BTC {
+            return Err("Bitcoin budgets are denominated in sats".into());
+        }
+        Ok(Self::Fiat(code))
+    }
+}
+
+impl fmt::Display for BudgetCurrency {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Sats => f.write_str("sats"),
+            Self::Fiat(code) =>
+                f.write_str(&code.as_str().to_ascii_lowercase()),
+        }
+    }
+}
+
+impl Serialize for BudgetCurrency {
+    fn serialize<S: Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        s.collect_str(self)
+    }
+}
+
+impl BudgetResetInterval {
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::Daily => "daily",
+            Self::Weekly => "weekly",
+            Self::Monthly => "monthly",
+            Self::Yearly => "yearly",
+        }
+    }
+}
+
+impl FromStr for BudgetResetInterval {
+    type Err = String;
+
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        match s {
+            "daily" => Ok(Self::Daily),
+            "weekly" => Ok(Self::Weekly),
+            "monthly" => Ok(Self::Monthly),
+            "yearly" => Ok(Self::Yearly),
+            _ => Err(format!(
+                "Expected daily, weekly, monthly, or yearly, but got {s:?}"
+            )),
+        }
+    }
+}
+
+impl fmt::Display for BudgetResetInterval {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
+impl Serialize for BudgetResetInterval {
+    fn serialize<S: Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        s.collect_str(self)
+    }
+}
+
 #[cfg(any(test, feature = "test-utils"))]
 mod arbitrary_impl {
-    use lexe_common::test_utils::arbitrary::any_bounded_string;
+    use lexe_common::test_utils::arbitrary::{
+        any_bounded_string, any_nonneg_decimal,
+    };
     use proptest::{
         arbitrary::{Arbitrary, any},
         option, prop_oneof,
-        strategy::{BoxedStrategy, Strategy},
+        strategy::{BoxedStrategy, Just, Strategy},
         string::string_regex,
     };
 
@@ -461,6 +734,7 @@ mod arbitrary_impl {
                     CredentialRequestParams::MAX_LABEL_LEN,
                 )),
                 any::<Option<TimestampMs>>(),
+                any::<Option<Budget>>(),
             )
                 .prop_map(
                     |(
@@ -473,6 +747,7 @@ mod arbitrary_impl {
                         (scopes, permissions),
                         label,
                         expires_at,
+                        budget,
                     )| {
                         // Only plaintext `Post` may omit the pubkey.
                         if !matches!(delivery, Delivery::Post(_)) {
@@ -493,6 +768,7 @@ mod arbitrary_impl {
                                 permissions,
                                 label,
                                 expires_at,
+                                budget,
                             },
                         }
                     },
@@ -514,6 +790,47 @@ mod arbitrary_impl {
         type Strategy = BoxedStrategy<Self>;
         fn arbitrary_with(_args: Self::Parameters) -> Self::Strategy {
             any::<[u8; 16]>().prop_map(Self).boxed()
+        }
+    }
+
+    impl Arbitrary for Budget {
+        type Parameters = ();
+        type Strategy = BoxedStrategy<Self>;
+        fn arbitrary_with(_args: Self::Parameters) -> Self::Strategy {
+            let any_currency = prop_oneof![
+                Just(BudgetCurrency::Sats),
+                any::<IsoCurrencyCode>()
+                    .prop_filter("Bitcoin budgets are in sats", |code| {
+                        *code != IsoCurrencyCode::BTC
+                    })
+                    .prop_map(BudgetCurrency::Fiat),
+            ];
+            let any_interval = prop_oneof![
+                Just(BudgetResetInterval::Daily),
+                Just(BudgetResetInterval::Weekly),
+                Just(BudgetResetInterval::Monthly),
+                Just(BudgetResetInterval::Yearly),
+            ];
+            let max_offset = Budget::MAX_UTC_OFFSET_MINS;
+            let any_reset = (
+                any_interval,
+                option::of(any::<NonZeroU8>()),
+                option::of(-max_offset..=max_offset),
+            )
+                .prop_map(
+                    |(interval, interval_count, utc_offset_mins)| BudgetReset {
+                        interval,
+                        interval_count,
+                        utc_offset_mins,
+                    },
+                );
+            (any_nonneg_decimal(), any_currency, option::of(any_reset))
+                .prop_map(|(limit, currency, reset)| Budget {
+                    limit,
+                    currency,
+                    reset,
+                })
+                .boxed()
         }
     }
 }
@@ -548,6 +865,15 @@ mod test {
             permissions: names(["cancel_payment"]),
             label: Some("BillSplit App".into()),
             expires_at: Some(TimestampMs::from_millis(1821484800000).unwrap()),
+            budget: Some(Budget {
+                limit: Decimal::from(20),
+                currency: BudgetCurrency::Fiat(IsoCurrencyCode::USD),
+                reset: Some(BudgetReset {
+                    interval: BudgetResetInterval::Monthly,
+                    interval_count: Some(NonZeroU8::MIN),
+                    utc_offset_mins: Some(-420),
+                }),
+            }),
         }
     }
 
@@ -649,10 +975,101 @@ mod test {
             parse_err(&ok.replace("&expires_at=", "&expires_at=-")),
             RequestError::Invalid("expires_at", _)
         ));
-        assert_eq!(
-            parse_err(&format!("{ok}&budget_limit=20")),
-            RequestError::Unsupported("budget_limit".into())
+
+        // Budget params.
+        let no_budget = ok.replace(
+            "&budget_limit=20&budget_currency=usd\
+             &budget_reset_interval=monthly&budget_interval_count=1\
+             &budget_utc_offset_mins=-420",
+            "",
         );
+        let request = CredentialRequest::parse(&no_budget).unwrap();
+        assert_eq!(request.params.budget, None);
+        let request = CredentialRequest::parse(&format!(
+            "{no_budget}&budget_limit=100000&budget_currency=sats"
+        ))
+        .unwrap();
+        assert_eq!(
+            request.params.budget,
+            Some(Budget {
+                limit: Decimal::from(100_000),
+                currency: BudgetCurrency::Sats,
+                reset: None,
+            })
+        );
+        assert_eq!(
+            parse_err(&format!("{no_budget}&budget_limit=20")),
+            RequestError::Missing("budget_currency")
+        );
+        assert_eq!(
+            parse_err(&format!("{no_budget}&budget_reset_interval=daily")),
+            RequestError::Invalid(
+                "budget_reset_interval",
+                "Requires budget_limit".into()
+            )
+        );
+        assert_eq!(
+            parse_err(&ok.replace("&budget_reset_interval=monthly", "")),
+            RequestError::Invalid(
+                "budget_interval_count",
+                "Requires budget_reset_interval".into()
+            )
+        );
+        assert_eq!(
+            parse_err(&format!("{no_budget}&budget_utc_offset_mins=60")),
+            RequestError::Invalid(
+                "budget_utc_offset_mins",
+                "Requires budget_limit".into()
+            )
+        );
+        assert_eq!(
+            parse_err(&ok.replace(
+                "&budget_reset_interval=monthly&budget_interval_count=1",
+                ""
+            )),
+            RequestError::Invalid(
+                "budget_utc_offset_mins",
+                "Requires budget_reset_interval".into()
+            )
+        );
+        // An unset interval is how a request says the limit never resets.
+        assert!(matches!(
+            parse_err(&ok.replace(
+                "&budget_reset_interval=monthly",
+                "&budget_reset_interval=never"
+            )),
+            RequestError::Invalid("budget_reset_interval", _)
+        ));
+        assert_eq!(
+            parse_err(&ok.replace(
+                "&budget_utc_offset_mins=-420",
+                "&budget_utc_offset_mins=1440"
+            )),
+            RequestError::Invalid(
+                "budget_utc_offset_mins",
+                "Must be from -1439 to 1439".into()
+            )
+        );
+        assert_eq!(
+            parse_err(&ok.replace(
+                "&budget_utc_offset_mins=-420",
+                "&budget_utc_offset_mins=-1440"
+            )),
+            RequestError::Invalid(
+                "budget_utc_offset_mins",
+                "Must be from -1439 to 1439".into()
+            )
+        );
+        assert!(matches!(
+            parse_err(
+                &ok.replace("&budget_currency=usd", "&budget_currency=btc")
+            ),
+            RequestError::Invalid("budget_currency", _)
+        ));
+        assert!(matches!(
+            parse_err(&ok.replace("&budget_limit=20", "&budget_limit=-20")),
+            RequestError::Invalid("budget_limit", _)
+        ));
 
         let with = |delivery: Delivery, pubkey: bool| {
             let mut request = sample_request(delivery);

@@ -174,6 +174,7 @@ class _LexeConnectPageState extends State<LexeConnectPage> {
     CredentialDecision.approve(
       label: this.labelController.text.trim().nonEmpty(),
       expiresAt: this.expiresAtMs.value,
+      budget: this.widget.request.budget,
     ),
   );
 

@@ -4230,6 +4230,12 @@ class AppRsApiImpl extends AppRsApiImplPlatform implements AppRsApi {
   }
 
   @protected
+  int dco_decode_box_autoadd_i_32(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return raw as int;
+  }
+
+  @protected
   Invoice dco_decode_box_autoadd_invoice(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return dco_decode_invoice(raw);
@@ -4503,11 +4509,12 @@ class AppRsApiImpl extends AppRsApiImplPlatform implements AppRsApi {
   BudgetReset dco_decode_budget_reset(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 2)
-      throw Exception('unexpected arr length: expect 2 but see ${arr.length}');
+    if (arr.length != 3)
+      throw Exception('unexpected arr length: expect 3 but see ${arr.length}');
     return BudgetReset(
       interval: dco_decode_budget_reset_interval(arr[0]),
       intervalCount: dco_decode_u_8(arr[1]),
+      utcOffsetMins: dco_decode_opt_box_autoadd_i_32(arr[2]),
     );
   }
 
@@ -4693,6 +4700,7 @@ class AppRsApiImpl extends AppRsApiImplPlatform implements AppRsApi {
         return CredentialDecision_Approve(
           label: dco_decode_opt_String(raw[1]),
           expiresAt: dco_decode_opt_CastedPrimitive_i_64(raw[2]),
+          budget: dco_decode_opt_box_autoadd_budget(raw[3]),
         );
       case 1:
         return CredentialDecision_Reject();
@@ -4705,8 +4713,8 @@ class AppRsApiImpl extends AppRsApiImplPlatform implements AppRsApi {
   CredentialRequest dco_decode_credential_request(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 8)
-      throw Exception('unexpected arr length: expect 8 but see ${arr.length}');
+    if (arr.length != 9)
+      throw Exception('unexpected arr length: expect 9 but see ${arr.length}');
     return CredentialRequest(
       connectionString: dco_decode_String(arr[0]),
       requester: dco_decode_requester_display(arr[1]),
@@ -4714,8 +4722,9 @@ class AppRsApiImpl extends AppRsApiImplPlatform implements AppRsApi {
       scopes: dco_decode_list_String(arr[3]),
       permissions: dco_decode_list_String(arr[4]),
       canSpend: dco_decode_bool(arr[5]),
-      label: dco_decode_opt_String(arr[6]),
-      expiresAt: dco_decode_opt_CastedPrimitive_i_64(arr[7]),
+      budget: dco_decode_opt_box_autoadd_budget(arr[6]),
+      label: dco_decode_opt_String(arr[7]),
+      expiresAt: dco_decode_opt_CastedPrimitive_i_64(arr[8]),
     );
   }
 
@@ -5291,6 +5300,12 @@ class AppRsApiImpl extends AppRsApiImplPlatform implements AppRsApi {
     return raw == null
         ? null
         : dco_decode_box_autoadd_get_human_bitcoin_address_response(raw);
+  }
+
+  @protected
+  int? dco_decode_opt_box_autoadd_i_32(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return raw == null ? null : dco_decode_box_autoadd_i_32(raw);
   }
 
   @protected
@@ -6404,6 +6419,12 @@ class AppRsApiImpl extends AppRsApiImplPlatform implements AppRsApi {
   }
 
   @protected
+  int sse_decode_box_autoadd_i_32(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    return (sse_decode_i_32(deserializer));
+  }
+
+  @protected
   Invoice sse_decode_box_autoadd_invoice(SseDeserializer deserializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     return (sse_decode_invoice(deserializer));
@@ -6712,9 +6733,11 @@ class AppRsApiImpl extends AppRsApiImplPlatform implements AppRsApi {
     // Codec=Sse (Serialization based), see doc to use other codecs
     var var_interval = sse_decode_budget_reset_interval(deserializer);
     var var_intervalCount = sse_decode_u_8(deserializer);
+    var var_utcOffsetMins = sse_decode_opt_box_autoadd_i_32(deserializer);
     return BudgetReset(
       interval: var_interval,
       intervalCount: var_intervalCount,
+      utcOffsetMins: var_utcOffsetMins,
     );
   }
 
@@ -6921,9 +6944,11 @@ class AppRsApiImpl extends AppRsApiImplPlatform implements AppRsApi {
       case 0:
         var var_label = sse_decode_opt_String(deserializer);
         var var_expiresAt = sse_decode_opt_CastedPrimitive_i_64(deserializer);
+        var var_budget = sse_decode_opt_box_autoadd_budget(deserializer);
         return CredentialDecision_Approve(
           label: var_label,
           expiresAt: var_expiresAt,
+          budget: var_budget,
         );
       case 1:
         return CredentialDecision_Reject();
@@ -6943,6 +6968,7 @@ class AppRsApiImpl extends AppRsApiImplPlatform implements AppRsApi {
     var var_scopes = sse_decode_list_String(deserializer);
     var var_permissions = sse_decode_list_String(deserializer);
     var var_canSpend = sse_decode_bool(deserializer);
+    var var_budget = sse_decode_opt_box_autoadd_budget(deserializer);
     var var_label = sse_decode_opt_String(deserializer);
     var var_expiresAt = sse_decode_opt_CastedPrimitive_i_64(deserializer);
     return CredentialRequest(
@@ -6952,6 +6978,7 @@ class AppRsApiImpl extends AppRsApiImplPlatform implements AppRsApi {
       scopes: var_scopes,
       permissions: var_permissions,
       canSpend: var_canSpend,
+      budget: var_budget,
       label: var_label,
       expiresAt: var_expiresAt,
     );
@@ -7686,6 +7713,17 @@ class AppRsApiImpl extends AppRsApiImplPlatform implements AppRsApi {
       return (sse_decode_box_autoadd_get_human_bitcoin_address_response(
         deserializer,
       ));
+    } else {
+      return null;
+    }
+  }
+
+  @protected
+  int? sse_decode_opt_box_autoadd_i_32(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    if (sse_decode_bool(deserializer)) {
+      return (sse_decode_box_autoadd_i_32(deserializer));
     } else {
       return null;
     }
@@ -8957,6 +8995,12 @@ class AppRsApiImpl extends AppRsApiImplPlatform implements AppRsApi {
   }
 
   @protected
+  void sse_encode_box_autoadd_i_32(int self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_i_32(self, serializer);
+  }
+
+  @protected
   void sse_encode_box_autoadd_invoice(Invoice self, SseSerializer serializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_invoice(self, serializer);
@@ -9297,6 +9341,7 @@ class AppRsApiImpl extends AppRsApiImplPlatform implements AppRsApi {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_budget_reset_interval(self.interval, serializer);
     sse_encode_u_8(self.intervalCount, serializer);
+    sse_encode_opt_box_autoadd_i_32(self.utcOffsetMins, serializer);
   }
 
   @protected
@@ -9469,10 +9514,12 @@ class AppRsApiImpl extends AppRsApiImplPlatform implements AppRsApi {
       case CredentialDecision_Approve(
         label: final label,
         expiresAt: final expiresAt,
+        budget: final budget,
       ):
         sse_encode_i_32(0, serializer);
         sse_encode_opt_String(label, serializer);
         sse_encode_opt_CastedPrimitive_i_64(expiresAt, serializer);
+        sse_encode_opt_box_autoadd_budget(budget, serializer);
       case CredentialDecision_Reject():
         sse_encode_i_32(1, serializer);
     }
@@ -9490,6 +9537,7 @@ class AppRsApiImpl extends AppRsApiImplPlatform implements AppRsApi {
     sse_encode_list_String(self.scopes, serializer);
     sse_encode_list_String(self.permissions, serializer);
     sse_encode_bool(self.canSpend, serializer);
+    sse_encode_opt_box_autoadd_budget(self.budget, serializer);
     sse_encode_opt_String(self.label, serializer);
     sse_encode_opt_CastedPrimitive_i_64(self.expiresAt, serializer);
   }
@@ -10113,6 +10161,16 @@ class AppRsApiImpl extends AppRsApiImplPlatform implements AppRsApi {
         self,
         serializer,
       );
+    }
+  }
+
+  @protected
+  void sse_encode_opt_box_autoadd_i_32(int? self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    sse_encode_bool(self != null, serializer);
+    if (self != null) {
+      sse_encode_box_autoadd_i_32(self, serializer);
     }
   }
 

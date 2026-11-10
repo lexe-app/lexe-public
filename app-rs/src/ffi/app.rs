@@ -1,9 +1,13 @@
-use anyhow::Context;
+use std::{num::NonZeroU8, str::FromStr};
+
+use anyhow::{Context, anyhow};
 use flutter_rust_bridge::RustOpaqueNom;
 use lexe::{
     types::{
         auth::UserPk,
         command::{
+            BitcoinOrFiat as BitcoinOrFiatRs,
+            BudgetResetInterval as BudgetResetIntervalRs,
             CancelPaymentRequest as CancelPaymentRequestRs,
             CashAppBuyRequest as CashAppBuyRequestRs,
             CreateClientRequest as CreateClientRequestRs,
@@ -30,10 +34,16 @@ use lexe_api::{
         payments::{PaymentCreatedIndex as PaymentCreatedIndexRs, PaymentId},
     },
 };
-use lexe_common::{env::DeployEnv, ln::amount::Amount};
+use lexe_common::{
+    api::fiat_rates::IsoCurrencyCode, env::DeployEnv, ln::amount::Amount,
+};
 use lexe_connect::{
     http::LexeConnectClient,
-    request::CredentialRequest,
+    request::{
+        BudgetCurrency, BudgetResetInterval as ConnectBudgetResetInterval,
+        CredentialRequest,
+    },
+    response::{GrantedBudget, GrantedReset},
     wallet::{DeliveryAction, Outcome},
 };
 use lexe_crypto::rng::SysRng;
@@ -60,7 +70,7 @@ use crate::ffi::{
     app_data::AppDataDb,
     settings::SettingsDb,
     types::{
-        AppUserInfo, AuthMethod, BackupInfo, BestPaymentUriMethods,
+        AppUserInfo, AuthMethod, BackupInfo, BestPaymentUriMethods, Budget,
         ClaimMethod, Config, CredentialDecision, GDriveSignupCredentials,
         Invoice, LnurlAuthRequest, LnurlPayRequest, Network, Payment,
         PaymentCreatedIndex, PaymentMethod, RevocableClient, RootSeed, Scope,
@@ -678,8 +688,14 @@ impl AppHandle {
         // so the requester doesn't wait on a response that never comes.
         let (outcome, create_err) = match decision {
             CredentialDecision::Reject => (Outcome::Rejected, None),
-            CredentialDecision::Approve { label, expires_at } => match self
-                .create_lexe_connect_credential(&request, label, expires_at)
+            CredentialDecision::Approve {
+                label,
+                expires_at,
+                budget,
+            } => match self
+                .create_lexe_connect_credential(
+                    &request, label, expires_at, budget,
+                )
                 .await
             {
                 Ok(outcome) => (outcome, None),
@@ -711,8 +727,10 @@ impl AppHandle {
         request: &CredentialRequest,
         label: Option<String>,
         expires_at: Option<i64>,
+        budget: Option<Budget>,
     ) -> anyhow::Result<Outcome> {
         let params = &request.params;
+        Budget::check_user_budget(params, budget.as_ref())?;
         let scopes = params
             .scopes
             .iter()
@@ -725,7 +743,7 @@ impl AppHandle {
             expires_at,
             label,
             scopes,
-            budget: None,
+            budget,
         };
         let req = CreateClientRequestRs {
             permissions: params.permissions.iter().cloned().collect(),
@@ -734,9 +752,56 @@ impl AppHandle {
         let expires_at = req.expires_at;
         let resp = self.inner.wallet()?.create_client(req).await?;
 
+        // Echo the granted budget from the created client's info.
+        let budget = match resp.budget {
+            Some(info) => {
+                let (limit, currency) = match info.limit {
+                    BitcoinOrFiatRs::Bitcoin(amount) =>
+                        (amount.sats().normalize(), BudgetCurrency::Sats),
+                    BitcoinOrFiatRs::Fiat { amount, currency } => {
+                        let code = IsoCurrencyCode::from_str(&currency)
+                            .map_err(|e| {
+                                anyhow!(
+                                    "Invalid fiat currency {currency:?}: {e}"
+                                )
+                            })?;
+                        (amount, BudgetCurrency::Fiat(code))
+                    }
+                };
+                let reset = match info.reset {
+                    Some(reset) => Some(GrantedReset {
+                        interval: match reset.interval {
+                            BudgetResetIntervalRs::Daily =>
+                                ConnectBudgetResetInterval::Daily,
+                            BudgetResetIntervalRs::Weekly =>
+                                ConnectBudgetResetInterval::Weekly,
+                            BudgetResetIntervalRs::Monthly =>
+                                ConnectBudgetResetInterval::Monthly,
+                            BudgetResetIntervalRs::Yearly =>
+                                ConnectBudgetResetInterval::Yearly,
+                        },
+                        interval_count: NonZeroU8::new(reset.interval_count)
+                            .context(
+                                "Budget interval count must be at least 1",
+                            )?,
+                        utc_offset_mins: reset.utc_offset_mins,
+                        next_reset: reset.next_reset,
+                    }),
+                    None => None,
+                };
+                Some(GrantedBudget {
+                    limit,
+                    currency,
+                    reset,
+                })
+            }
+            None => None,
+        };
+
         Ok(Outcome::Approved {
             credential: resp.client_credentials.export_string(),
             expires_at,
+            budget,
         })
     }
 

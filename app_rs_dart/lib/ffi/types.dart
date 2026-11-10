@@ -15,8 +15,8 @@ import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 import 'package:freezed_annotation/freezed_annotation.dart' hide protected;
 part 'types.freezed.dart';
 
-// These functions are ignored because they are not marked as `pub`: `into_inner`, `new`
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `fmt`, `fmt`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `try_from`, `try_from`, `try_from`, `try_from`, `try_from`, `try_from`, `try_from`, `try_from`, `try_from`
+// These functions are ignored because they are not marked as `pub`: `check_user_budget`, `from_request`, `into_inner`, `new`, `params_can_spend`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `try_from`, `try_from`, `try_from`, `try_from`, `try_from`, `try_from`, `try_from`, `try_from`, `try_from`
 // These functions are ignored (category: IgnoreBecauseExplicitAttribute): `env_config`, `env_db_config`, `wallet_env`
 
 int get hbaClaimMinBalanceSats =>
@@ -140,16 +140,21 @@ class BudgetInfo {
           spendable == other.spendable;
 }
 
-/// See `lexe::types::command::BudgetReset`. Resets follow this device's
-/// timezone.
+/// See `lexe::types::command::BudgetReset`.
 class BudgetReset {
   final BudgetResetInterval interval;
   final int intervalCount;
+  final int? utcOffsetMins;
 
-  const BudgetReset({required this.interval, required this.intervalCount});
+  const BudgetReset({
+    required this.interval,
+    required this.intervalCount,
+    this.utcOffsetMins,
+  });
 
   @override
-  int get hashCode => interval.hashCode ^ intervalCount.hashCode;
+  int get hashCode =>
+      interval.hashCode ^ intervalCount.hashCode ^ utcOffsetMins.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -157,7 +162,8 @@ class BudgetReset {
       other is BudgetReset &&
           runtimeType == other.runtimeType &&
           interval == other.interval &&
-          intervalCount == other.intervalCount;
+          intervalCount == other.intervalCount &&
+          utcOffsetMins == other.utcOffsetMins;
 }
 
 /// See `lexe::types::command::BudgetResetInfo`.
@@ -255,6 +261,9 @@ sealed class CredentialDecision with _$CredentialDecision {
 
     /// In ms since the UNIX epoch. [`None`] never expires.
     int? expiresAt,
+
+    /// [`None`] means no spending limit.
+    Budget? budget,
   }) = CredentialDecision_Approve;
   const factory CredentialDecision.reject() = CredentialDecision_Reject;
 }
@@ -275,6 +284,11 @@ class CredentialRequest {
   /// Whether the requested `scopes` and `permissions` can spend funds.
   final bool canSpend;
 
+  /// Prefills the budget. The user may change or remove the limit, but not
+  /// the budget's currency or reset schedule. [`None`] leaves the budget to
+  /// the user, if the request can spend.
+  final Budget? budget;
+
   /// Prefills the credential label.
   final String? label;
 
@@ -288,6 +302,7 @@ class CredentialRequest {
     required this.scopes,
     required this.permissions,
     required this.canSpend,
+    this.budget,
     this.label,
     this.expiresAt,
   });
@@ -300,6 +315,7 @@ class CredentialRequest {
       scopes.hashCode ^
       permissions.hashCode ^
       canSpend.hashCode ^
+      budget.hashCode ^
       label.hashCode ^
       expiresAt.hashCode;
 
@@ -314,6 +330,7 @@ class CredentialRequest {
           scopes == other.scopes &&
           permissions == other.permissions &&
           canSpend == other.canSpend &&
+          budget == other.budget &&
           label == other.label &&
           expiresAt == other.expiresAt;
 }

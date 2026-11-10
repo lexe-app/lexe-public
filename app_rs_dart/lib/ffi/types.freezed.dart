@@ -480,28 +480,30 @@ String toString() {
 
 
 class CredentialDecision_Approve extends CredentialDecision {
-  const CredentialDecision_Approve({this.label, this.expiresAt}): super._();
+  const CredentialDecision_Approve({this.label, this.expiresAt, this.budget}): super._();
   
 
  final  String? label;
 /// In ms since the UNIX epoch. [`None`] never expires.
  final  int? expiresAt;
+/// [`None`] means no spending limit.
+ final  Budget? budget;
 
 
 
 
 @override
 bool operator ==(Object other) {
-  return identical(this, other) || (other.runtimeType == runtimeType&&other is CredentialDecision_Approve&&(identical(other.label, label) || other.label == label)&&(identical(other.expiresAt, expiresAt) || other.expiresAt == expiresAt));
+  return identical(this, other) || (other.runtimeType == runtimeType&&other is CredentialDecision_Approve&&(identical(other.label, label) || other.label == label)&&(identical(other.expiresAt, expiresAt) || other.expiresAt == expiresAt)&&(identical(other.budget, budget) || other.budget == budget));
 }
 
 
 @override
-int get hashCode => Object.hash(runtimeType,label,expiresAt);
+int get hashCode => Object.hash(runtimeType,label,expiresAt,budget);
 
 @override
 String toString() {
-  return 'CredentialDecision.approve(label: $label, expiresAt: $expiresAt)';
+  return 'CredentialDecision.approve(label: $label, expiresAt: $expiresAt, budget: $budget)';
 }
 
 

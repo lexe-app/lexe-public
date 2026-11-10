@@ -1,12 +1,16 @@
 //! The credential response and its JSON form.
 
-use std::{collections::BTreeSet, convert::Infallible, fmt, str::FromStr};
+use std::{
+    collections::BTreeSet, convert::Infallible, fmt, num::NonZeroU8,
+    str::FromStr,
+};
 
 use lexe_common::time::TimestampMs;
+use rust_decimal::Decimal;
 use serde::{Deserialize, Serialize, Serializer};
 use serde_with::DeserializeFromStr;
 
-use crate::request::OneTimeSecret;
+use crate::request::{BudgetCurrency, BudgetResetInterval, OneTimeSecret};
 
 #[derive(Debug, thiserror::Error)]
 pub enum ResponseError {
@@ -14,6 +18,8 @@ pub enum ResponseError {
     Json(#[from] serde_json::Error),
     #[error("Response must set exactly one of credential or error")]
     Malformed,
+    #[error("Response budget fields are inconsistent")]
+    MalformedGrant,
 }
 
 /// The WALLET's response, delivered as plaintext JSON or sealed in a
@@ -50,6 +56,8 @@ pub struct Grant {
     pub permissions: BTreeSet<String>,
     /// When the credential expires; `None` if never.
     pub expires_at: Option<TimestampMs>,
+    /// `None` if no budget is attached.
+    pub budget: Option<GrantedBudget>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -69,6 +77,29 @@ pub enum ErrorCode {
     Other,
 }
 
+/// A granted budget.
+//
+// Spec: Credential fields, `budget_*`.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct GrantedBudget {
+    /// Denominated in `currency`.
+    pub limit: Decimal,
+    pub currency: BudgetCurrency,
+    /// [`None`] means the limit never resets.
+    pub reset: Option<GrantedReset>,
+}
+
+/// A granted budget's reset schedule.
+#[derive(Copy, Clone, Debug, Eq, PartialEq)]
+pub struct GrantedReset {
+    pub interval: BudgetResetInterval,
+    /// The days, weeks, months, or years between resets.
+    pub interval_count: NonZeroU8,
+    /// The timezone in which resets are computed, as a UTC offset in minutes.
+    pub utc_offset_mins: i32,
+    pub next_reset: TimestampMs,
+}
+
 /// The response JSON: one flat object whose success fields are set on a
 /// grant and whose `error` fields are set on an error. Unrecognized fields
 /// are ignored.
@@ -86,6 +117,12 @@ pub struct CredentialResponseWire {
     pub scopes: Option<BTreeSet<String>>,
     pub permissions: Option<BTreeSet<String>>,
     pub expires_at: Option<TimestampMs>,
+    pub budget_limit: Option<Decimal>,
+    pub budget_currency: Option<BudgetCurrency>,
+    pub budget_reset_interval: Option<BudgetResetInterval>,
+    pub budget_interval_count: Option<NonZeroU8>,
+    pub budget_utc_offset_mins: Option<i32>,
+    pub budget_next_reset: Option<TimestampMs>,
 }
 
 impl CredentialResponse {
@@ -104,6 +141,14 @@ impl CredentialResponse {
                 scopes: wire.scopes.unwrap_or_default(),
                 permissions: wire.permissions.unwrap_or_default(),
                 expires_at: wire.expires_at,
+                budget: GrantedBudget::from_fields(
+                    wire.budget_limit,
+                    wire.budget_currency,
+                    wire.budget_reset_interval,
+                    wire.budget_interval_count,
+                    wire.budget_utc_offset_mins,
+                    wire.budget_next_reset,
+                )?,
             }),
             (None, Some(code)) => CredentialResult::Error(CredentialError {
                 code,
@@ -139,6 +184,12 @@ impl From<CredentialResponse> for CredentialResponseWire {
             scopes: None,
             permissions: None,
             expires_at: None,
+            budget_limit: None,
+            budget_currency: None,
+            budget_reset_interval: None,
+            budget_interval_count: None,
+            budget_utc_offset_mins: None,
+            budget_next_reset: None,
         };
 
         match response.result {
@@ -147,6 +198,19 @@ impl From<CredentialResponse> for CredentialResponseWire {
                 wire.scopes = Some(grant.scopes);
                 wire.permissions = Some(grant.permissions);
                 wire.expires_at = grant.expires_at;
+                if let Some(budget) = grant.budget {
+                    let reset = budget.reset;
+                    wire.budget_limit = Some(budget.limit);
+                    wire.budget_currency = Some(budget.currency);
+                    wire.budget_reset_interval =
+                        reset.map(|reset| reset.interval);
+                    wire.budget_interval_count =
+                        reset.map(|reset| reset.interval_count);
+                    wire.budget_utc_offset_mins =
+                        reset.map(|reset| reset.utc_offset_mins);
+                    wire.budget_next_reset =
+                        reset.map(|reset| reset.next_reset);
+                }
             }
             CredentialResult::Error(error) => {
                 wire.error = Some(error.code);
@@ -190,8 +254,49 @@ impl FromStr for ErrorCode {
     }
 }
 
+impl GrantedBudget {
+    /// Assembles the `budget_*` fields. [`None`] if no budget is attached.
+    pub(crate) fn from_fields(
+        limit: Option<Decimal>,
+        currency: Option<BudgetCurrency>,
+        reset_interval: Option<BudgetResetInterval>,
+        interval_count: Option<NonZeroU8>,
+        utc_offset_mins: Option<i32>,
+        next_reset: Option<TimestampMs>,
+    ) -> Result<Option<Self>, ResponseError> {
+        let (limit, currency) = match (limit, currency) {
+            (Some(limit), Some(currency)) => (limit, currency),
+            (None, None) => return Ok(None),
+            _ => return Err(ResponseError::MalformedGrant),
+        };
+        let reset = match reset_interval {
+            Some(interval) => {
+                let (Some(utc_offset_mins), Some(next_reset)) =
+                    (utc_offset_mins, next_reset)
+                else {
+                    return Err(ResponseError::MalformedGrant);
+                };
+                Some(GrantedReset {
+                    interval,
+                    interval_count: interval_count.unwrap_or(NonZeroU8::MIN),
+                    utc_offset_mins,
+                    next_reset,
+                })
+            }
+            None => None,
+        };
+        Ok(Some(Self {
+            limit,
+            currency,
+            reset,
+        }))
+    }
+}
+
 #[cfg(test)]
 mod test {
+    use lexe_common::api::fiat_rates::IsoCurrencyCode;
+
     use super::*;
 
     /// The spec's success example, `budget_*` fields included.
@@ -205,10 +310,10 @@ mod test {
         "expires_at": 1821484800000,
         "budget_limit": "20",
         "budget_currency": "usd",
-        "budget_period": "month",
-        "budget_period_multiple": 1,
-        "budget_first_reset": 1790838000000,
-        "budget_utc_offset_secs": -25200
+        "budget_reset_interval": "monthly",
+        "budget_interval_count": 1,
+        "budget_utc_offset_mins": -420,
+        "budget_next_reset": 1790838000000
     }"#;
 
     const SPEC_ERROR: &str = r#"{
@@ -239,6 +344,17 @@ mod test {
             grant.expires_at,
             Some(TimestampMs::from_millis(1821484800000).unwrap())
         );
+        let expected_budget = GrantedBudget {
+            limit: Decimal::from(20),
+            currency: BudgetCurrency::Fiat(IsoCurrencyCode::USD),
+            reset: Some(GrantedReset {
+                interval: BudgetResetInterval::Monthly,
+                interval_count: NonZeroU8::MIN,
+                utc_offset_mins: -420,
+                next_reset: TimestampMs::from_millis(1790838000000).unwrap(),
+            }),
+        };
+        assert_eq!(grant.budget, Some(expected_budget));
         assert_eq!(success.account.as_deref(), Some("@janedoe"));
 
         let error = from_json(SPEC_ERROR).unwrap();

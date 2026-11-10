@@ -1930,9 +1930,11 @@ impl SseDecode for crate::ffi::types::BudgetReset {
         let mut var_interval =
             <crate::ffi::types::BudgetResetInterval>::sse_decode(deserializer);
         let mut var_intervalCount = <u8>::sse_decode(deserializer);
+        let mut var_utcOffsetMins = <Option<i32>>::sse_decode(deserializer);
         return crate::ffi::types::BudgetReset {
             interval: var_interval,
             interval_count: var_intervalCount,
+            utc_offset_mins: var_utcOffsetMins,
         };
     }
 }
@@ -2196,9 +2198,14 @@ impl SseDecode for crate::ffi::types::CredentialDecision {
             0 => {
                 let mut var_label = <Option<String>>::sse_decode(deserializer);
                 let mut var_expiresAt = <Option<i64>>::sse_decode(deserializer);
+                let mut var_budget =
+                    <Option<crate::ffi::types::Budget>>::sse_decode(
+                        deserializer,
+                    );
                 return crate::ffi::types::CredentialDecision::Approve {
                     label: var_label,
                     expires_at: var_expiresAt,
+                    budget: var_budget,
                 };
             }
             1 => {
@@ -2223,6 +2230,8 @@ impl SseDecode for crate::ffi::types::CredentialRequest {
         let mut var_scopes = <Vec<String>>::sse_decode(deserializer);
         let mut var_permissions = <Vec<String>>::sse_decode(deserializer);
         let mut var_canSpend = <bool>::sse_decode(deserializer);
+        let mut var_budget =
+            <Option<crate::ffi::types::Budget>>::sse_decode(deserializer);
         let mut var_label = <Option<String>>::sse_decode(deserializer);
         let mut var_expiresAt = <Option<i64>>::sse_decode(deserializer);
         return crate::ffi::types::CredentialRequest {
@@ -2232,6 +2241,7 @@ impl SseDecode for crate::ffi::types::CredentialRequest {
             scopes: var_scopes,
             permissions: var_permissions,
             can_spend: var_canSpend,
+            budget: var_budget,
             label: var_label,
             expires_at: var_expiresAt,
         };
@@ -3146,6 +3156,19 @@ impl SseDecode for Option<crate::ffi::api::GetHumanBitcoinAddressResponse> {
                     deserializer,
                 ),
             );
+        } else {
+            return None;
+        }
+    }
+}
+
+impl SseDecode for Option<i32> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(
+        deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer,
+    ) -> Self {
+        if (<bool>::sse_decode(deserializer)) {
+            return Some(<i32>::sse_decode(deserializer));
         } else {
             return None;
         }
@@ -4595,6 +4618,7 @@ impl flutter_rust_bridge::IntoDart for crate::ffi::types::BudgetReset {
         [
             self.interval.into_into_dart().into_dart(),
             self.interval_count.into_into_dart().into_dart(),
+            self.utc_offset_mins.into_into_dart().into_dart(),
         ]
         .into_dart()
     }
@@ -4938,10 +4962,12 @@ impl flutter_rust_bridge::IntoDart for crate::ffi::types::CredentialDecision {
             crate::ffi::types::CredentialDecision::Approve {
                 label,
                 expires_at,
+                budget,
             } => [
                 0.into_dart(),
                 label.into_into_dart().into_dart(),
                 expires_at.into_into_dart().into_dart(),
+                budget.into_into_dart().into_dart(),
             ]
             .into_dart(),
             crate::ffi::types::CredentialDecision::Reject =>
@@ -4973,6 +4999,7 @@ impl flutter_rust_bridge::IntoDart for crate::ffi::types::CredentialRequest {
             self.scopes.into_into_dart().into_dart(),
             self.permissions.into_into_dart().into_dart(),
             self.can_spend.into_into_dart().into_dart(),
+            self.budget.into_into_dart().into_dart(),
             self.label.into_into_dart().into_dart(),
             self.expires_at.into_into_dart().into_dart(),
         ]
@@ -6941,6 +6968,7 @@ impl SseEncode for crate::ffi::types::BudgetReset {
             serializer,
         );
         <u8>::sse_encode(self.interval_count, serializer);
+        <Option<i32>>::sse_encode(self.utc_offset_mins, serializer);
     }
 }
 
@@ -7168,10 +7196,14 @@ impl SseEncode for crate::ffi::types::CredentialDecision {
             crate::ffi::types::CredentialDecision::Approve {
                 label,
                 expires_at,
+                budget,
             } => {
                 <i32>::sse_encode(0, serializer);
                 <Option<String>>::sse_encode(label, serializer);
                 <Option<i64>>::sse_encode(expires_at, serializer);
+                <Option<crate::ffi::types::Budget>>::sse_encode(
+                    budget, serializer,
+                );
             }
             crate::ffi::types::CredentialDecision::Reject => {
                 <i32>::sse_encode(1, serializer);
@@ -7198,6 +7230,10 @@ impl SseEncode for crate::ffi::types::CredentialRequest {
         <Vec<String>>::sse_encode(self.scopes, serializer);
         <Vec<String>>::sse_encode(self.permissions, serializer);
         <bool>::sse_encode(self.can_spend, serializer);
+        <Option<crate::ffi::types::Budget>>::sse_encode(
+            self.budget,
+            serializer,
+        );
         <Option<String>>::sse_encode(self.label, serializer);
         <Option<i64>>::sse_encode(self.expires_at, serializer);
     }
@@ -7980,6 +8016,19 @@ impl SseEncode for Option<crate::ffi::api::GetHumanBitcoinAddressResponse> {
             <crate::ffi::api::GetHumanBitcoinAddressResponse>::sse_encode(
                 value, serializer,
             );
+        }
+    }
+}
+
+impl SseEncode for Option<i32> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(
+        self,
+        serializer: &mut flutter_rust_bridge::for_generated::SseSerializer,
+    ) {
+        <bool>::sse_encode(self.is_some(), serializer);
+        if let Some(value) = self {
+            <i32>::sse_encode(value, serializer);
         }
     }
 }

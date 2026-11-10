@@ -61,7 +61,9 @@ import 'package:app_rs_dart/ffi/types.dart'
         BackupInfo,
         BestPaymentUriMethods,
         BitcoinOrFiat,
+        Budget,
         BudgetInfo,
+        BudgetReset,
         BudgetResetInfo,
         BudgetResetInterval,
         ClaimMethod_LnurlWithdraw,
@@ -2241,6 +2243,10 @@ const CredentialRequest defaultCredentialRequest = CredentialRequest(
   scopes: ["read_info", "receive", "spend"],
   permissions: [],
   canSpend: true,
+  budget: Budget(
+    limit: BitcoinOrFiat.fiat(amount: "20", currency: "USD"),
+    reset: BudgetReset(interval: BudgetResetInterval.monthly, intervalCount: 1),
+  ),
   label: "BillSplit App",
   expiresAt: 1821484800000,
 );
@@ -2261,6 +2267,10 @@ const CredentialRequest zapriteCredentialRequest = CredentialRequest(
   scopes: ["read_info", "receive", "spend"],
   permissions: [],
   canSpend: true,
+  budget: Budget(
+    limit: BitcoinOrFiat.bitcoin(amountMsats: 20000000),
+    reset: BudgetReset(interval: BudgetResetInterval.weekly, intervalCount: 2),
+  ),
   label: "Zaprite P2P",
   expiresAt: 1821484800000,
 );

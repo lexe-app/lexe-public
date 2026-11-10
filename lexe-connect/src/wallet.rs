@@ -5,7 +5,6 @@ use lexe_common::time::TimestampMs;
 use lexe_crypto::rng::Crng;
 use lexe_uri::Uri;
 
-use crate::request::{CredentialRequest, Delivery};
 #[cfg(feature = "crypto")]
 use crate::{
     request::RequestError,
@@ -13,6 +12,10 @@ use crate::{
         CredentialError, CredentialResponse, CredentialResult, ErrorCode, Grant,
     },
     seal::SealError,
+};
+use crate::{
+    request::{CredentialRequest, Delivery},
+    response::GrantedBudget,
 };
 
 /// Receiving domains whose REQUESTERs Lexe has verified out of band, so the
@@ -70,6 +73,7 @@ pub enum Outcome {
     Approved {
         credential: String,
         expires_at: Option<TimestampMs>,
+        budget: Option<GrantedBudget>,
     },
     Rejected,
     /// The WALLET could not create the credential.
@@ -171,11 +175,13 @@ impl CredentialRequest {
             Outcome::Approved {
                 credential,
                 expires_at,
+                budget,
             } => CredentialResult::Granted(Grant {
                 credential,
                 scopes: self.params.scopes.clone(),
                 permissions: self.params.permissions.clone(),
                 expires_at,
+                budget,
             }),
             Outcome::Rejected => CredentialResult::Error(CredentialError {
                 code: ErrorCode::UserRejected,
@@ -255,6 +261,7 @@ mod test {
                 permissions: Default::default(),
                 label: None,
                 expires_at: None,
+                budget: None,
             },
         }
     }

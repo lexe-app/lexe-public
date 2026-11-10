@@ -167,6 +167,7 @@ mod test {
                 expires_at: Some(
                     TimestampMs::from_millis(1821484800000).unwrap(),
                 ),
+                budget: None,
             }),
             one_time_secret: request.one_time_secret,
             account: request.params.account.clone(),

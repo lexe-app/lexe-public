@@ -1,6 +1,6 @@
-use std::{borrow::Cow, path::PathBuf, str::FromStr};
+use std::{borrow::Cow, num::NonZeroU8, path::PathBuf, str::FromStr};
 
-use anyhow::anyhow;
+use anyhow::{Context, anyhow, ensure};
 use flutter_rust_bridge::RustOpaqueNom;
 use lexe::{
     config::{WalletEnv, WalletEnvConfig, WalletEnvDbConfig},
@@ -47,6 +47,7 @@ use lexe_api::{
 };
 use lexe_common::{
     ByteArray,
+    api::fiat_rates::SUPPORTED_FIAT_CURRENCIES,
     env::DeployEnv as DeployEnvRs,
     ln::{
         amount::Amount as AmountRs,
@@ -60,7 +61,10 @@ use lexe_common::{
     time::TimestampMs,
 };
 use lexe_connect::{
-    request::CredentialRequest as CredentialRequestRs,
+    request::{
+        BudgetCurrency, BudgetResetInterval as ConnectBudgetResetInterval,
+        CredentialRequest as CredentialRequestRs, CredentialRequestParams,
+    },
     wallet::{
         RequesterBranding as RequesterBrandingRs,
         RequesterDisplay as RequesterDisplayRs,
@@ -758,6 +762,7 @@ impl From<lexe_payment_uri::ClaimMethod> for ClaimMethod {
 
 /// A scanned/pasted request for the wallet to vouch for the user without
 /// moving money.
+#[allow(clippy::large_enum_variant)]
 pub enum AuthMethod {
     LnurlAuth(LnurlAuthRequest),
     LexeConnect(CredentialRequest),
@@ -774,26 +779,17 @@ impl TryFrom<lexe_payment_uri::AuthMethod> for AuthMethod {
                 let connection_string = request.to_string();
                 let requester = RequesterDisplay::new(&request);
                 let params = request.params;
-                // Unknown ids can't be granted, so they can't spend.
-                let requested = ClientPermissionsRs {
-                    scopes: params
-                        .scopes
-                        .iter()
-                        .filter_map(|id| ScopeInternalRs::from_str(id).ok())
-                        .collect(),
-                    permissions: params
-                        .permissions
-                        .iter()
-                        .filter_map(|id| PermissionRs::from_str(id).ok())
-                        .collect(),
-                };
+                let can_spend = CredentialRequest::params_can_spend(&params);
+                let budget = Budget::from_request(&params, can_spend)
+                    .context("Invalid LexeConnect request")?;
                 Ok(Self::LexeConnect(CredentialRequest {
                     connection_string,
                     requester,
                     account: params.account,
                     scopes: params.scopes.into_iter().collect(),
                     permissions: params.permissions.into_iter().collect(),
-                    can_spend: requested.resolve().can_spend(),
+                    can_spend,
+                    budget,
                     label: params.label,
                     expires_at: params.expires_at.map(TimestampMs::to_i64),
                 }))
@@ -875,10 +871,33 @@ pub struct CredentialRequest {
     pub permissions: Vec<String>,
     /// Whether the requested `scopes` and `permissions` can spend funds.
     pub can_spend: bool,
+    /// Prefills the budget. The user may change or remove the limit, but not
+    /// the budget's currency or reset schedule. [`None`] leaves the budget to
+    /// the user, if the request can spend.
+    pub budget: Option<Budget>,
     /// Prefills the credential label.
     pub label: Option<String>,
     /// Prefills the credential expiration, in ms since the UNIX epoch.
     pub expires_at: Option<i64>,
+}
+
+impl CredentialRequest {
+    fn params_can_spend(params: &CredentialRequestParams) -> bool {
+        // Unknown ids can't be granted, so they can't spend.
+        let requested = ClientPermissionsRs {
+            scopes: params
+                .scopes
+                .iter()
+                .filter_map(|id| ScopeInternalRs::from_str(id).ok())
+                .collect(),
+            permissions: params
+                .permissions
+                .iter()
+                .filter_map(|id| PermissionRs::from_str(id).ok())
+                .collect(),
+        };
+        requested.resolve().can_spend()
+    }
 }
 
 /// The user's decision on a [`CredentialRequest`].
@@ -888,6 +907,8 @@ pub enum CredentialDecision {
         label: Option<String>,
         /// In ms since the UNIX epoch. [`None`] never expires.
         expires_at: Option<i64>,
+        /// [`None`] means no spending limit.
+        budget: Option<Budget>,
     },
     Reject,
 }
@@ -933,6 +954,98 @@ impl From<RequesterBrandingRs> for RequesterBranding {
             name: value.name,
             icon_url: value.icon_url,
         }
+    }
+}
+
+impl Budget {
+    /// The budget a LexeConnect request's `params` ask for.
+    fn from_request(
+        params: &CredentialRequestParams,
+        can_spend: bool,
+    ) -> anyhow::Result<Option<Self>> {
+        let Some(budget) = &params.budget else {
+            return Ok(None);
+        };
+        ensure!(
+            can_spend,
+            "Requests a budget without a scope or permission that can spend"
+        );
+
+        let limit = match budget.currency {
+            BudgetCurrency::Sats => BitcoinOrFiatRs::Bitcoin(
+                AmountRs::try_from_sats(budget.limit)
+                    .context("Invalid sats limit")?,
+            ),
+            BudgetCurrency::Fiat(code) => {
+                ensure!(
+                    SUPPORTED_FIAT_CURRENCIES
+                        .iter()
+                        .any(|&(supported, _name)| supported == code),
+                    "Unsupported budget currency: {code}"
+                );
+                BitcoinOrFiatRs::Fiat {
+                    amount: budget.limit,
+                    currency: code.as_str().to_owned(),
+                }
+            }
+        };
+        let reset = budget.reset.map(|reset| BudgetReset {
+            interval: match reset.interval {
+                ConnectBudgetResetInterval::Daily => BudgetResetInterval::Daily,
+                ConnectBudgetResetInterval::Weekly =>
+                    BudgetResetInterval::Weekly,
+                ConnectBudgetResetInterval::Monthly =>
+                    BudgetResetInterval::Monthly,
+                ConnectBudgetResetInterval::Yearly =>
+                    BudgetResetInterval::Yearly,
+            },
+            interval_count: reset.interval_count.map_or(1, NonZeroU8::get),
+            utc_offset_mins: reset.utc_offset_mins,
+        });
+        Ok(Some(Self {
+            limit: BitcoinOrFiat::from(limit),
+            reset,
+        }))
+    }
+
+    /// Checks that a LexeConnect request's `params` allow the user's
+    /// `budget`.
+    pub(crate) fn check_user_budget(
+        params: &CredentialRequestParams,
+        budget: Option<&Self>,
+    ) -> anyhow::Result<()> {
+        let can_spend = CredentialRequest::params_can_spend(params);
+        let requested = Self::from_request(params, can_spend)
+            .context("Invalid LexeConnect request")?;
+        let Some(budget) = budget else {
+            return Ok(());
+        };
+        ensure!(
+            can_spend,
+            "A budget requires a scope or permission that can spend"
+        );
+        let Some(requested) = requested else {
+            return Ok(());
+        };
+
+        let same_currency = match (&budget.limit, &requested.limit) {
+            (BitcoinOrFiat::Bitcoin { .. }, BitcoinOrFiat::Bitcoin { .. }) =>
+                true,
+            (
+                BitcoinOrFiat::Fiat { currency, .. },
+                BitcoinOrFiat::Fiat {
+                    currency: requested_currency,
+                    ..
+                },
+            ) => currency == requested_currency,
+            _ => false,
+        };
+        ensure!(same_currency, "The request fixes the budget's currency");
+        ensure!(
+            budget.reset == requested.reset,
+            "The request fixes the budget's reset schedule"
+        );
+        Ok(())
     }
 }
 
@@ -1456,14 +1569,16 @@ pub enum BitcoinOrFiat {
     },
 }
 
-/// See `lexe::types::command::BudgetReset`. Resets follow this device's
-/// timezone.
+/// See `lexe::types::command::BudgetReset`.
+#[derive(Eq, PartialEq)]
 pub struct BudgetReset {
     pub interval: BudgetResetInterval,
     pub interval_count: u8,
+    pub utc_offset_mins: Option<i32>,
 }
 
 /// See `lexe::types::command::BudgetResetInterval`.
+#[derive(Eq, PartialEq)]
 pub enum BudgetResetInterval {
     Daily,
     Weekly,
@@ -1536,7 +1651,7 @@ impl From<BudgetReset> for BudgetResetRs {
         Self {
             interval: BudgetResetIntervalRs::from(reset.interval),
             interval_count: Some(reset.interval_count),
-            utc_offset_mins: None,
+            utc_offset_mins: reset.utc_offset_mins,
         }
     }
 }

@@ -232,6 +232,9 @@ abstract class AppRsApiImplPlatform extends BaseApiImpl<AppRsWire> {
   dco_decode_box_autoadd_get_human_bitcoin_address_response(dynamic raw);
 
   @protected
+  int dco_decode_box_autoadd_i_32(dynamic raw);
+
+  @protected
   Invoice dco_decode_box_autoadd_invoice(dynamic raw);
 
   @protected
@@ -601,6 +604,9 @@ abstract class AppRsApiImplPlatform extends BaseApiImpl<AppRsWire> {
   @protected
   GetHumanBitcoinAddressResponse?
   dco_decode_opt_box_autoadd_get_human_bitcoin_address_response(dynamic raw);
+
+  @protected
+  int? dco_decode_opt_box_autoadd_i_32(dynamic raw);
 
   @protected
   Invoice? dco_decode_opt_box_autoadd_invoice(dynamic raw);
@@ -997,6 +1003,9 @@ abstract class AppRsApiImplPlatform extends BaseApiImpl<AppRsWire> {
   sse_decode_box_autoadd_get_human_bitcoin_address_response(
     SseDeserializer deserializer,
   );
+
+  @protected
+  int sse_decode_box_autoadd_i_32(SseDeserializer deserializer);
 
   @protected
   Invoice sse_decode_box_autoadd_invoice(SseDeserializer deserializer);
@@ -1478,6 +1487,9 @@ abstract class AppRsApiImplPlatform extends BaseApiImpl<AppRsWire> {
   );
 
   @protected
+  int? sse_decode_opt_box_autoadd_i_32(SseDeserializer deserializer);
+
+  @protected
   Invoice? sse_decode_opt_box_autoadd_invoice(SseDeserializer deserializer);
 
   @protected
@@ -1954,6 +1966,9 @@ abstract class AppRsApiImplPlatform extends BaseApiImpl<AppRsWire> {
     GetHumanBitcoinAddressResponse self,
     SseSerializer serializer,
   );
+
+  @protected
+  void sse_encode_box_autoadd_i_32(int self, SseSerializer serializer);
 
   @protected
   void sse_encode_box_autoadd_invoice(Invoice self, SseSerializer serializer);
@@ -2536,6 +2551,9 @@ abstract class AppRsApiImplPlatform extends BaseApiImpl<AppRsWire> {
     GetHumanBitcoinAddressResponse? self,
     SseSerializer serializer,
   );
+
+  @protected
+  void sse_encode_opt_box_autoadd_i_32(int? self, SseSerializer serializer);
 
   @protected
   void sse_encode_opt_box_autoadd_invoice(
