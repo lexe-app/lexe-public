@@ -242,6 +242,7 @@ class DecimalInputFormatter extends TextInputFormatter {
     // Calculate the new cursor position
     final int newCursorPosition = this._calculateCursorPosition(
       newValue.text,
+      cleaned,
       newText,
       newValue.selection.baseOffset,
       decimalSepPos,
@@ -312,55 +313,58 @@ class DecimalInputFormatter extends TextInputFormatter {
   /// - "12|34"  ---(delete)--> "12|4"
   /// - "1[23]4" --(type "5")-> "15|4"
   ///
-  /// Due to a no-leading-zeroes rule, the position is off if one is introduced:
-  /// - "|1234" --(type "0")--> "0|1234"  -(trimmed)-> "|1234"
-  /// - "0|.12" --(type "3")--> "03|.12"  -(trimmed)-> "3|.12"
-  /// - "|1234" -(paste "09")-> "09|1234" -(trimmed)-> "9|1234"
-  /// It suffices to offset cursor position if there is a new leading zero.
+  /// Due to how leading zeroes are formatted, the cursor position must shift if
+  /// one is trimmed or prepended before it:
+  /// - "|1234"  --(type "0")--> "0|1234"  --(trimmed)--> "|1234"
+  /// - "0|.12"  --(type "3")--> "03|.12"  --(trimmed)--> "3|.12"
+  /// - "|"      --(type "0")--> "0|"      ---(kept)----> "0|"
+  /// - "|5"     --(type ".")--> ".|5"     -(prepended)-> "0.|5"
+  /// - "1|,000" -(backspace)-> "|,000"    --(trimmed)--> "|0"
+  /// Hence we add/subtract to the cursor index on the difference.
   ///
-  /// We just maintain this position when adding/removing group separators.
+  /// Then, we maintain this position when adding/removing group separators.
   ///
   /// ## Algorithm:
   ///
-  /// 1. Count anchors before cursor (ignoring group separators and leading 0)
+  /// 1. Count anchors before cursor (ignoring group separators)
   ///    Example: "1,25|34" → 3 digits before
-  ///    Example: "01|2,534" → 1 digit before
+  ///    Example: "01|2,534" → 2 digits before
   ///
-  /// 2. Format the number: "012534" → "12,534"
+  /// 2. Shift by the leading zeros trimmed or prepended before the cursor
+  ///    Example: "01|2,534" (2 digits before) → 1 digit before
+  ///    Example: "|,000" (0 digits before) → 0 digits before
   ///
-  /// 3. Find where the same digit count occurs in formatted text
+  /// 3. Format the number: "012534" → "12,534"
+  ///
+  /// 4. Find where the same digit count occurs in formatted text
   ///    Example: 3 digits in "12,534" → "12,5|34"
   ///    Example: 1 digit in "12,534" → "1|2,534"
   ///
   /// Separators are treated as decoration that we skip when counting.
   int _calculateCursorPosition(
     String newText,
+    String cleanedText,
     String formattedText,
     int cursorPosition,
     int? decimalSepPos,
   ) {
-    // Count anchors before cursor in the unformatted text,
-    // ignoring leading zeroes.
+    // Count anchors before the cursor in the unformatted text.
     int anchorsBeforeCursor = 0;
-    bool seenNonZero = false;
     for (int i = 0; i < cursorPosition && i < newText.length; i++) {
-      if (this._isAnchor(newText.codeUnitAt(i))) {
-        if (seenNonZero) {
-          anchorsBeforeCursor++;
-        } else if (newText.codeUnitAt(i) != this.zeroCodeUnit ||
-            decimalSepPos == 1) {
-          // Skip leading zeros (the formatter trims them), except a lone "0"
-          // whole part before a decimal (decimalSepPos == 1), which is shown.
-          seenNonZero = true;
-          anchorsBeforeCursor++;
-        }
-      }
+      if (this._isAnchor(newText.codeUnitAt(i))) anchorsBeforeCursor++;
     }
 
-    // If ".123", an extra leading 0 gets added after formatting.
-    if (decimalSepPos == 0) {
-      anchorsBeforeCursor++;
+    // Adjust for reformatting of leading zeroes in the whole part.
+    final whole = cleanedText.substring(0, decimalSepPos ?? cleanedText.length);
+    int leadingZeroes = 0;
+    while (leadingZeroes < whole.length &&
+        whole.codeUnitAt(leadingZeroes) == this.zeroCodeUnit) {
+      leadingZeroes++;
     }
+    final zeroesBeforeCursor = min(leadingZeroes, anchorsBeforeCursor);
+    final keptZeroes = (leadingZeroes == whole.length) ? 1 : 0;
+    final keptBeforeCursor = (anchorsBeforeCursor > 0) ? keptZeroes : 0;
+    anchorsBeforeCursor += keptBeforeCursor - zeroesBeforeCursor;
 
     // Special case: cursor at beginning stays at beginning.
     // Without this block, the loop below never matches 0 (increments before

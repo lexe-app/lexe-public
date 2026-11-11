@@ -257,6 +257,39 @@ void main() {
           expect(result.selection.baseOffset, 1);
         });
 
+        test('typing "0" in empty field puts the cursor after it', () {
+          const oldValue = TextEditingValue(
+            text: '',
+            selection: TextSelection.collapsed(offset: 0),
+          );
+          const newValue = TextEditingValue(
+            text: '0',
+            selection: TextSelection.collapsed(offset: 1),
+          );
+
+          final result = formatter.formatEditUpdate(oldValue, newValue);
+
+          // A lone zero is kept, so the cursor stays after it: "0|".
+          expect(result.text, '0');
+          expect(result.selection.baseOffset, 1);
+        });
+
+        test('typing "0" after a lone "0" keeps one zero and the cursor', () {
+          const oldValue = TextEditingValue(
+            text: '0',
+            selection: TextSelection.collapsed(offset: 1),
+          );
+          const newValue = TextEditingValue(
+            text: '00',
+            selection: TextSelection.collapsed(offset: 2),
+          );
+
+          final result = formatter.formatEditUpdate(oldValue, newValue);
+
+          expect(result.text, '0');
+          expect(result.selection.baseOffset, 1);
+        });
+
         test('clearing all text returns empty', () {
           // Start with "1,234"
           const oldValue = TextEditingValue(
@@ -716,6 +749,36 @@ void main() {
         );
         final result = formatter.formatEditUpdate(oldValue, newValue);
         expect(result.text, '3.12');
+        expect(result.selection.baseOffset, 1);
+      });
+
+      test('typing "0" in an empty field puts the cursor after it', () {
+        const oldValue = TextEditingValue(
+          text: '',
+          selection: TextSelection.collapsed(offset: 0),
+        );
+        const newValue = TextEditingValue(
+          text: '0',
+          selection: TextSelection.collapsed(offset: 1),
+        );
+        final result = formatter.formatEditUpdate(oldValue, newValue);
+        expect(result.text, '0');
+        expect(result.selection.baseOffset, 1);
+      });
+
+      test('typing "0" after the "0" of "0.5" keeps one zero', () {
+        // "0|.5" -> "00|.5" -> "0|.5": the extra zero is trimmed, the kept one
+        // stays under the cursor.
+        const oldValue = TextEditingValue(
+          text: '0.5',
+          selection: TextSelection.collapsed(offset: 1),
+        );
+        const newValue = TextEditingValue(
+          text: '00.5',
+          selection: TextSelection.collapsed(offset: 2),
+        );
+        final result = formatter.formatEditUpdate(oldValue, newValue);
+        expect(result.text, '0.5');
         expect(result.selection.baseOffset, 1);
       });
 
