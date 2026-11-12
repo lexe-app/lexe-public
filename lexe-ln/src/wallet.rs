@@ -1437,6 +1437,8 @@ impl OnchainWallet {
         network: Network,
         client_pk: Option<ClientPk>,
     ) -> anyhow::Result<PaymentWithMetadata<OnchainSendV2>> {
+        let fee_limit = None;
+
         let (tx, onchain_fee) = {
             let mut locked_wallet = self.write();
 
@@ -1459,10 +1461,10 @@ impl OnchainWallet {
                 .finish()
                 .context("Failed to build onchain send tx")?;
 
-            // Extract fees
-            let bitcoin_fee = psbt.fee().context("Bad PSBT fee")?;
-            let fee = Amount::try_from_sats_u64(bitcoin_fee.to_sat())
-                .context("Bad fee amount")?;
+            // Extract fees. A tx over the limit is dropped, so free its
+            // change address.
+            let fee = Self::psbt_fee(&psbt, fee_limit)
+                .inspect_err(|_| locked_wallet.cancel_tx(&psbt.unsigned_tx))?;
 
             // Sign tx
             Self::default_sign_psbt(&locked_wallet, &mut psbt)
@@ -1540,6 +1542,7 @@ impl OnchainWallet {
             self.fee_estimates.conf_prio_to_feerate(normal_prio);
         let background_feerate =
             self.fee_estimates.conf_prio_to_feerate(background_prio);
+        let fee_limit = None;
 
         let mut locked_wallet = self.write();
 
@@ -1551,6 +1554,7 @@ impl OnchainWallet {
             &address,
             req.amount,
             normal_feerate,
+            fee_limit,
         )?;
         let background_fee = Self::pay_onchain_preflight_inner(
             locked_wallet.deref_mut(),
@@ -1558,15 +1562,18 @@ impl OnchainWallet {
             &address,
             req.amount,
             background_feerate,
+            fee_limit,
         )?;
 
-        // The high fee rate tx is allowed to fail with insufficient balance.
+        // The high fee rate tx is allowed to fail with insufficient balance
+        // or exceed the fee limit.
         let high_fee = Self::pay_onchain_preflight_inner(
             locked_wallet.deref_mut(),
             self.coin_selector,
             &address,
             req.amount,
             high_feerate,
+            fee_limit,
         )
         .ok();
 
@@ -1583,6 +1590,7 @@ impl OnchainWallet {
         address: &bitcoin::Address,
         amount: Amount,
         feerate: bitcoin::FeeRate,
+        fee_limit: Option<Amount>,
     ) -> anyhow::Result<FeeEstimate> {
         let mut tx_builder =
             Self::default_tx_builder(wallet, coin_selector, feerate);
@@ -1597,10 +1605,28 @@ impl OnchainWallet {
         // This currently does ~nothing as of 1.0.0-beta.5, but will eventually
         // free up any UTXOs that were "reserved" by the preflight tx.
         wallet.cancel_tx(&psbt.unsigned_tx);
-        let fee = psbt.fee().context("Bad PSBT fee")?;
-        let amount = Amount::try_from_sats_u64(fee.to_sat())
-            .context("Bad fee amount")?;
+        let amount = Self::psbt_fee(&psbt, fee_limit)?;
         Ok(FeeEstimate { amount })
+    }
+
+    /// The fee paid by `psbt`. Errors if it exceeds `fee_limit`.
+    fn psbt_fee(
+        psbt: &Psbt,
+        fee_limit: Option<Amount>,
+    ) -> anyhow::Result<Amount> {
+        let fee = psbt.fee().context("Bad PSBT fee")?;
+        let fee = Amount::try_from_sats_u64(fee.to_sat())
+            .context("Bad fee amount")?;
+
+        if let Some(fee_limit) = fee_limit {
+            ensure!(
+                fee <= fee_limit,
+                "On-chain fee ({fee} sats) exceeds `fee_limit` ({fee_limit} \
+                 sats)"
+            );
+        }
+
+        Ok(fee)
     }
 
     /// Get a [`TxBuilder`] which has some defaults prepopulated.
