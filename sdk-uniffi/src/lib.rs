@@ -961,6 +961,10 @@ impl AsyncLexeWallet {
     /// `metadata` is optional opaque JSON text to store with this payment,
     /// returned as-is in `Payment.metadata`. The receiver will not see it. If
     /// provided, it must be at most 4096 bytes.
+    /// `fee_limit_sats` is the most this payment may pay in total fees, as
+    /// reported in `Payment.fees_sats`. The payment fails if it can't be sent
+    /// within this limit. If `None`, Lightning payments limit routing fees to
+    /// 100 sats + 1% of the amount, and on-chain payments have no limit.
     ///
     /// Returns the resulting `Payment` once it reaches a terminal state
     /// (completed or failed). Exception: onchain sends return immediately with
@@ -971,6 +975,7 @@ impl AsyncLexeWallet {
         message = None,
         personal_note = None,
         metadata = None,
+        fee_limit_sats = None,
     ))]
     pub async fn pay(
         &self,
@@ -979,6 +984,7 @@ impl AsyncLexeWallet {
         message: Option<String>,
         personal_note: Option<String>,
         metadata: Option<String>,
+        fee_limit_sats: Option<u64>,
     ) -> Result<Payment, FfiError> {
         let amount = amount_sats
             .map(SdkAmount::try_from_sats_u64)
@@ -990,6 +996,10 @@ impl AsyncLexeWallet {
             .transpose()
             .context("Invalid metadata")?
             .flatten();
+        let fee_limit = fee_limit_sats
+            .map(SdkAmount::try_from_sats_u64)
+            .transpose()
+            .context("Invalid fee_limit")?;
 
         let req = SdkPayRequest {
             payable,
@@ -997,7 +1007,7 @@ impl AsyncLexeWallet {
             message,
             personal_note,
             metadata,
-            fee_limit: None,
+            fee_limit,
         };
         let resp = self.inner.pay(req).await?;
         Ok(Payment::from(resp))
@@ -1117,6 +1127,10 @@ impl AsyncLexeWallet {
     /// `metadata` is optional opaque JSON text to store with this payment,
     /// returned as-is in `Payment.metadata`. The receiver will not see it. If
     /// provided, it must be at most 4096 bytes.
+    /// `fee_limit_sats` is the most this payment may pay in total fees, as
+    /// reported in `Payment.fees_sats`. The payment fails if it can't be sent
+    /// within this limit. If `None`, routing fees are limited to 100 sats + 1%
+    /// of the amount.
     ///
     /// Returns the resulting `Payment` once it reaches a terminal state
     /// (completed or failed).
@@ -1131,6 +1145,7 @@ impl AsyncLexeWallet {
         partner_base_fee_sats = None,
         lud12_comment = None,
         metadata = None,
+        fee_limit_sats = None,
     ))]
     pub async fn pay_invoice(
         &self,
@@ -1142,6 +1157,7 @@ impl AsyncLexeWallet {
         partner_base_fee_sats: Option<u64>,
         lud12_comment: Option<String>,
         metadata: Option<String>,
+        fee_limit_sats: Option<u64>,
     ) -> Result<Payment, FfiError> {
         let invoice =
             SdkInvoice::from_str(&invoice).context("Invalid invoice")?;
@@ -1173,6 +1189,11 @@ impl AsyncLexeWallet {
             .context("Invalid metadata")?
             .flatten();
 
+        let fee_limit = fee_limit_sats
+            .map(SdkAmount::try_from_sats_u64)
+            .transpose()
+            .context("Invalid fee_limit")?;
+
         let req = SdkPayInvoiceRequest {
             invoice,
             fallback_amount,
@@ -1182,7 +1203,7 @@ impl AsyncLexeWallet {
             partner_prop_fee,
             partner_base_fee,
             metadata,
-            fee_limit: None,
+            fee_limit,
         };
         let resp = self.inner.pay_invoice(req).await?;
         Ok(Payment::from(resp))
@@ -1235,6 +1256,10 @@ impl AsyncLexeWallet {
     /// `metadata` is optional opaque JSON text to store with this payment,
     /// returned as-is in `Payment.metadata`. The receiver will not see it. If
     /// provided, it must be at most 4096 bytes.
+    /// `fee_limit_sats` is the most this payment may pay in total fees, as
+    /// reported in `Payment.fees_sats`. The payment fails if it can't be sent
+    /// within this limit. If `None`, routing fees are limited to 100 sats + 1%
+    /// of the amount.
     ///
     /// Returns the resulting `Payment` once it reaches a terminal state
     /// (completed or failed).
@@ -1252,6 +1277,7 @@ impl AsyncLexeWallet {
         personal_note = None,
         client_payment_id = None,
         metadata = None,
+        fee_limit_sats = None,
     ))]
     pub async fn pay_offer(
         &self,
@@ -1261,6 +1287,7 @@ impl AsyncLexeWallet {
         personal_note: Option<String>,
         client_payment_id: Option<Arc<ClientPaymentId>>,
         metadata: Option<String>,
+        fee_limit_sats: Option<u64>,
     ) -> Result<Payment, FfiError> {
         let offer = SdkOffer::from_str(&offer).context("Invalid offer")?;
         let amount = SdkAmount::try_from_sats_u64(amount_sats)
@@ -1275,6 +1302,11 @@ impl AsyncLexeWallet {
             .context("Invalid metadata")?
             .flatten();
 
+        let fee_limit = fee_limit_sats
+            .map(SdkAmount::try_from_sats_u64)
+            .transpose()
+            .context("Invalid fee_limit")?;
+
         let req = SdkPayOfferRequest {
             offer,
             amount,
@@ -1282,7 +1314,7 @@ impl AsyncLexeWallet {
             message,
             personal_note,
             metadata,
-            fee_limit: None,
+            fee_limit,
         };
         let resp = self.inner.pay_offer(req).await?;
         Ok(Payment::from(resp))
@@ -1356,6 +1388,9 @@ impl AsyncLexeWallet {
     /// `metadata` is optional opaque JSON text to store with this payment,
     /// returned as-is in `Payment.metadata`. The receiver will not see it. If
     /// provided, it must be at most 4096 bytes.
+    /// `fee_limit_sats` is the most this payment may pay in on-chain fees. The
+    /// send fails if the fee at the chosen `priority` exceeds this limit. If
+    /// `None`, there is no limit.
     ///
     /// Returns the resulting `Payment` without waiting for confirmations.
     /// On-chain sends finalize after 6 confirmations (~1 hour).
@@ -1373,6 +1408,7 @@ impl AsyncLexeWallet {
         client_payment_id = None,
         personal_note = None,
         metadata = None,
+        fee_limit_sats = None,
     ))]
     pub async fn pay_onchain(
         &self,
@@ -1382,6 +1418,7 @@ impl AsyncLexeWallet {
         client_payment_id: Option<Arc<ClientPaymentId>>,
         personal_note: Option<String>,
         metadata: Option<String>,
+        fee_limit_sats: Option<u64>,
     ) -> Result<Payment, FfiError> {
         let address =
             SdkAddress::from_str(&address).context("Invalid address")?;
@@ -1397,6 +1434,11 @@ impl AsyncLexeWallet {
             .context("Invalid metadata")?
             .flatten();
 
+        let fee_limit = fee_limit_sats
+            .map(SdkAmount::try_from_sats_u64)
+            .transpose()
+            .context("Invalid fee_limit")?;
+
         let req = SdkPayOnchainRequest {
             address,
             amount,
@@ -1404,7 +1446,7 @@ impl AsyncLexeWallet {
             client_payment_id,
             personal_note,
             metadata,
-            fee_limit: None,
+            fee_limit,
         };
         let resp = self.inner.pay_onchain(req).await?;
         Ok(Payment::from(resp))
@@ -1417,14 +1459,20 @@ impl AsyncLexeWallet {
     /// `amount_sats` is the amount to send in satoshis.
     /// `client_payment_id` is the ID the send will use, if known. A preflight
     /// for an ID that was already sent is rejected.
+    /// `fee_limit_sats` is the fee limit the send will use, if any. The
+    /// preflight fails if the normal or background fee exceeds it.
     ///
     /// Send via `pay_onchain` with the chosen priority.
-    #[uniffi::method(default(client_payment_id = None))]
+    #[uniffi::method(default(
+        client_payment_id = None,
+        fee_limit_sats = None,
+    ))]
     pub async fn pay_onchain_preflight(
         &self,
         address: String,
         amount_sats: u64,
         client_payment_id: Option<Arc<ClientPaymentId>>,
+        fee_limit_sats: Option<u64>,
     ) -> Result<PayOnchainPreflightResponse, FfiError> {
         let address =
             SdkAddress::from_str(&address).context("Invalid address")?;
@@ -1433,11 +1481,16 @@ impl AsyncLexeWallet {
 
         let client_payment_id = client_payment_id.map(|id| id.inner);
 
+        let fee_limit = fee_limit_sats
+            .map(SdkAmount::try_from_sats_u64)
+            .transpose()
+            .context("Invalid fee_limit")?;
+
         let req = SdkPayOnchainPreflightRequest {
             address,
             amount,
             client_payment_id,
-            fee_limit: None,
+            fee_limit,
         };
         let resp = self.inner.pay_onchain_preflight(req).await?;
         Ok(PayOnchainPreflightResponse::from(resp))
@@ -1467,6 +1520,10 @@ impl AsyncLexeWallet {
     /// `metadata` is optional opaque JSON text to store with this payment,
     /// returned as-is in `Payment.metadata`. The receiver will not see it. If
     /// provided, it must be at most 4096 bytes.
+    /// `fee_limit_sats` is the most this payment may pay in total fees, as
+    /// reported in `Payment.fees_sats`. The payment fails if it can't be sent
+    /// within this limit. If `None`, routing fees are limited to 100 sats + 1%
+    /// of the amount.
     ///
     /// Returns the resulting `Payment` once it reaches a terminal state
     /// (completed or failed).
@@ -1480,6 +1537,7 @@ impl AsyncLexeWallet {
         partner_prop_fee_ppm = None,
         partner_base_fee_sats = None,
         metadata = None,
+        fee_limit_sats = None,
     ))]
     pub async fn pay_lnurl(
         &self,
@@ -1491,6 +1549,7 @@ impl AsyncLexeWallet {
         partner_prop_fee_ppm: Option<i32>,
         partner_base_fee_sats: Option<u64>,
         metadata: Option<String>,
+        fee_limit_sats: Option<u64>,
     ) -> Result<Payment, FfiError> {
         let amount = SdkAmount::try_from_sats_u64(amount_sats)
             .context("Invalid amount")?;
@@ -1518,6 +1577,11 @@ impl AsyncLexeWallet {
             .context("Invalid metadata")?
             .flatten();
 
+        let fee_limit = fee_limit_sats
+            .map(SdkAmount::try_from_sats_u64)
+            .transpose()
+            .context("Invalid fee_limit")?;
+
         let req = SdkPayLnurlRequest {
             lnurl: Some(lnurl),
             pay_request: None,
@@ -1528,7 +1592,7 @@ impl AsyncLexeWallet {
             partner_prop_fee,
             partner_base_fee,
             metadata,
-            fee_limit: None,
+            fee_limit,
         };
         let resp = self.inner.pay_lnurl(req).await?;
         Ok(Payment::from(resp))
@@ -2420,6 +2484,10 @@ impl BlockingLexeWallet {
     /// `metadata` is optional opaque JSON text to store with this payment,
     /// returned as-is in `Payment.metadata`. The receiver will not see it. If
     /// provided, it must be at most 4096 bytes.
+    /// `fee_limit_sats` is the most this payment may pay in total fees, as
+    /// reported in `Payment.fees_sats`. The payment fails if it can't be sent
+    /// within this limit. If `None`, Lightning payments limit routing fees to
+    /// 100 sats + 1% of the amount, and on-chain payments have no limit.
     ///
     /// Returns the resulting `Payment` once it reaches a terminal state
     /// (completed or failed). Exception: onchain sends return immediately with
@@ -2430,6 +2498,7 @@ impl BlockingLexeWallet {
         message = None,
         personal_note = None,
         metadata = None,
+        fee_limit_sats = None,
     ))]
     pub fn pay(
         &self,
@@ -2438,6 +2507,7 @@ impl BlockingLexeWallet {
         message: Option<String>,
         personal_note: Option<String>,
         metadata: Option<String>,
+        fee_limit_sats: Option<u64>,
     ) -> Result<Payment, FfiError> {
         let amount = amount_sats
             .map(SdkAmount::try_from_sats_u64)
@@ -2449,6 +2519,10 @@ impl BlockingLexeWallet {
             .transpose()
             .context("Invalid metadata")?
             .flatten();
+        let fee_limit = fee_limit_sats
+            .map(SdkAmount::try_from_sats_u64)
+            .transpose()
+            .context("Invalid fee_limit")?;
 
         let req = SdkPayRequest {
             payable,
@@ -2456,7 +2530,7 @@ impl BlockingLexeWallet {
             message,
             personal_note,
             metadata,
-            fee_limit: None,
+            fee_limit,
         };
         let resp = self.inner.pay(req)?;
         Ok(Payment::from(resp))
@@ -2576,6 +2650,10 @@ impl BlockingLexeWallet {
     /// `metadata` is optional opaque JSON text to store with this payment,
     /// returned as-is in `Payment.metadata`. The receiver will not see it. If
     /// provided, it must be at most 4096 bytes.
+    /// `fee_limit_sats` is the most this payment may pay in total fees, as
+    /// reported in `Payment.fees_sats`. The payment fails if it can't be sent
+    /// within this limit. If `None`, routing fees are limited to 100 sats + 1%
+    /// of the amount.
     ///
     /// Returns the resulting `Payment` once it reaches a terminal state
     /// (completed or failed).
@@ -2590,6 +2668,7 @@ impl BlockingLexeWallet {
         partner_base_fee_sats = None,
         lud12_comment = None,
         metadata = None,
+        fee_limit_sats = None,
     ))]
     pub fn pay_invoice(
         &self,
@@ -2601,6 +2680,7 @@ impl BlockingLexeWallet {
         partner_base_fee_sats: Option<u64>,
         lud12_comment: Option<String>,
         metadata: Option<String>,
+        fee_limit_sats: Option<u64>,
     ) -> Result<Payment, FfiError> {
         let invoice =
             SdkInvoice::from_str(&invoice).context("Invalid invoice")?;
@@ -2632,6 +2712,11 @@ impl BlockingLexeWallet {
             .context("Invalid metadata")?
             .flatten();
 
+        let fee_limit = fee_limit_sats
+            .map(SdkAmount::try_from_sats_u64)
+            .transpose()
+            .context("Invalid fee_limit")?;
+
         let req = SdkPayInvoiceRequest {
             invoice,
             fallback_amount,
@@ -2641,7 +2726,7 @@ impl BlockingLexeWallet {
             partner_prop_fee,
             partner_base_fee,
             metadata,
-            fee_limit: None,
+            fee_limit,
         };
         let resp = self.inner.pay_invoice(req)?;
         Ok(Payment::from(resp))
@@ -2694,6 +2779,10 @@ impl BlockingLexeWallet {
     /// `metadata` is optional opaque JSON text to store with this payment,
     /// returned as-is in `Payment.metadata`. The receiver will not see it. If
     /// provided, it must be at most 4096 bytes.
+    /// `fee_limit_sats` is the most this payment may pay in total fees, as
+    /// reported in `Payment.fees_sats`. The payment fails if it can't be sent
+    /// within this limit. If `None`, routing fees are limited to 100 sats + 1%
+    /// of the amount.
     ///
     /// Returns the resulting `Payment` once it reaches a terminal state
     /// (completed or failed).
@@ -2705,6 +2794,7 @@ impl BlockingLexeWallet {
         personal_note = None,
         client_payment_id = None,
         metadata = None,
+        fee_limit_sats = None,
     ))]
     pub fn pay_offer(
         &self,
@@ -2714,6 +2804,7 @@ impl BlockingLexeWallet {
         personal_note: Option<String>,
         client_payment_id: Option<Arc<ClientPaymentId>>,
         metadata: Option<String>,
+        fee_limit_sats: Option<u64>,
     ) -> Result<Payment, FfiError> {
         let offer = SdkOffer::from_str(&offer).context("Invalid offer")?;
         let amount = SdkAmount::try_from_sats_u64(amount_sats)
@@ -2728,6 +2819,11 @@ impl BlockingLexeWallet {
             .context("Invalid metadata")?
             .flatten();
 
+        let fee_limit = fee_limit_sats
+            .map(SdkAmount::try_from_sats_u64)
+            .transpose()
+            .context("Invalid fee_limit")?;
+
         let req = SdkPayOfferRequest {
             offer,
             amount,
@@ -2735,7 +2831,7 @@ impl BlockingLexeWallet {
             message,
             personal_note,
             metadata,
-            fee_limit: None,
+            fee_limit,
         };
         let resp = self.inner.pay_offer(req)?;
         Ok(Payment::from(resp))
@@ -2809,6 +2905,9 @@ impl BlockingLexeWallet {
     /// `metadata` is optional opaque JSON text to store with this payment,
     /// returned as-is in `Payment.metadata`. The receiver will not see it. If
     /// provided, it must be at most 4096 bytes.
+    /// `fee_limit_sats` is the most this payment may pay in on-chain fees. The
+    /// send fails if the fee at the chosen `priority` exceeds this limit. If
+    /// `None`, there is no limit.
     ///
     /// Returns the resulting `Payment` without waiting for confirmations.
     /// On-chain sends finalize after 6 confirmations (~1 hour).
@@ -2826,6 +2925,7 @@ impl BlockingLexeWallet {
         client_payment_id = None,
         personal_note = None,
         metadata = None,
+        fee_limit_sats = None,
     ))]
     pub fn pay_onchain(
         &self,
@@ -2835,6 +2935,7 @@ impl BlockingLexeWallet {
         client_payment_id: Option<Arc<ClientPaymentId>>,
         personal_note: Option<String>,
         metadata: Option<String>,
+        fee_limit_sats: Option<u64>,
     ) -> Result<Payment, FfiError> {
         let address =
             SdkAddress::from_str(&address).context("Invalid address")?;
@@ -2850,6 +2951,11 @@ impl BlockingLexeWallet {
             .context("Invalid metadata")?
             .flatten();
 
+        let fee_limit = fee_limit_sats
+            .map(SdkAmount::try_from_sats_u64)
+            .transpose()
+            .context("Invalid fee_limit")?;
+
         let req = SdkPayOnchainRequest {
             address,
             amount,
@@ -2857,7 +2963,7 @@ impl BlockingLexeWallet {
             client_payment_id,
             personal_note,
             metadata,
-            fee_limit: None,
+            fee_limit,
         };
         let resp = self.inner.pay_onchain(req)?;
         Ok(Payment::from(resp))
@@ -2870,14 +2976,20 @@ impl BlockingLexeWallet {
     /// `amount_sats` is the amount to send in satoshis.
     /// `client_payment_id` is the ID the send will use, if known. A preflight
     /// for an ID that was already sent is rejected.
+    /// `fee_limit_sats` is the fee limit the send will use, if any. The
+    /// preflight fails if the normal or background fee exceeds it.
     ///
     /// Send via `pay_onchain` with the chosen priority.
-    #[uniffi::method(default(client_payment_id = None))]
+    #[uniffi::method(default(
+        client_payment_id = None,
+        fee_limit_sats = None,
+    ))]
     pub fn pay_onchain_preflight(
         &self,
         address: String,
         amount_sats: u64,
         client_payment_id: Option<Arc<ClientPaymentId>>,
+        fee_limit_sats: Option<u64>,
     ) -> Result<PayOnchainPreflightResponse, FfiError> {
         let address =
             SdkAddress::from_str(&address).context("Invalid address")?;
@@ -2886,11 +2998,16 @@ impl BlockingLexeWallet {
 
         let client_payment_id = client_payment_id.map(|id| id.inner);
 
+        let fee_limit = fee_limit_sats
+            .map(SdkAmount::try_from_sats_u64)
+            .transpose()
+            .context("Invalid fee_limit")?;
+
         let req = SdkPayOnchainPreflightRequest {
             address,
             amount,
             client_payment_id,
-            fee_limit: None,
+            fee_limit,
         };
         let resp = self.inner.pay_onchain_preflight(req)?;
         Ok(PayOnchainPreflightResponse::from(resp))
@@ -2920,6 +3037,10 @@ impl BlockingLexeWallet {
     /// `metadata` is optional opaque JSON text to store with this payment,
     /// returned as-is in `Payment.metadata`. The receiver will not see it. If
     /// provided, it must be at most 4096 bytes.
+    /// `fee_limit_sats` is the most this payment may pay in total fees, as
+    /// reported in `Payment.fees_sats`. The payment fails if it can't be sent
+    /// within this limit. If `None`, routing fees are limited to 100 sats + 1%
+    /// of the amount.
     ///
     /// Returns the resulting `Payment` once it reaches a terminal state
     /// (completed or failed).
@@ -2933,6 +3054,7 @@ impl BlockingLexeWallet {
         partner_prop_fee_ppm = None,
         partner_base_fee_sats = None,
         metadata = None,
+        fee_limit_sats = None,
     ))]
     pub fn pay_lnurl(
         &self,
@@ -2944,6 +3066,7 @@ impl BlockingLexeWallet {
         partner_prop_fee_ppm: Option<i32>,
         partner_base_fee_sats: Option<u64>,
         metadata: Option<String>,
+        fee_limit_sats: Option<u64>,
     ) -> Result<Payment, FfiError> {
         let amount = SdkAmount::try_from_sats_u64(amount_sats)
             .context("Invalid amount")?;
@@ -2971,6 +3094,11 @@ impl BlockingLexeWallet {
             .context("Invalid metadata")?
             .flatten();
 
+        let fee_limit = fee_limit_sats
+            .map(SdkAmount::try_from_sats_u64)
+            .transpose()
+            .context("Invalid fee_limit")?;
+
         let req = SdkPayLnurlRequest {
             lnurl: Some(lnurl),
             pay_request: None,
@@ -2981,7 +3109,7 @@ impl BlockingLexeWallet {
             partner_prop_fee,
             partner_base_fee,
             metadata,
-            fee_limit: None,
+            fee_limit,
         };
         let resp = self.inner.pay_lnurl(req)?;
         Ok(Payment::from(resp))
@@ -4662,7 +4790,7 @@ impl From<SdkGetNextUnusedAddressResponse> for GetNextUnusedAddressResponse {
 #[derive(Clone, uniffi::Record)]
 pub struct PayOnchainPreflightResponse {
     /// The fee at `"high"` priority, in satoshis. `None` if the wallet cannot
-    /// afford it.
+    /// afford it, or if it exceeds the request's `fee_limit_sats`.
     pub high_fees_sats: Option<u64>,
     /// The fee at `"normal"` priority, in satoshis.
     pub normal_fees_sats: u64,

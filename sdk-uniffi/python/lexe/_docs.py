@@ -756,6 +756,10 @@ Args:
     metadata: Optional opaque JSON text to store with this payment, returned
         as-is in ``Payment.metadata``. The receiver will not see it. If
         provided, it must be at most 4096 bytes.
+    fee_limit_sats: The most this payment may pay in total fees, as reported
+        in ``Payment.fees_sats``. The payment fails if it can't be sent within
+        this limit. If ``None``, Lightning payments limit routing fees to
+        100 sats + 1% of the amount, and on-chain payments have no limit.
 
 Returns:
     The resulting :class:`Payment`, returned once it reaches a terminal state
@@ -838,6 +842,10 @@ Args:
     metadata: Optional opaque JSON text to store with this payment, returned
         as-is in ``Payment.metadata``. The receiver will not see it. If
         provided, it must be at most 4096 bytes.
+    fee_limit_sats: The most this payment may pay in total fees, as reported
+        in ``Payment.fees_sats``. The payment fails if it can't be sent within
+        this limit. If ``None``, routing fees are limited to 100 sats + 1% of
+        the amount.
 
 Returns:
     The resulting :class:`Payment`, returned once it reaches a terminal
@@ -900,6 +908,10 @@ Args:
     metadata: Optional opaque JSON text to store with this payment, returned
         as-is in ``Payment.metadata``. The receiver will not see it. If
         provided, it must be at most 4096 bytes.
+    fee_limit_sats: The most this payment may pay in total fees, as reported
+        in ``Payment.fees_sats``. The payment fails if it can't be sent within
+        this limit. If ``None``, routing fees are limited to 100 sats + 1% of
+        the amount.
 
 Returns:
     The resulting :class:`Payment`, returned once it reaches a terminal
@@ -1007,6 +1019,9 @@ Args:
     metadata: Optional opaque JSON text to store with this payment, returned
         as-is in ``Payment.metadata``. The receiver will not see it. If
         provided, it must be at most 4096 bytes.
+    fee_limit_sats: The most this payment may pay in on-chain fees. The send
+        fails if the fee at the chosen ``priority`` exceeds this limit. If
+        ``None``, there is no limit.
 
 Returns:
     The resulting :class:`Payment`, returned without waiting for confirmations.
@@ -1036,6 +1051,8 @@ Args:
     amount_sats: Amount to send in satoshis.
     client_payment_id: The :class:`ClientPaymentId` the send will use, if
         known. A preflight for an ID that was already sent is rejected.
+    fee_limit_sats: The fee limit the send will use, if any. The preflight
+        fails if the normal or background fee exceeds it.
 
 Returns:
     A :class:`PayOnchainPreflightResponse` with the fee at each priority.
@@ -1079,6 +1096,10 @@ Args:
     metadata: Optional opaque JSON text to store with this payment, returned
         as-is in ``Payment.metadata``. The receiver will not see it. If
         provided, it must be at most 4096 bytes.
+    fee_limit_sats: The most this payment may pay in total fees, as reported
+        in ``Payment.fees_sats``. The payment fails if it can't be sent within
+        this limit. If ``None``, routing fees are limited to 100 sats + 1% of
+        the amount.
 
 Returns:
     The resulting :class:`Payment`, returned once it reaches a terminal
@@ -1975,6 +1996,10 @@ Args:
     metadata: Optional opaque JSON text to store with this payment, returned
         as-is in ``Payment.metadata``. The receiver will not see it. If
         provided, it must be at most 4096 bytes.
+    fee_limit_sats: The most this payment may pay in total fees, as reported
+        in ``Payment.fees_sats``. The payment fails if it can't be sent within
+        this limit. If ``None``, Lightning payments limit routing fees to
+        100 sats + 1% of the amount, and on-chain payments have no limit.
 
 Returns:
     The resulting :class:`Payment`, returned once it reaches a terminal state
@@ -2057,6 +2082,10 @@ Args:
     metadata: Optional opaque JSON text to store with this payment, returned
         as-is in ``Payment.metadata``. The receiver will not see it. If
         provided, it must be at most 4096 bytes.
+    fee_limit_sats: The most this payment may pay in total fees, as reported
+        in ``Payment.fees_sats``. The payment fails if it can't be sent within
+        this limit. If ``None``, routing fees are limited to 100 sats + 1% of
+        the amount.
 
 Returns:
     The resulting :class:`Payment`, returned once it reaches a terminal
@@ -2119,6 +2148,10 @@ Args:
     metadata: Optional opaque JSON text to store with this payment, returned
         as-is in ``Payment.metadata``. The receiver will not see it. If
         provided, it must be at most 4096 bytes.
+    fee_limit_sats: The most this payment may pay in total fees, as reported
+        in ``Payment.fees_sats``. The payment fails if it can't be sent within
+        this limit. If ``None``, routing fees are limited to 100 sats + 1% of
+        the amount.
 
 Returns:
     The resulting :class:`Payment`, returned once it reaches a terminal
@@ -2226,6 +2259,9 @@ Args:
     metadata: Optional opaque JSON text to store with this payment, returned
         as-is in ``Payment.metadata``. The receiver will not see it. If
         provided, it must be at most 4096 bytes.
+    fee_limit_sats: The most this payment may pay in on-chain fees. The send
+        fails if the fee at the chosen ``priority`` exceeds this limit. If
+        ``None``, there is no limit.
 
 Returns:
     The resulting :class:`Payment`, returned without waiting for confirmations.
@@ -2255,6 +2291,8 @@ Args:
     amount_sats: Amount to send in satoshis.
     client_payment_id: The :class:`ClientPaymentId` the send will use, if
         known. A preflight for an ID that was already sent is rejected.
+    fee_limit_sats: The fee limit the send will use, if any. The preflight
+        fails if the normal or background fee exceeds it.
 
 Returns:
     A :class:`PayOnchainPreflightResponse` with the fee at each priority.
@@ -2298,6 +2336,10 @@ Args:
     metadata: Optional opaque JSON text to store with this payment, returned
         as-is in ``Payment.metadata``. The receiver will not see it. If
         provided, it must be at most 4096 bytes.
+    fee_limit_sats: The most this payment may pay in total fees, as reported
+        in ``Payment.fees_sats``. The payment fails if it can't be sent within
+        this limit. If ``None``, routing fees are limited to 100 sats + 1% of
+        the amount.
 
 Returns:
     The resulting :class:`Payment`, returned once it reaches a terminal
@@ -3384,7 +3426,8 @@ The response to a ``pay_onchain_preflight`` request.
 
 Attributes:
     high_fees_sats: The fee at ``"high"`` priority, in satoshis. ``None`` if
-        the wallet cannot afford it.
+        the wallet cannot afford it, or if it exceeds the request's
+        ``fee_limit_sats``.
     normal_fees_sats: The fee at ``"normal"`` priority, in satoshis.
     background_fees_sats: The fee at ``"background"`` priority, in satoshis.
 """
