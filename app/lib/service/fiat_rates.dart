@@ -1,13 +1,7 @@
 import 'dart:async' show Timer, unawaited;
 
 import 'package:app_rs_dart/ffi/api.dart'
-    show
-        FiatCurrency,
-        FiatRate,
-        FiatRates,
-        UserSettings,
-        regionFiatCurrency,
-        supportedFiatCurrencies;
+    show FiatRate, FiatRates, UserSettings, regionFiatCurrency;
 import 'package:app_rs_dart/ffi/api.ext.dart' show FiatRatesExt;
 import 'package:app_rs_dart/ffi/app.dart' show AppHandle;
 import 'package:flutter/foundation.dart';
@@ -61,15 +55,6 @@ class FiatRateService {
 
   final AlwaysValueNotifier<FiatRates?> fiatRates = AlwaysValueNotifier(null);
   final ValueNotifier<FiatRate?> fiatRate = ValueNotifier(null);
-
-  /// The [_fiatCurrencies] we have a rate for, or `null` until the first fetch.
-  List<FiatCurrency>? get supportedFiatCurrencies {
-    final fiatRates = this.fiatRates.value;
-    if (fiatRates == null) return null;
-    return _fiatCurrencies
-        .where((currency) => fiatRates.findByFiat(currency.code) != null)
-        .toList();
-  }
 
   Future<void> fetch() async {
     assert(!this.isDisposed);
@@ -132,6 +117,3 @@ Future<Result<FiatRates, void>?> _fetchWithRetries({
 
 Future<Result<FiatRates, FfiError>> _fetch(AppHandle app) async =>
     Result.tryFfiAsync(app.fiatRates);
-
-/// The fiat currencies Lexe supports.
-final List<FiatCurrency> _fiatCurrencies = supportedFiatCurrencies();

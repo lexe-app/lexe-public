@@ -1,4 +1,5 @@
 import 'package:app_rs_dart/ffi/api.dart' show UserSettings;
+import 'package:app_rs_dart/ffi/api.ext.dart' show FiatRatesExt;
 import 'package:flutter/material.dart';
 import 'package:lexeapp/components.dart'
     show
@@ -126,7 +127,7 @@ class _FiatCurrencySettingState extends State<_FiatCurrencySetting> {
         this.errorMessage,
       ]),
       builder: (context, child) => FiatCurrencyPicker(
-        currencies: fiatRateService.supportedFiatCurrencies,
+        currencies: fiatRateService.fiatRates.value?.currencies(),
         selected:
             userSettingsService.preferredFiatCurrency.value ??
             UserSettings.defaultFiatCurrency(),
