@@ -191,6 +191,14 @@ String formatFiat(double amountFiat, String fiatName, {String? locale}) {
   return currencyFormatter.format(amountFiat);
 }
 
+/// The locale's symbol for [fiatName], e.g. "$" for USD or "€" for EUR.
+String fiatSymbol(String fiatName) =>
+    NumberFormat.simpleCurrency(name: fiatName).currencySymbol;
+
+/// The decimal places [fiatName] is quoted in: 2 for USD, 0 for JPY.
+int fiatDecimalDigits(String fiatName) =>
+    NumberFormat.simpleCurrency(name: fiatName).decimalDigits ?? 2;
+
 /// Format a fiat currency amount, but return the whole and fractional values
 /// separately.
 ///

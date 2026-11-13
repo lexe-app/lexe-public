@@ -959,6 +959,9 @@ final class LxIcons {
   /// Open/close channel (left/right arrows)
   static const IconData openCloseChannel = Symbols.sync_alt_rounded;
 
+  /// Swap currency (left/right arrows; rotate a quarter turn for up/down)
+  static const IconData swapCurrency = Symbols.sync_alt_rounded;
+
   /// Open channel (up arrow)
   static const IconData openChannel = Symbols.arrow_upward_rounded;
 

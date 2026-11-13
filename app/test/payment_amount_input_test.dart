@@ -5,6 +5,7 @@ import 'package:intl/intl.dart' show Intl;
 import 'package:lexeapp/components/payment_amount_input.dart'
     show PaymentAmountInput, PaymentAmountInputState;
 import 'package:lexeapp/result.dart' show Ok, Result;
+import 'package:lexeapp/style.dart' show LxIcons;
 
 const usd = FiatRate(fiat: "USD", rate: 50000);
 
@@ -208,6 +209,7 @@ void main() {
       await type(tester, '2000');
 
       expect(find.textContaining("\$"), findsNothing);
+      expect(find.byIcon(LxIcons.swapCurrency), findsNothing);
     });
 
     testWidgets('converts the typed amount', (tester) async {
@@ -222,6 +224,140 @@ void main() {
       await type(tester, '');
 
       expect(find.text("\$0.00"), findsOneWidget);
+    });
+  });
+
+  group('switches the field to fiat', () {
+    testWidgets('the field takes fiat and msat follows', (tester) async {
+      final key = await pumpAmountInput(tester, fiatRate: usd);
+      await type(tester, '2000');
+
+      // Trailing decimal zeros are trimmed, like the BTC field does for msat.
+      await toggleInputCurrency(tester);
+      expect(fieldText(tester), "1");
+      expect(key.currentState!.msat.value, 2000000);
+      expect(find.text("₿2,000"), findsOneWidget);
+
+      await type(tester, '2.50');
+      expect(key.currentState!.msat.value, 5000000);
+      expect(find.text("₿5,000"), findsOneWidget);
+
+      await toggleInputCurrency(tester);
+      expect(fieldText(tester), "5,000");
+      expect(find.text("\$2.50"), findsOneWidget);
+    });
+
+    testWidgets('switching never changes the amount', (tester) async {
+      // ₿2,000 is $1.3417, shown as "1.34", which reads back as ₿1,997.
+      final key = await pumpAmountInput(
+        tester,
+        fiatRate: const FiatRate(fiat: "USD", rate: 67086.57),
+        initialMsatValue: 2000000,
+      );
+
+      await toggleInputCurrency(tester);
+      expect(fieldText(tester), "1.34");
+      expect(key.currentState!.msat.value, 2000000);
+
+      await toggleInputCurrency(tester);
+      expect(fieldText(tester), "2,000");
+      expect(key.currentState!.msat.value, 2000000);
+    });
+
+    testWidgets('validate checks the amount, not the fiat text', (
+      tester,
+    ) async {
+      // ₿2,000 shows as "1.34" in fiat, which would read back as ₿1,997.
+      int? validateMsatAmount;
+      final key = await pumpAmountInput(
+        tester,
+        fiatRate: const FiatRate(fiat: "USD", rate: 67086.57),
+        initialMsatValue: 2000000,
+        validate: ({required int msat}) {
+          validateMsatAmount = msat;
+          return const Ok(());
+        },
+      );
+      await toggleInputCurrency(tester);
+
+      expect(key.currentState!.validate(), isTrue);
+      expect(validateMsatAmount, 2000000);
+    });
+
+    testWidgets('typed fiat rounds to whole sats', (tester) async {
+      final key = await pumpAmountInput(
+        tester,
+        fiatRate: const FiatRate(fiat: "USD", rate: 30000),
+      );
+      await toggleInputCurrency(tester);
+
+      // $0.01 is 33.33 sats.
+      await type(tester, '0.01');
+      expect(key.currentState!.msat.value, 33000);
+    });
+
+    testWidgets('typed fiat rounds to msat in decimal mode', (tester) async {
+      final key = await pumpAmountInput(
+        tester,
+        decimal: true,
+        fiatRate: const FiatRate(fiat: "USD", rate: 30000),
+      );
+      await toggleInputCurrency(tester);
+
+      await type(tester, '0.01');
+      expect(key.currentState!.msat.value, 33333);
+    });
+
+    testWidgets("the field follows the currency's decimal places", (
+      tester,
+    ) async {
+      final key = await pumpAmountInput(
+        tester,
+        fiatRate: const FiatRate(fiat: "JPY", rate: 7000000),
+      );
+      await toggleInputCurrency(tester);
+
+      // JPY has no decimals, so the separator is rejected. ¥1 is 14.29 sats.
+      await type(tester, '1');
+      await type(tester, '1.5');
+      expect(fieldText(tester), "1");
+      expect(key.currentState!.msat.value, 14000);
+    });
+
+    testWidgets('validate and onMsatAmountChanged get the converted msat', (
+      tester,
+    ) async {
+      int? validateMsatAmount;
+      int? reportedMsat;
+      final key = await pumpAmountInput(
+        tester,
+        fiatRate: usd,
+        onMsatAmountChanged: (msat) => reportedMsat = msat,
+        validate: ({required int msat}) {
+          validateMsatAmount = msat;
+          return const Ok(());
+        },
+      );
+      await toggleInputCurrency(tester);
+
+      await type(tester, '2.50');
+      expect(reportedMsat, 5000000);
+      expect(key.currentState!.validate(), isTrue);
+      expect(validateMsatAmount, 5000000);
+    });
+
+    testWidgets('fiat that rounds to zero sats is rejected', (tester) async {
+      // $0.01 is 0.02 sats.
+      final key = await pumpAmountInput(
+        tester,
+        allowZero: false,
+        fiatRate: const FiatRate(fiat: "USD", rate: 50000000),
+      );
+      await toggleInputCurrency(tester);
+
+      await type(tester, '0.01');
+      expect(key.currentState!.msat.value, 0);
+      expect(key.currentState!.validate(), isFalse);
     });
   });
 }
@@ -264,5 +400,11 @@ String fieldText(WidgetTester tester) =>
 /// Replace the field's contents, as a paste would.
 Future<void> type(WidgetTester tester, String text) async {
   await tester.enterText(find.byType(TextField), text);
+  await tester.pump();
+}
+
+/// Tap the other-currency line, switching the field's currency.
+Future<void> toggleInputCurrency(WidgetTester tester) async {
+  await tester.tap(find.byIcon(LxIcons.swapCurrency));
   await tester.pump();
 }

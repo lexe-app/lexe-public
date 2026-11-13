@@ -8,15 +8,12 @@ import 'package:lexeapp/components.dart' show baseInputDecoration;
 import 'package:lexeapp/currency_format.dart' as currency_format;
 import 'package:lexeapp/input_formatter.dart' show DecimalInputFormatter;
 import 'package:lexeapp/prelude.dart';
-import 'package:lexeapp/style.dart' show Fonts, LxColors, Space;
-
-/// A sat is 1000 msat, so an msat amount is sats with 3 decimal places.
-const int _msatDecimalPlaces = 3;
+import 'package:lexeapp/style.dart' show Fonts, LxColors, LxIcons, Space;
 
 /// A large, auto-formatting payment amount input.
 ///
 /// The amount is BTC-denominated, but given a [fiatRate] it is also shown in
-/// fiat.
+/// fiat, and the user can switch the field to type in fiat instead.
 ///
 /// Read the entered amount (in msat) via a [GlobalKey]: pass a
 /// `GlobalKey<PaymentAmountInputState>` as [key], then read the live
@@ -41,7 +38,8 @@ class PaymentAmountInput extends StatefulWidget {
   /// If true, `.validate()` will allow a zero field value (`0`).
   final bool allowZero;
 
-  /// The fiat rate the amount is converted with, or `null` for BTC only.
+  /// The rate of the fiat currency offered alongside BTC, or `null` for BTC
+  /// only.
   final FiatRate? fiatRate;
 
   /// Additional validation to perform on the value. We already validate that
@@ -72,30 +70,30 @@ class PaymentAmountInput extends StatefulWidget {
 class PaymentAmountInputState extends State<PaymentAmountInput> {
   final GlobalKey<FormFieldState<String>> _fieldKey = GlobalKey();
 
-  // Use whole sats, unless [PaymentAmountInput.decimal] is true.
-  late final DecimalInputFormatter _formatter = DecimalInputFormatter(
-    maxDecimalPlaces: this.widget.decimal ? _msatDecimalPlaces : 0,
-  );
+  /// BTC as an input currency, which the field starts in.
+  late final _Btc _btc = _Btc(decimal: this.widget.decimal);
 
-  /// The [PaymentAmountInput.initialMsatValue] rendered by the field.
-  // Truncates in non-decimal mode.
-  late final String _initialText = this._formatter.formatInt(
+  /// The fiat currency shown alongside BTC, or `null` without a rate.
+  late final _Fiat? _fiat = switch (this.widget.fiatRate) {
+    null => null,
+    final rate => _Fiat(rate, decimal: this.widget.decimal),
+  };
+
+  /// The currency the field is denominated in.
+  late _InputCurrency _inputCurrency = this._btc;
+
+  /// The field's text. Written by the user, or by [_toggleInputCurrency].
+  late final TextEditingController _controller = TextEditingController(
     // Prefill with 0 for style; doesn't affect input UX.
-    this.widget.initialMsatValue ?? 0,
-    numDecimalPlaces: _msatDecimalPlaces,
+    text: this._btc.format(this.widget.initialMsatValue ?? 0),
   );
 
   /// The entered amount in msat, or `null` when the field is empty or invalid.
   late final ValueNotifier<int?> _msat = ValueNotifier(
-    // Seed by reading [_initialText] back, to ensure agreement
-    this._formatter
-        .tryParse(this._initialText, numDecimalPlaces: _msatDecimalPlaces)
-        .ok,
+    // Seed by reading the initial text back, to ensure agreement
+    this._btc.parseIntoMsat(this._controller.text),
   );
   ValueListenable<int?> get msat => this._msat;
-
-  /// The rate for the conversion shown alongside BTC, or `null` without one.
-  late final FiatRate? _fiatRate = this.widget.fiatRate;
 
   final ValueNotifier<String?> _errorText = ValueNotifier(null);
 
@@ -103,13 +101,31 @@ class PaymentAmountInputState extends State<PaymentAmountInput> {
   /// entered amount is valid.
   bool validate() => this._fieldKey.currentState?.validate() ?? false;
 
+  /// Switch the field between BTC and [_fiat]. Only the text changes, not the
+  /// amount, so switching back and forth never rounds it.
+  void _toggleInputCurrency() {
+    final fiat = this._fiat;
+    if (fiat == null) return;
+    final newInputCurrency = switch (this._inputCurrency) {
+      _Btc() => fiat,
+      _Fiat() => this._btc,
+    };
+    final msat = this._msat.value;
+    final text = (msat == null) ? "" : newInputCurrency.format(msat);
+    this.setState(() {
+      this._inputCurrency = newInputCurrency;
+      this._controller.value = TextEditingValue(
+        text: text,
+        selection: TextSelection.collapsed(offset: text.length),
+      );
+    });
+  }
+
   // Parse the input field [text] into msat, store it in [_msat], and notify
   // [PaymentAmountInput.onMsatAmountChanged] (this is the text field's
   // `onChanged` hook).
   void _inputValueToMsat(String text) {
-    final msat = this._formatter
-        .tryParse(text, numDecimalPlaces: _msatDecimalPlaces)
-        .ok;
+    final msat = this._inputCurrency.parseIntoMsat(text);
     this._msat.value = msat;
     this.widget.onMsatAmountChanged?.call(msat);
   }
@@ -129,15 +145,11 @@ class PaymentAmountInputState extends State<PaymentAmountInput> {
       }
     }
 
-    final int msat;
-    switch (this._formatter.tryParse(
-      maybeAmountStr,
-      numDecimalPlaces: _msatDecimalPlaces,
-    )) {
-      case Ok(:final ok):
-        msat = ok;
-      case Err():
-        return const Err("Amount must be a number.");
+    // Check the amount itself, not the text: in fiat mode the text is a
+    // rounded rendering of it.
+    final msat = this._msat.value;
+    if (msat == null) {
+      return const Err("Amount must be a number.");
     }
 
     if (!this.widget.allowZero && msat == 0) {
@@ -154,6 +166,7 @@ class PaymentAmountInputState extends State<PaymentAmountInput> {
 
   @override
   void dispose() {
+    this._controller.dispose();
     this._errorText.dispose();
     this._msat.dispose();
     super.dispose();
@@ -161,16 +174,16 @@ class PaymentAmountInputState extends State<PaymentAmountInput> {
 
   @override
   Widget build(BuildContext context) {
-    // Check locale-specific positioning by formatting a dummy amount
-    // Call formatSatsAmount on a dummy value using currently active locale
-    final formattedTest = currency_format.formatSatsAmount(
-      69,
-      bitcoinSymbol: true,
-    );
+    final inputCurrency = this._inputCurrency;
+    final fiat = this._fiat;
 
-    final currencyOnRight = formattedTest.endsWith("₿");
+    // Check locale-specific positioning by formatting a dummy amount in the
+    // currently active locale.
+    final formattedTest = inputCurrency.displayFromMsat(69000);
 
-    // Common text style for amount input and bitcoin symbol
+    final currencyOnRight = formattedTest.endsWith(inputCurrency.symbol);
+
+    // Common text style for amount input and currency symbol
     final amountTextStyle = Fonts.fontUI.copyWith(
       fontSize: Fonts.size800,
       fontVariations: [Fonts.weightMedium],
@@ -188,6 +201,18 @@ class PaymentAmountInputState extends State<PaymentAmountInput> {
     // Clean up
     textPainter.dispose();
 
+    // Measure the symbol in the field's style.
+    final symbolPainter = TextPainter(
+      text: TextSpan(text: inputCurrency.symbol, style: amountTextStyle),
+      textDirection: TextDirection.ltr,
+      textScaler: MediaQuery.textScalerOf(context),
+    )..layout();
+    // Half the symbol's width, with its padding and the gap to the digits.
+    // Placed opposite the light symbol, it centers the row halfway between
+    // the whole row and the dark digits alone.
+    final counterweight = (symbolPainter.width + 3 * Space.s100) / 2;
+    symbolPainter.dispose();
+
     // "₿ <amount>" or "<amount> ₿" depending on locale
     return Column(
       mainAxisAlignment: MainAxisAlignment.center,
@@ -197,11 +222,15 @@ class PaymentAmountInputState extends State<PaymentAmountInput> {
           mainAxisAlignment: MainAxisAlignment.center,
           mainAxisSize: MainAxisSize.min,
           children: [
-            // Left bitcoin symbol (only if locale uses prefix)
+            if (currencyOnRight) SizedBox(width: counterweight),
+            // Left currency symbol (only if locale uses prefix)
             if (!currencyOnRight)
-              Text(
-                "₿ ",
-                style: amountTextStyle.copyWith(color: LxColors.grey700),
+              Padding(
+                padding: const EdgeInsets.only(right: Space.s100),
+                child: _InputCurrencySymbol(
+                  symbol: inputCurrency.symbol,
+                  style: amountTextStyle,
+                ),
               ),
             Flexible(
               // The text field with intrinsic width
@@ -209,11 +238,14 @@ class PaymentAmountInputState extends State<PaymentAmountInput> {
                 child: TextFormField(
                   key: this._fieldKey,
                   autofocus: true,
+                  // iOS reads the keypad only when the field takes focus, so
+                  // pick one that serves both currencies: the decimal pad,
+                  // whose separator whole-sat BTC input rejects anyway.
                   keyboardType: TextInputType.numberWithOptions(
                     signed: false,
-                    decimal: this.widget.decimal,
+                    decimal: fiat != null || inputCurrency.decimal,
                   ),
-                  initialValue: this._initialText,
+                  controller: this._controller,
                   focusNode: this.widget.focusNode,
                   textDirection: TextDirection.ltr,
                   textInputAction: TextInputAction.next,
@@ -240,28 +272,38 @@ class PaymentAmountInputState extends State<PaymentAmountInput> {
                     // Ensure there's no collapse of the field when empty
                     constraints: BoxConstraints(minWidth: minWidth),
                   ),
-                  inputFormatters: [this._formatter],
+                  inputFormatters: [inputCurrency.formatter],
                   style: amountTextStyle,
                 ),
               ),
             ),
-            // Right bitcoin symbol (only if locale uses suffix)
+            // Right currency symbol (only if locale uses suffix)
             if (currencyOnRight)
-              Text(
-                " ₿",
-                style: amountTextStyle.copyWith(color: LxColors.grey700),
+              Padding(
+                padding: const EdgeInsets.only(left: Space.s100),
+                child: _InputCurrencySymbol(
+                  symbol: inputCurrency.symbol,
+                  style: amountTextStyle,
+                ),
               ),
+            if (!currencyOnRight) SizedBox(width: counterweight),
           ],
         ),
-        if (this._fiatRate != null)
+        if (fiat != null)
           ValueListenableBuilder<int?>(
             valueListenable: this._msat,
-            builder: (_, msat, _) => _ConversionAmountLine(
-              amount: currency_format.formatFiat(
-                currency_format.msatToBtc(msat ?? 0) * this._fiatRate.rate,
-                this._fiatRate.fiat,
-              ),
-            ),
+            builder: (_, msat, _) {
+              final other = switch (inputCurrency) {
+                _Btc() => fiat,
+                _Fiat() => this._btc,
+              };
+              return _ConversionAmountLine(
+                amount: other.displayFromMsat(msat ?? 0),
+                // Mirror the hero row, whose light symbol may trail.
+                glyphTrails: currencyOnRight,
+                onToggle: this._toggleInputCurrency,
+              );
+            },
           ),
         // Error messages that are too long will be cut off because of IntrinsicWidth.
         // We hide the TextFormField error message above and display it here instead.
@@ -284,27 +326,200 @@ class PaymentAmountInputState extends State<PaymentAmountInput> {
   }
 }
 
-/// The amount in the other currency, e.g. "$1.34", below the field.
+/// A currency the amount field can be denominated in.
+sealed class _InputCurrency {
+  /// Restricts and groups the field's text.
+  DecimalInputFormatter get formatter;
+
+  /// Shown beside the field, e.g. "₿" or "$".
+  String get symbol;
+
+  /// Whether the field takes a decimal separator.
+  bool get decimal => this.formatter.maxDecimalPlaces > 0;
+
+  /// The field text for [msat].
+  String format(int msat);
+
+  /// The msat amount the field [text] denotes, or `null` if it isn't one.
+  int? parseIntoMsat(String text);
+
+  /// [msat] as a display amount, e.g. "₿2,000" or "$1.34".
+  String displayFromMsat(int msat);
+}
+
+class _Btc extends _InputCurrency {
+  /// A sat is 1000 msat, so an msat amount is sats with 3 decimal places.
+  static const int _msatDecimalPlaces = 3;
+
+  _Btc({required bool decimal})
+    : formatter = DecimalInputFormatter(
+        maxDecimalPlaces: decimal ? _msatDecimalPlaces : 0,
+      );
+
+  @override
+  final DecimalInputFormatter formatter;
+
+  @override
+  String get symbol => "₿";
+
+  // Truncates to whole sats unless decimal.
+  @override
+  String format(int msat) =>
+      this.formatter.formatInt(msat, numDecimalPlaces: _msatDecimalPlaces);
+
+  @override
+  int? parseIntoMsat(String text) =>
+      this.formatter.tryParse(text, numDecimalPlaces: _msatDecimalPlaces).ok;
+
+  @override
+  String displayFromMsat(int msat) => currency_format.formatMsatAmount(msat);
+}
+
+class _Fiat extends _InputCurrency {
+  _Fiat(this.rate, {required bool decimal})
+    : formatter = DecimalInputFormatter(
+        maxDecimalPlaces: currency_format.fiatDecimalDigits(rate.fiat),
+      ),
+      msatPrecision = decimal ? 1 : 1000;
+
+  final FiatRate rate;
+
+  /// Typed amounts convert to a multiple of this many msat: whole sats, unless
+  /// [PaymentAmountInput.decimal].
+  final int msatPrecision;
+
+  @override
+  final DecimalInputFormatter formatter;
+
+  @override
+  String get symbol => currency_format.fiatSymbol(this.rate.fiat);
+
+  @override
+  String format(int msat) => this.formatter.formatInt(this._toMinor(msat));
+
+  @override
+  int? parseIntoMsat(String text) {
+    final minor = this.formatter.tryParse(text).ok;
+    return (minor == null) ? null : this._fromMinor(minor);
+  }
+
+  @override
+  String displayFromMsat(int msat) =>
+      currency_format.formatFiat(this._toFiat(msat), this.rate.fiat);
+
+  double _toFiat(int msat) => currency_format.msatToBtc(msat) * this.rate.rate;
+
+  /// [msat] in the currency's minor units (e.g. cents), rounded.
+  int _toMinor(int msat) =>
+      (this._toFiat(msat) * this.formatter.scaleFactor).round();
+
+  /// [minor] units in msat, rounded to [msatPrecision], or `null` for a zero
+  /// rate.
+  int? _fromMinor(int minor) {
+    final btc = minor / this.formatter.scaleFactor / this.rate.rate;
+    final msat = btc * currency_format.satsPerBtc * 1000 / this.msatPrecision;
+    return msat.isFinite ? msat.round() * this.msatPrecision : null;
+  }
+}
+
+/// The field's currency symbol.
+class _InputCurrencySymbol extends StatelessWidget {
+  const _InputCurrencySymbol({required this.symbol, required this.style});
+
+  final String symbol;
+  final TextStyle style;
+
+  @override
+  Widget build(BuildContext context) => Padding(
+    padding: const EdgeInsets.symmetric(horizontal: Space.s100),
+    child: Text(
+      this.symbol,
+      style: this.style.copyWith(color: LxColors.grey700),
+    ),
+  );
+}
+
+/// The amount in the other currency, e.g. "$1.34", below the field. The
+/// whole width is one tap target, which switches the field to that currency.
 class _ConversionAmountLine extends StatelessWidget {
-  const _ConversionAmountLine({required this.amount});
+  const _ConversionAmountLine({
+    required this.amount,
+    required this.glyphTrails,
+    required this.onToggle,
+  });
 
   final String amount;
 
+  /// Whether the swap glyph follows the amount rather than preceding it.
+  final bool glyphTrails;
+
+  final VoidCallback onToggle;
+
   @override
-  Widget build(BuildContext context) => SizedBox(
-    height: Space.s600,
-    // Top-aligned, so the text sits right under the field; the box's unused
-    // height below is the gap to the error line.
-    child: Align(
-      alignment: Alignment.topCenter,
-      child: Text(
-        this.amount,
-        style: Fonts.fontUI.copyWith(
-          fontSize: Fonts.size300,
-          color: LxColors.grey600,
-          height: 1.2,
+  Widget build(BuildContext context) {
+    const iconSize = Fonts.size400;
+    const iconGap = Space.s200;
+    const lineHeight = 1.2;
+    final style = Fonts.fontUI.copyWith(
+      fontSize: Fonts.size300,
+      height: lineHeight,
+    );
+
+    const glyph = RotatedBox(
+      quarterTurns: 1,
+      child: Icon(
+        LxIcons.swapCurrency,
+        size: iconSize,
+        color: LxColors.grey700,
+      ),
+    );
+    const glyphGap = SizedBox(width: iconGap);
+    final text = Text(
+      this.amount,
+      style: style.copyWith(color: LxColors.grey600),
+    );
+    // Half the light glyph and its gap, opposite the glyph, centering the row
+    // halfway between the whole row and the amount alone.
+    const counterweight = SizedBox(width: (iconSize + iconGap) / 2);
+
+    // Centers the ink on the text, which sits at the top of the tap box.
+    const lift = (Space.s600 - Fonts.size300 * lineHeight) / 2;
+
+    return SizedBox(
+      width: double.infinity,
+      // Shorter than the field above, so a stray tap favors the field.
+      height: Space.s600,
+      child: _LiftedInkWell(
+        lift: lift,
+        onTap: this.onToggle,
+        // Top-aligned, so the text sits right under the field; the band's
+        // unused height below extends the tap target.
+        child: Align(
+          alignment: Alignment.topCenter,
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: this.glyphTrails
+                ? [counterweight, text, glyphGap, glyph]
+                : [glyph, glyphGap, text, counterweight],
+          ),
         ),
       ),
-    ),
-  );
+    );
+  }
+}
+
+/// An ink well that draws its ink [lift] above its tap box, for content that
+/// sits at the top of the box.
+class _LiftedInkWell extends InkResponse {
+  const _LiftedInkWell({
+    required this.lift,
+    required super.onTap,
+    required super.child,
+  }) : super(containedInkWell: true, highlightShape: BoxShape.rectangle);
+
+  final double lift;
+
+  @override
+  RectCallback? getRectCallback(RenderBox referenceBox) =>
+      () => Offset(0, -this.lift) & referenceBox.size;
 }
