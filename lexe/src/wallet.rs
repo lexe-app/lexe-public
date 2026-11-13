@@ -1033,6 +1033,7 @@ impl LexeWallet {
             message,
             personal_note,
             metadata,
+            fee_limit,
         } = req;
 
         // Validate note fields against Lexe's limits before any resolution
@@ -1087,6 +1088,7 @@ impl LexeWallet {
             message,
             personal_note,
             metadata,
+            fee_limit,
         )
         .await
         .context(uri_err_context)
@@ -1102,6 +1104,7 @@ impl LexeWallet {
         message: Option<BoundedString>,
         personal_note: Option<BoundedString>,
         metadata: Option<OpaqueMetadata>,
+        fee_limit: Option<Amount>,
     ) -> anyhow::Result<Payment> {
         match best_method {
             PaymentMethod::Invoice {
@@ -1142,6 +1145,7 @@ impl LexeWallet {
                     partner_prop_fee: None,
                     partner_base_fee: None,
                     metadata,
+                    fee_limit,
                 };
                 self.pay_invoice(req).await
             }
@@ -1164,6 +1168,7 @@ impl LexeWallet {
                     partner_prop_fee: None,
                     partner_base_fee: None,
                     metadata,
+                    fee_limit,
                 };
                 self.pay_lnurl(pay_req).await
             }
@@ -1201,6 +1206,7 @@ impl LexeWallet {
                     message: message.map(BoundedString::into_inner),
                     personal_note: personal_note.map(BoundedString::into_inner),
                     metadata,
+                    fee_limit,
                 };
                 self.pay_offer(pay_req).await
             }
@@ -1237,6 +1243,7 @@ impl LexeWallet {
                     client_payment_id: None,
                     personal_note: personal_note.map(BoundedString::into_inner),
                     metadata,
+                    fee_limit,
                 };
                 self.pay_onchain(pay_req).await
             }
@@ -1664,7 +1671,7 @@ impl LexeWallet {
             partner_base_fee: req.partner_base_fee,
             metadata: req.metadata,
             wait_timeout: Some(pay::CLIENT_WAIT),
-            fee_limit: None,
+            fee_limit: req.fee_limit,
         };
         let invoice_resp = self
             .node_client

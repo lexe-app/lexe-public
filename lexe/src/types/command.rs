@@ -277,6 +277,14 @@ pub struct PayRequest {
     /// Must be at most 4096 bytes.
     #[serde(default, deserialize_with = "deserialize_optional_metadata")]
     pub metadata: Option<OpaqueMetadata>,
+
+    /// The most this payment may pay in total fees, as reported in the
+    /// payment's `fees`. The payment fails if it can't be sent within this
+    /// limit.
+    ///
+    /// If `None`, Lightning payments limit routing fees to 100 sats + 1% of
+    /// the amount, and on-chain payments have no limit.
+    pub fee_limit: Option<Amount>,
 }
 
 /// A request to create a BOLT 11 invoice.
@@ -474,6 +482,13 @@ pub struct PayInvoiceRequest {
     /// Must be at most 4096 bytes.
     #[serde(default, deserialize_with = "deserialize_optional_metadata")]
     pub metadata: Option<OpaqueMetadata>,
+
+    /// The most this payment may pay in total fees, as reported in the
+    /// payment's `fees`. The payment fails if it can't be sent within this
+    /// limit.
+    ///
+    /// If `None`, routing fees are limited to 100 sats + 1% of the amount.
+    pub fee_limit: Option<Amount>,
 }
 
 impl TryFrom<PayInvoiceRequest> for command::PayInvoiceRequest {
@@ -503,7 +518,7 @@ impl TryFrom<PayInvoiceRequest> for command::PayInvoiceRequest {
             metadata: req.metadata,
             // The SDK returns the finalized payment, so let the node wait
             wait_timeout: Some(pay::CLIENT_WAIT),
-            fee_limit: None,
+            fee_limit: req.fee_limit,
         })
     }
 }
@@ -588,6 +603,12 @@ pub struct PayOfferRequest {
     /// Must be at most 4096 bytes.
     #[serde(default, deserialize_with = "deserialize_optional_metadata")]
     pub metadata: Option<OpaqueMetadata>,
+    /// The most this payment may pay in total fees, as reported in the
+    /// payment's `fees`. The payment fails if it can't be sent within this
+    /// limit.
+    ///
+    /// If `None`, routing fees are limited to 100 sats + 1% of the amount.
+    pub fee_limit: Option<Amount>,
 }
 
 impl PayOfferRequest {
@@ -602,6 +623,7 @@ impl PayOfferRequest {
             message,
             personal_note,
             metadata,
+            fee_limit,
         } = self;
         let client_payment_id =
             client_payment_id.unwrap_or_else(ClientPaymentId::generate);
@@ -625,7 +647,7 @@ impl PayOfferRequest {
             metadata,
             // The SDK returns the finalized payment, so let the node wait
             wait_timeout: Some(pay::CLIENT_WAIT),
-            fee_limit: None,
+            fee_limit,
         })
     }
 }
@@ -679,6 +701,11 @@ pub struct PayOnchainRequest {
     /// Must be at most 4096 bytes.
     #[serde(default, deserialize_with = "deserialize_optional_metadata")]
     pub metadata: Option<OpaqueMetadata>,
+    /// The most this payment may pay in on-chain fees. The send fails if the
+    /// fee at the chosen `priority` exceeds this limit.
+    ///
+    /// If `None`, there is no limit.
+    pub fee_limit: Option<Amount>,
 }
 
 impl TryFrom<PayOnchainRequest> for command::PayOnchainRequest {
@@ -698,7 +725,7 @@ impl TryFrom<PayOnchainRequest> for command::PayOnchainRequest {
                 .transpose()
                 .context("Invalid personal note")?,
             metadata: req.metadata,
-            fee_limit: None,
+            fee_limit: req.fee_limit,
         })
     }
 }
@@ -714,6 +741,9 @@ pub struct PayOnchainPreflightRequest {
     /// The `client_payment_id` the send will use, if known. A preflight for
     /// an id that was already sent is rejected.
     pub client_payment_id: Option<ClientPaymentId>,
+    /// The `fee_limit` the send will use, if any. The preflight fails if the
+    /// normal or background fee exceeds this limit.
+    pub fee_limit: Option<Amount>,
 }
 
 impl From<PayOnchainPreflightRequest> for command::PayOnchainPreflightRequest {
@@ -722,7 +752,7 @@ impl From<PayOnchainPreflightRequest> for command::PayOnchainPreflightRequest {
             client_payment_id: req.client_payment_id,
             address: req.address,
             amount: req.amount,
-            fee_limit: None,
+            fee_limit: req.fee_limit,
         }
     }
 }
@@ -730,7 +760,8 @@ impl From<PayOnchainPreflightRequest> for command::PayOnchainPreflightRequest {
 /// The response to a `pay_onchain_preflight` request.
 #[derive(Serialize, Deserialize)]
 pub struct PayOnchainPreflightResponse {
-    /// The fee at `"high"` priority. `None` if the wallet cannot afford it.
+    /// The fee at `"high"` priority. `None` if the wallet cannot afford it,
+    /// or if it exceeds the request's `fee_limit`.
     pub high_fees: Option<Amount>,
     /// The fee at `"normal"` priority.
     pub normal_fees: Amount,
@@ -819,6 +850,13 @@ pub struct PayLnurlRequest {
     ///
     /// Must be at most 4096 bytes.
     pub metadata: Option<OpaqueMetadata>,
+
+    /// The most this payment may pay in total fees, as reported in the
+    /// payment's `fees`. The payment fails if it can't be sent within this
+    /// limit.
+    ///
+    /// If `None`, routing fees are limited to 100 sats + 1% of the amount.
+    pub fee_limit: Option<Amount>,
 }
 
 /// A request to withdraw from an LNURL-withdraw endpoint.
@@ -2368,6 +2406,7 @@ mod test {
             partner_prop_fee: None,
             partner_base_fee: None,
             metadata: None,
+            fee_limit: None,
         };
         let convert = |req| command::PayInvoiceRequest::try_from(req);
 

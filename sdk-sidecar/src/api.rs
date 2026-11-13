@@ -177,6 +177,7 @@ impl From<PayLnurlRequest> for SdkPayLnurlRequest {
             partner_prop_fee: req.partner_prop_fee,
             partner_base_fee: req.partner_base_fee,
             metadata: req.metadata,
+            fee_limit: None,
         }
     }
 }

@@ -997,6 +997,7 @@ impl AsyncLexeWallet {
             message,
             personal_note,
             metadata,
+            fee_limit: None,
         };
         let resp = self.inner.pay(req).await?;
         Ok(Payment::from(resp))
@@ -1181,6 +1182,7 @@ impl AsyncLexeWallet {
             partner_prop_fee,
             partner_base_fee,
             metadata,
+            fee_limit: None,
         };
         let resp = self.inner.pay_invoice(req).await?;
         Ok(Payment::from(resp))
@@ -1280,6 +1282,7 @@ impl AsyncLexeWallet {
             message,
             personal_note,
             metadata,
+            fee_limit: None,
         };
         let resp = self.inner.pay_offer(req).await?;
         Ok(Payment::from(resp))
@@ -1401,6 +1404,7 @@ impl AsyncLexeWallet {
             client_payment_id,
             personal_note,
             metadata,
+            fee_limit: None,
         };
         let resp = self.inner.pay_onchain(req).await?;
         Ok(Payment::from(resp))
@@ -1433,6 +1437,7 @@ impl AsyncLexeWallet {
             address,
             amount,
             client_payment_id,
+            fee_limit: None,
         };
         let resp = self.inner.pay_onchain_preflight(req).await?;
         Ok(PayOnchainPreflightResponse::from(resp))
@@ -1523,6 +1528,7 @@ impl AsyncLexeWallet {
             partner_prop_fee,
             partner_base_fee,
             metadata,
+            fee_limit: None,
         };
         let resp = self.inner.pay_lnurl(req).await?;
         Ok(Payment::from(resp))
@@ -2450,6 +2456,7 @@ impl BlockingLexeWallet {
             message,
             personal_note,
             metadata,
+            fee_limit: None,
         };
         let resp = self.inner.pay(req)?;
         Ok(Payment::from(resp))
@@ -2634,6 +2641,7 @@ impl BlockingLexeWallet {
             partner_prop_fee,
             partner_base_fee,
             metadata,
+            fee_limit: None,
         };
         let resp = self.inner.pay_invoice(req)?;
         Ok(Payment::from(resp))
@@ -2727,6 +2735,7 @@ impl BlockingLexeWallet {
             message,
             personal_note,
             metadata,
+            fee_limit: None,
         };
         let resp = self.inner.pay_offer(req)?;
         Ok(Payment::from(resp))
@@ -2848,6 +2857,7 @@ impl BlockingLexeWallet {
             client_payment_id,
             personal_note,
             metadata,
+            fee_limit: None,
         };
         let resp = self.inner.pay_onchain(req)?;
         Ok(Payment::from(resp))
@@ -2880,6 +2890,7 @@ impl BlockingLexeWallet {
             address,
             amount,
             client_payment_id,
+            fee_limit: None,
         };
         let resp = self.inner.pay_onchain_preflight(req)?;
         Ok(PayOnchainPreflightResponse::from(resp))
@@ -2970,6 +2981,7 @@ impl BlockingLexeWallet {
             partner_prop_fee,
             partner_base_fee,
             metadata,
+            fee_limit: None,
         };
         let resp = self.inner.pay_lnurl(req)?;
         Ok(Payment::from(resp))

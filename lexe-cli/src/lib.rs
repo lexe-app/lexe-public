@@ -1008,6 +1008,7 @@ impl PayArgs {
             message: self.message,
             personal_note: self.personal_note,
             metadata: helpers::parse_metadata(self.metadata)?,
+            fee_limit: None,
         };
         let payment = wallet.pay(req).await?;
 
@@ -1243,6 +1244,7 @@ impl PayInvoiceArgs {
             partner_prop_fee: self.partner_prop_fee,
             partner_base_fee: self.partner_base_fee_sats,
             metadata: helpers::parse_metadata(self.metadata)?,
+            fee_limit: None,
         };
         let payment = wallet
             .pay_invoice(req)
@@ -1414,6 +1416,7 @@ impl PayOfferArgs {
             message: self.message,
             personal_note: self.personal_note,
             metadata: helpers::parse_metadata(self.metadata)?,
+            fee_limit: None,
         };
         let payment =
             wallet.pay_offer(req).await.context("Failed to pay offer")?;
@@ -1622,6 +1625,7 @@ impl PayOnchainArgs {
             client_payment_id: self.client_payment_id,
             personal_note: self.personal_note,
             metadata: helpers::parse_metadata(self.metadata)?,
+            fee_limit: None,
         };
         let payment = wallet
             .pay_onchain(req)
@@ -1682,6 +1686,7 @@ impl PayOnchainPreflightArgs {
             address,
             amount: self.amount_sats,
             client_payment_id: self.client_payment_id,
+            fee_limit: None,
         };
         let resp = wallet
             .pay_onchain_preflight(req)
@@ -1784,6 +1789,7 @@ impl PayLnurlArgs {
             partner_prop_fee: self.partner_prop_fee,
             partner_base_fee: self.partner_base_fee_sats,
             metadata: helpers::parse_metadata(self.metadata)?,
+            fee_limit: None,
         };
         let payment =
             wallet.pay_lnurl(req).await.context("Failed to pay LNURL")?;
