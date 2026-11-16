@@ -402,8 +402,9 @@ impl NwcClient {
     }
 
     /// The unsigned `13194` info event. Its content lists the granted
-    /// `methods`, and its `encryption` tag advertises NIP-44; clients assume
-    /// NIP-04 if that tag is absent.
+    /// `methods`, its `extensions` tag (if any) their NWC extension specs, and
+    /// its `encryption` tag advertises NIP-44; clients assume NIP-04 if that
+    /// tag is absent.
     fn info_event_builder(
         methods: &BTreeSet<NwcMethod>,
     ) -> nostr::EventBuilder {
@@ -416,8 +417,17 @@ impl NwcClient {
             nostr::TagKind::custom("encryption"),
             ["nip44_v2"],
         );
+        let extensions = extensions(methods);
+        let extensions = (!extensions.is_empty()).then(|| {
+            let extensions = Vec::from_iter(extensions).join(" ");
+            nostr::Tag::custom(
+                nostr::TagKind::custom("extensions"),
+                [extensions],
+            )
+        });
         nostr::EventBuilder::new(nostr::Kind::WalletConnectInfo, content)
             .tag(encryption)
+            .tags(extensions)
     }
 
     pub(crate) fn update_label(&mut self, label: Option<String>) {
@@ -506,6 +516,13 @@ impl NwcClient {
             .sign_with_ctx(&SECP256K1, rng, &now, &self.keys.wallet_keys)?;
         Ok(event)
     }
+}
+
+/// The NWC extension specs defining any of `methods`, e.g. `"05"`.
+pub(crate) fn extensions(
+    methods: &BTreeSet<NwcMethod>,
+) -> BTreeSet<&'static str> {
+    methods.iter().filter_map(NwcMethod::extension).collect()
 }
 
 /// The permission a Lexe client needs to grant `method` to an NWC client, or
@@ -1107,26 +1124,48 @@ mod test {
         assert!(client.refresh_info_event(&mut rng, now).unwrap());
     }
 
-    /// A client's info event advertises just its granted methods.
+    /// A client's info event advertises just its granted methods, and their
+    /// extension specs, if any.
     #[test]
     fn test_info_event_granted_methods() {
         let mut rng = FastRng::from_u64(20261021);
         let now = TimestampMs::from_secs_u32(20261021);
-        let data = NwcClientData {
-            label: "test".to_owned(),
-            methods: BTreeSet::from([NwcMethod::MakeInvoice]),
+        let info_event = |rng: &mut FastRng, methods| {
+            let data = NwcClientData {
+                label: "test".to_owned(),
+                methods,
+            };
+            let (client, _) = NwcClient::new(
+                rng,
+                &test_nwc_master_key(),
+                DeployEnv::Prod,
+                &test_username(),
+                data,
+                now,
+            );
+            serde_json::from_slice::<nostr::Event>(&client.info_event).unwrap()
         };
-        let (client, _) = NwcClient::new(
-            &mut rng,
-            &test_nwc_master_key(),
-            DeployEnv::Prod,
-            &test_username(),
-            data,
-            now,
-        );
-        let event =
-            serde_json::from_slice::<nostr::Event>(&client.info_event).unwrap();
+        let extensions = |event: &nostr::Event| {
+            event
+                .tags
+                .find(nostr::TagKind::custom("extensions"))
+                .and_then(nostr::Tag::content)
+                .map(str::to_owned)
+        };
+
+        let methods = BTreeSet::from([NwcMethod::MakeInvoice]);
+        let event = info_event(&mut rng, methods);
         assert_eq!(event.content, "make_invoice");
+        assert_eq!(extensions(&event), None);
+
+        let methods = BTreeSet::from([
+            NwcMethod::MakeInvoice,
+            NwcMethod::ListTransactions,
+            NwcMethod::PayKeysend,
+        ]);
+        let event = info_event(&mut rng, methods);
+        assert_eq!(event.content, "make_invoice list_transactions pay_keysend");
+        assert_eq!(extensions(&event).as_deref(), Some("04 05"));
     }
 
     #[test]

@@ -322,6 +322,23 @@ pub mod nip47 {
                 Self::Unknown(method) => method,
             }
         }
+
+        /// The NWC extension spec defining this method, if any, e.g. `"05"`
+        /// for NWC-05.
+        pub fn extension(&self) -> Option<&'static str> {
+            match self {
+                Self::PayKeysend => Some("04"),
+                Self::ListTransactions => Some("05"),
+                Self::GetInfo
+                | Self::MakeInvoice
+                | Self::LookupInvoice
+                | Self::GetBalance
+                | Self::MultiPayKeysend
+                | Self::MultiPayInvoice
+                | Self::PayInvoice
+                | Self::Unknown(_) => None,
+            }
+        }
     }
 
     impl FromStr for NwcMethod {
@@ -406,6 +423,14 @@ pub mod nip47 {
         pub block_hash: BlockHash,
         /// List of supported NWC methods for this connection.
         pub methods: Vec<NwcMethod>,
+        /// List of supported NWC extension specs for this connection, e.g.
+        /// `"05"`.
+        #[serde(default)]
+        #[cfg_attr(
+            any(test, feature = "test-utils"),
+            proptest(strategy = "arbitrary::any_vec_simple_string()")
+        )]
+        pub extensions: Vec<String>,
     }
 
     /// Request for the `make_invoice` method.
@@ -841,6 +866,7 @@ mod test {
             block_height: 0,
             block_hash: Network::Mainnet.genesis_block_hash(),
             methods: vec![NwcMethod::GetInfo],
+            extensions: Vec::new(),
         };
         let block_hash =
             serde_json::to_value(info).unwrap()["block_hash"].take();
