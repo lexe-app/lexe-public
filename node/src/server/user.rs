@@ -1139,12 +1139,9 @@ pub(super) async fn update_nwc_client(
 ) -> Result<LxJson<UpdateNwcClientResponse>, NodeApiError> {
     // Fetch the client from the DB, decrypt, update label, re-encrypt, persist.
     //
-    // NOTE: This read-modify-write pattern has a TOCTTOU race if any other
-    // endpoint also updates NwcClients concurrently - e.g. if `nwc_request`
-    // updates budget spent, a concurrent label update here could overwrite it.
-    //
-    // TODO(max): Add synchronization for NwcClient updates - could use a
-    // write-through cache similar to PaymentsManager.
+    // NOTE: This read-modify-write races other NwcClient writers, e.g. a
+    // concurrent `nwc_request` re-signing a stale info event could overwrite
+    // the new label.
     let keys = state
         .persister
         .nwc_master_key()
