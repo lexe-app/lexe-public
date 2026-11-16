@@ -74,6 +74,12 @@ pub fn decrypt_pwm(
                 Some(db_meta) => decrypt_metadata(vfs_master_key, db_meta)?,
                 None => PaymentMetadata::empty(payment.id()),
             };
+            ensure!(
+                metadata.id == payment.id(),
+                "metadata id mismatch: payment={}, metadata={}",
+                payment.id(),
+                metadata.id,
+            );
             Ok(PaymentWithMetadata { payment, metadata })
         }
         v => Err(anyhow!("Unsupported payment version: {v}")),
@@ -130,8 +136,18 @@ pub fn decrypt_metadata(
         .decrypt(aad, db_metadata.data)
         .context("Could not decrypt PaymentMetadata")?;
 
-    serde_json::from_slice(&plaintext_bytes)
-        .context("Could not deserialize PaymentMetadata")
+    let metadata = serde_json::from_slice::<PaymentMetadata>(&plaintext_bytes)
+        .context("Could not deserialize PaymentMetadata")?;
+
+    let db_id =
+        PaymentId::from_str(&db_metadata.id).context("invalid db id")?;
+    ensure!(
+        metadata.id == db_id,
+        "id mismatch: db={db_id}, metadata={}",
+        metadata.id,
+    );
+
+    Ok(metadata)
 }
 
 // --- PaymentV1 / PaymentV2 --- //
@@ -375,7 +391,9 @@ fn decrypt_payment_v2(
 mod test {
     use lexe_common::time::TimestampMs;
     use lexe_crypto::{aes::AesMasterKey, rng::FastRng};
-    use proptest::{arbitrary::any, prop_assert_eq, proptest};
+    use proptest::{
+        arbitrary::any, prop_assert, prop_assert_eq, prop_assume, proptest,
+    };
 
     use super::*;
 
@@ -513,6 +531,35 @@ mod test {
                 decrypt_pwm(&vfs_master_key, db_payment, db_metadata).unwrap();
 
             prop_assert_eq!(pwm, decrypted);
+        })
+    }
+
+    // Metadata can't be relabeled or paired with another payment.
+    #[test]
+    fn metadata_bound_to_payment_id() {
+        proptest!(|(
+            mut rng in any::<FastRng>(),
+            vfs_master_key in any::<AesMasterKey>(),
+            payment in any::<PaymentV2>(),
+            metadata in any::<PaymentMetadata>(),
+            now in any::<TimestampMs>(),
+        )| {
+            prop_assume!(metadata.id != payment.id());
+
+            let db_payment =
+                encrypt_payment_v2(&mut rng, &vfs_master_key, &payment, now, now);
+            let db_metadata =
+                encrypt_metadata(&mut rng, &vfs_master_key, &metadata, now);
+
+            // Relabeled metadata row
+            let mut relabeled = db_metadata.clone();
+            relabeled.id = payment.id().to_string();
+            prop_assert!(decrypt_metadata(&vfs_master_key, relabeled).is_err());
+
+            // Metadata paired with the wrong payment
+            let result =
+                decrypt_pwm(&vfs_master_key, db_payment, Some(db_metadata));
+            prop_assert!(result.is_err());
         })
     }
 

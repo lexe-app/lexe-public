@@ -995,14 +995,20 @@ impl PaymentsPersisterMethods for NodePersister {
             .context("Could not fetch payment metadata")?
             .maybe_metadata;
 
-        maybe_db_metadata
+        let maybe_metadata = maybe_db_metadata
             .map(|db_meta| {
                 payments::encryption::decrypt_metadata(
                     &self.vfs_master_key,
                     db_meta,
                 )
             })
-            .transpose()
+            .transpose()?;
+
+        if let Some(ref metadata) = maybe_metadata {
+            ensure!(metadata.id == id, "ID of returned metadata doesn't match");
+        }
+
+        Ok(maybe_metadata)
     }
 
     async fn upsert_payment(
