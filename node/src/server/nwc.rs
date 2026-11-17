@@ -35,7 +35,8 @@ use lexe_api::{
                 ListTransactionsResponse, LookupInvoiceRequest,
                 MakeInvoiceRequest, NwcError, NwcErrorCode, NwcMethod,
                 NwcRequestPayload, NwcResponsePayload, NwcTransaction,
-                NwcTransactionState, NwcTransactionType,
+                NwcTransactionState, NwcTransactionType, PayInvoiceRequest,
+                PayInvoiceResponse,
             },
         },
     },
@@ -48,12 +49,18 @@ use lexe_api::{
 use lexe_byte_array::ByteArray;
 use lexe_common::{
     api::user::UserPk,
+    constants::timeout,
     ln::{amount::Amount, network::Network},
     time::TimestampMs,
 };
 use lexe_crypto::rng::SysRng;
-use lexe_ln::{command::CreateInvoiceCaller, payments::PaymentWithMetadata};
+use lexe_ln::{
+    command::{CreateInvoiceCaller, PayInvoiceCaller, PayInvoiceRequestInner},
+    payments::PaymentWithMetadata,
+};
+use lexe_std::{backoff::Backoff, const_assert};
 use serde::{Deserialize, Serialize};
+use tokio::time::Instant;
 use tracing::warn;
 
 use crate::{
@@ -67,6 +74,14 @@ const NODE_COLOR: &str = "14b87d";
 /// The max transactions per `list_transactions` page. NWC-05 recommends small
 /// pages, and each must fit in [`NwcClient::MAX_RESPONSE_LEN`].
 const LIST_TRANSACTIONS_MAX_LIMIT: u16 = 20;
+
+/// How long `pay_invoice` waits for its payment to finish, leaving time to
+/// respond within the handler timeout.
+const PAY_INVOICE_TIMEOUT: Duration = Duration::from_secs(55);
+const_assert!(
+    PAY_INVOICE_TIMEOUT.as_secs()
+        < timeout::lexe_node_run_api::SERVER_HANDLER_TIMEOUT.as_secs()
+);
 
 /// Handle a signed NWC request event for `user_pk`'s node. Returns the signed
 /// response event.
@@ -186,6 +201,7 @@ async fn dispatch(
         NwcMethod::GetInfo => call(req, |p| get_info(state, client, p)).await,
         NwcMethod::GetBalance =>
             call(req, |p| get_balance(state, client, p)).await,
+        NwcMethod::PayInvoice => call(req, |p| pay_invoice(state, p)).await,
         NwcMethod::MakeInvoice => call(req, |p| make_invoice(state, p)).await,
         NwcMethod::LookupInvoice =>
             call(req, |p| lookup_invoice(state, p)).await,
@@ -313,6 +329,103 @@ async fn get_balance(
 
     Ok(GetBalanceResponse {
         balance_msat: balance.msat(),
+    })
+}
+
+/// Pay an invoice, then wait for the payment to finish, since the response
+/// needs its preimage.
+async fn pay_invoice(
+    state: &RouterState,
+    req: PayInvoiceRequest,
+) -> Result<PayInvoiceResponse, NwcError> {
+    let deadline = Instant::now() + PAY_INVOICE_TIMEOUT;
+    let invoice = req.invoice;
+    let id = PaymentId::Lightning(invoice.payment_hash());
+
+    // We take an `amount` only for amountless invoices, but some clients also
+    // send an invoice's own amount.
+    let req_amount = req.amount_msat.map(Amount::from_msat);
+    let fallback_amount = match (invoice.amount(), req_amount) {
+        (Some(amount), Some(req_amount)) if amount != req_amount =>
+            return Err(NwcError::other("`amount` doesn't match the invoice")),
+        (Some(_), _) => None,
+        (None, Some(req_amount)) => Some(req_amount),
+        (None, None) =>
+            return Err(NwcError::other("Amountless invoice needs an `amount`")),
+    };
+
+    // Replays find the existing payment, so they wait for its outcome below
+    // rather than paying again.
+    let pay_req = PayInvoiceRequestInner {
+        invoice,
+        fallback_amount,
+        lud12_comment: None,
+        personal_note: None,
+        kind: PaymentKind::Invoice,
+        partner_pk: None,
+        partner_prop_fee: None,
+        partner_base_fee: None,
+        metadata: None,
+    };
+    let user_exists_fn = state.user_cache.user_exists_fn();
+    let caller = PayInvoiceCaller::UserNode {
+        lsp_node_pk: &state.lsp_info.node_pk,
+        user_exists_fn: &user_exists_fn,
+        partners: &state.partners,
+        user_pk: &state.user_pk,
+    };
+    let ldk_route = None;
+    // TODO(phlip9): Budget NWC payments
+    let client_pk = None;
+    lexe_ln::command::pay_invoice(
+        pay_req,
+        caller,
+        ldk_route,
+        &state.router,
+        &state.channel_manager,
+        &state.payments_manager,
+        &state.network_graph,
+        &state.chain_monitor,
+        state.lsp_info.lsp_fees(),
+        client_pk,
+    )
+    .await
+    .map_err(NwcError::payment_failed)?;
+
+    // Poll until the payment finishes
+    let finished = async {
+        let mut backoff = Backoff::new(50, 1_000);
+        loop {
+            let pwm = state
+                .payments_manager
+                .get_payment(&id)
+                .await
+                .map_err(NwcError::internal)?
+                .ok_or_else(|| NwcError::internal("Payment not found"))?;
+            match pwm.payment.status() {
+                PaymentStatus::Pending =>
+                    tokio::time::sleep(backoff.next_delay()).await,
+                PaymentStatus::Completed => return Ok(pwm),
+                PaymentStatus::Failed =>
+                    return Err(NwcError::payment_failed(
+                        pwm.payment.status_str(),
+                    )),
+            }
+        }
+    };
+    let pwm =
+        tokio::time::timeout_at(deadline, finished)
+            .await
+            .map_err(|_| {
+                NwcError::other("Payment still pending; check `lookup_invoice`")
+            })??;
+
+    let preimage = pwm.payment.preimage().ok_or_else(|| {
+        NwcError::internal("Completed payment has no preimage")
+    })?;
+    Ok(PayInvoiceResponse {
+        preimage,
+        fees_paid_msat: pwm.payment.fee().msat(),
     })
 }
 

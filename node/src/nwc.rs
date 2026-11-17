@@ -553,10 +553,10 @@ pub(crate) fn method_grant(method: &NwcMethod) -> MethodGrant {
         NwcMethod::ListTransactions =>
             MethodGrant::Requires(Permission::GetUpdatedPayments),
         NwcMethod::GetBalance => MethodGrant::Requires(Permission::NodeInfo),
+        NwcMethod::PayInvoice => MethodGrant::Requires(Permission::PayInvoice),
         NwcMethod::MultiPayKeysend
         | NwcMethod::PayKeysend
         | NwcMethod::MultiPayInvoice
-        | NwcMethod::PayInvoice
         | NwcMethod::Unknown(_) => MethodGrant::Unsupported,
     }
 }

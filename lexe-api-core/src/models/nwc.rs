@@ -443,6 +443,26 @@ pub mod nip47 {
         pub balance_msat: u64,
     }
 
+    /// Request for the `pay_invoice` method.
+    #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+    #[cfg_attr(any(test, feature = "test-utils"), derive(Arbitrary))]
+    pub struct PayInvoiceRequest {
+        pub invoice: Invoice,
+        /// Amount in millisats, required for amountless invoices.
+        #[serde(rename = "amount", skip_serializing_if = "Option::is_none")]
+        pub amount_msat: Option<u64>,
+    }
+
+    /// Response for the `pay_invoice` method.
+    #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+    #[cfg_attr(any(test, feature = "test-utils"), derive(Arbitrary))]
+    pub struct PayInvoiceResponse {
+        pub preimage: PaymentPreimage,
+        /// Fees paid in millisats.
+        #[serde(rename = "fees_paid")]
+        pub fees_paid_msat: u64,
+    }
+
     /// Request for the `make_invoice` method.
     #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
     #[cfg_attr(any(test, feature = "test-utils"), derive(Arbitrary))]
@@ -645,6 +665,13 @@ pub mod nip47 {
                 message: format!("{message:#}"),
             }
         }
+
+        pub fn payment_failed(message: impl fmt::Display) -> Self {
+            Self {
+                code: NwcErrorCode::PaymentFailed,
+                message: format!("{message:#}"),
+            }
+        }
     }
 
     /// NWC response payload (to be encrypted).
@@ -733,6 +760,9 @@ mod test {
     fn nip47_roundtrips() {
         use nip47::*;
         roundtrip::json_value_roundtrip_proptest::<GetInfoResponse>();
+        roundtrip::json_value_roundtrip_proptest::<GetBalanceResponse>();
+        roundtrip::json_value_roundtrip_proptest::<PayInvoiceRequest>();
+        roundtrip::json_value_roundtrip_proptest::<PayInvoiceResponse>();
         roundtrip::json_value_roundtrip_proptest::<MakeInvoiceRequest>();
         roundtrip::json_value_roundtrip_proptest::<LookupInvoiceRequest>();
         roundtrip::json_value_roundtrip_proptest::<ListTransactionsRequest>();
@@ -783,6 +813,25 @@ mod test {
 
         let mut rng = FastRng::from_u64(20261013);
         let invoice = arbitrary::gen_value(&mut rng, any::<Invoice>());
+
+        // The spec's `pay_invoice` example. We ignore `metadata`.
+        let params = json!({
+            "invoice": invoice.to_string(),
+            "amount": 123,
+            "metadata": {},
+        });
+        let params = serde_json::from_value::<PayInvoiceRequest>(params);
+        let expected = PayInvoiceRequest {
+            invoice: invoice.clone(),
+            amount_msat: Some(123),
+        };
+        assert_eq!(params.unwrap(), expected);
+        let result = PayInvoiceResponse {
+            preimage: PaymentPreimage::from_array([0x13; 32]),
+            fees_paid_msat: 123,
+        };
+        let expected = json!({ "preimage": "13".repeat(32), "fees_paid": 123 });
+        assert_eq!(serde_json::to_value(result).unwrap(), expected);
 
         // The spec's `lookup_invoice` params: either field.
         let params = json!({ "payment_hash": "69".repeat(32) });
