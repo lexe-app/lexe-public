@@ -102,11 +102,21 @@ pub struct NwcClientInfo {
     pub created_at: TimestampMs,
     /// When this connection expires. [`None`] means it never expires.
     pub expires_at: Option<TimestampMs>,
+    /// Whether this connection has been revoked. Revocation is permanent.
+    pub is_revoked: bool,
     /// When this connection was last updated.
     pub updated_at: TimestampMs,
 }
 
 // ---- Requests and responses App <-> Node ---- //
+
+/// A request to list NWC clients.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[cfg_attr(any(test, feature = "test-utils"), derive(Eq, PartialEq, Arbitrary))]
+pub struct ListNwcClients {
+    /// Whether to return only clients which are currently valid.
+    pub valid_only: bool,
+}
 
 /// Response to list NWC clients.
 #[derive(Debug, PartialEq, Serialize, Deserialize)]
@@ -158,11 +168,14 @@ pub struct UpdateNwcClientRequest {
     /// Update the client's spending budget.
     #[serde(default)]
     pub budget: UpdateBudgetParams,
+    /// Set this to revoke the client. Revocation is permanent, so you cannot
+    /// unrevoke a client once it is revoked.
+    pub is_revoked: Option<bool>,
 }
 
 impl UpdateNwcClientRequest {
     /// Whether this update changes the client's grant: its methods,
-    /// expiration, or budget. Relabeling doesn't.
+    /// expiration, or budget. Relabeling and revoking don't change the grant.
     pub fn changes_grant(&self) -> bool {
         self.methods.is_some()
             || self.expires_at.is_some()
@@ -776,6 +789,11 @@ mod test {
     #[test]
     fn db_nwc_client_fields_roundtrip() {
         roundtrip::json_value_roundtrip_proptest::<DbNwcClientFields>();
+    }
+
+    #[test]
+    fn list_nwc_clients_roundtrip() {
+        roundtrip::query_string_roundtrip_proptest::<ListNwcClients>();
     }
 
     #[test]

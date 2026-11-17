@@ -98,8 +98,9 @@ use crate::{
         nwc::{
             CreateNwcClientRequest, CreateNwcClientResponse, DbNwcClient,
             DbNwcClientFields, GetNwcClients, ListNwcClientResponse,
-            NostrPkStruct, NwcListPayments, NwcListPaymentsResponse,
-            UpdateNwcClientRequest, UpdateNwcClientResponse, VecDbNwcClient,
+            ListNwcClients, NostrPkStruct, NwcListPayments,
+            NwcListPaymentsResponse, UpdateNwcClientRequest,
+            UpdateNwcClientResponse, VecDbNwcClient,
         },
         runner::{
             MegaNodeApiUserEvictRequest, MegaNodeApiUserRunRequest,
@@ -566,9 +567,11 @@ pub trait UserNodeRunApi {
     /// List NWC clients for the current user.
     /// Returns client info without sensitive data (no connection strings).
     ///
-    /// GET /user/v1/nwc_clients [`Empty`] -> [`ListNwcClientResponse`]
+    /// GET /user/v1/nwc_clients [`ListNwcClients`]
+    ///                       -> [`ListNwcClientResponse`]
     async fn list_nwc_clients(
         &self,
+        req: ListNwcClients,
     ) -> Result<ListNwcClientResponse, NodeApiError>;
 
     /// Create a new NWC client.
@@ -581,7 +584,7 @@ pub trait UserNodeRunApi {
         req: CreateNwcClientRequest,
     ) -> Result<CreateNwcClientResponse, NodeApiError>;
 
-    /// Update an existing NWC client's label.
+    /// Update an existing NWC client, e.g. to revoke it.
     ///
     /// PUT /user/v1/nwc_clients [`UpdateNwcClientRequest`]
     ///                       -> [`UpdateNwcClientResponse`]
@@ -589,14 +592,6 @@ pub trait UserNodeRunApi {
         &self,
         req: UpdateNwcClientRequest,
     ) -> Result<UpdateNwcClientResponse, NodeApiError>;
-
-    /// Delete an NWC client given its nostr client public key.
-    ///
-    /// DELETE /user/v1/nwc_clients [`NostrPkStruct`] -> [`Empty`]
-    async fn delete_nwc_client(
-        &self,
-        req: NostrPkStruct,
-    ) -> Result<Empty, NodeApiError>;
 }
 
 /// The bearer auth API exposed by the backend (sometimes via the gateway) to

@@ -165,8 +165,8 @@ pub(super) async fn handle_nwc_request(
     Ok(Bytes::from(resp_event_bytes))
 }
 
-/// Route a `client`'s decrypted request to its method, if the client hasn't
-/// expired and was granted it. Returns the serialized [`NwcResponsePayload`].
+/// Route a `client`'s decrypted request to its method, if the client is valid
+/// and was granted it. Returns the serialized [`NwcResponsePayload`].
 async fn dispatch(
     state: &RouterState,
     client: &NwcClient,
@@ -179,6 +179,10 @@ async fn dispatch(
         error_json(method, error)
     };
 
+    if client.is_revoked() {
+        let error = NwcError::unauthorized("This connection has been revoked");
+        return error_json(method, error);
+    }
     if client.is_expired_at(now) {
         let error = NwcError::unauthorized("This connection has expired");
         return error_json(method, error);

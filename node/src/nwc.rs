@@ -337,11 +337,11 @@ fn select_evictions<'a>(
     }
 
     let mut invalid = clients
-        .filter(|client| client.is_expired_at(now))
+        .filter(|client| !client.is_valid_at(now))
         .collect::<Vec<_>>();
     ensure!(
         invalid.len() >= num_evictions,
-        "Reached the max of {limit} NWC clients; delete one to add another"
+        "Reached the max of {limit} NWC clients; revoke one to add another"
     );
     invalid.sort_by_key(|client| client.created_at);
     let evictions = invalid
@@ -381,6 +381,8 @@ pub struct NwcClientData {
     /// The time after which we reject this connection's requests.
     /// [`None`] means it never expires.
     pub expires_at: Option<TimestampMs>,
+    /// Whether this connection has been revoked. Revocation is permanent.
+    pub is_revoked: bool,
 }
 
 impl NwcClientData {
@@ -551,6 +553,7 @@ impl NwcClient {
             budget,
             created_at: self.created_at,
             expires_at: self.data.expires_at,
+            is_revoked: self.data.is_revoked,
             updated_at: self.updated_at,
         }
     }
@@ -569,6 +572,16 @@ impl NwcClient {
     /// When this client expires. [`None`] means it never expires.
     pub(crate) fn expires_at(&self) -> Option<TimestampMs> {
         self.data.expires_at
+    }
+
+    /// Whether the client is valid at a given time (not revoked, not expired).
+    pub(crate) fn is_valid_at(&self, now: TimestampMs) -> bool {
+        !self.is_revoked() && !self.is_expired_at(now)
+    }
+
+    /// Whether the client has been revoked. Revocation is permanent.
+    pub(crate) fn is_revoked(&self) -> bool {
+        self.data.is_revoked
     }
 
     /// Whether the client is expired at the given time.
@@ -678,8 +691,8 @@ impl NwcClient {
             .tag(extensions)
     }
 
-    /// Apply an update to this client's label, methods, and expiration,
-    /// re-signing its info event to advertise any new methods.
+    /// Apply an update to this client's label, methods, expiration, and
+    /// revocation, re-signing its info event to advertise any new methods.
     pub(crate) fn update(
         &mut self,
         rng: &mut impl Crng,
@@ -690,6 +703,10 @@ impl NwcClient {
             Self::check_label(label)?;
         }
         let methods = req.methods.clone().map(grant_methods).transpose()?;
+        ensure!(
+            !(self.data.is_revoked && req.is_revoked == Some(false)),
+            "Cannot unrevoke a client"
+        );
 
         if let Some(label) = &req.label {
             self.data.label = label.clone();
@@ -700,6 +717,9 @@ impl NwcClient {
         }
         if let Some(expires_at) = req.expires_at {
             self.data.expires_at = expires_at;
+        }
+        if let Some(is_revoked) = req.is_revoked {
+            self.data.is_revoked = is_revoked;
         }
         Ok(())
     }
@@ -1004,6 +1024,7 @@ mod test {
                 NwcMethod::MakeInvoice,
             ]),
             expires_at: None,
+            is_revoked: false,
         }
     }
 
@@ -1384,6 +1405,7 @@ mod test {
             methods,
             expires_at,
             budget: Default::default(),
+            is_revoked: None,
         };
 
         // Labels are at most `MAX_LABEL_LEN` bytes
@@ -1418,6 +1440,17 @@ mod test {
         let req = update(None, None, Some(None));
         client.update(&mut rng, &req, now).unwrap();
         assert_eq!(client.expires_at(), None);
+
+        // Revocation is permanent
+        let revoke = |is_revoked| UpdateNwcClientRequest {
+            is_revoked: Some(is_revoked),
+            ..update(None, None, None)
+        };
+        client.update(&mut rng, &revoke(true), now).unwrap();
+        assert!(client.is_revoked());
+        client.update(&mut rng, &revoke(false), now).unwrap_err();
+        client.update(&mut rng, &revoke(true), now).unwrap();
+        assert!(client.is_revoked());
     }
 
     /// Evict the oldest invalid clients, just enough to fit another.
@@ -1425,9 +1458,10 @@ mod test {
     fn test_select_evictions() {
         let mut rng = FastRng::from_u64(20261117);
         let now = TimestampMs::from_secs_u32(20261117);
-        let mut client = |created_secs, expires_at| {
+        let mut client = |created_secs, expires_at, is_revoked| {
             let data = NwcClientData {
                 expires_at,
+                is_revoked,
                 ..test_data("test")
             };
             NwcClient::new(
@@ -1441,22 +1475,22 @@ mod test {
             .0
         };
         let expired = Some(TimestampMs::from_secs_u32(1));
-        let valid = client(1, None);
-        let old_expired = client(2, expired);
-        let new_expired = client(3, expired);
+        let valid = client(1, None, false);
+        let old_expired = client(2, expired, false);
+        let new_revoked = client(3, None, true);
         let pk = |client: &NwcClient| *client.keys.client_nostr_pk();
         let select = |clients: &[&NwcClient], limit| {
             select_evictions(clients.iter().copied(), now, limit)
         };
 
         // Room for another
-        let clients = [&valid, &new_expired, &old_expired];
+        let clients = [&valid, &new_revoked, &old_expired];
         assert_eq!(select(&clients, 4).unwrap(), []);
         // Full
         assert_eq!(select(&clients, 3).unwrap(), [pk(&old_expired)]);
         // Over the limit, e.g. if it was lowered
         let evictions = select(&clients, 2).unwrap();
-        assert_eq!(evictions, [pk(&old_expired), pk(&new_expired)]);
+        assert_eq!(evictions, [pk(&old_expired), pk(&new_revoked)]);
         // Too few invalid clients
         select(&clients, 1).unwrap_err();
     }
@@ -1533,6 +1567,7 @@ mod test {
                 label: "test".to_owned(),
                 methods,
                 expires_at: None,
+                is_revoked: false,
             };
             let (client, _) = NwcClient::new(
                 rng,

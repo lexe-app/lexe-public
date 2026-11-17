@@ -215,8 +215,7 @@ pub(crate) fn user_router(state: Arc<RouterState>) -> Router<()> {
         .route("/user/v1/nwc_clients",
             scoped::get(ListNwcClients, user::list_nwc_clients)
                 .merge(scoped::post(CreateNwcClient, user::create_nwc_client))
-                .merge(scoped::put(UpdateNwcClient, user::update_nwc_client))
-                .merge(scoped::delete(DeleteNwcClient, user::delete_nwc_client)));
+                .merge(scoped::put(UpdateNwcClient, user::update_nwc_client)));
 
     // Legacy `/app/*` routes for clients predating the migration to `/user`.
     //
@@ -305,8 +304,7 @@ pub(crate) fn user_router(state: Arc<RouterState>) -> Router<()> {
         .route("/app/nwc_clients",
             scoped::get(ListNwcClients, user::list_nwc_clients)
                 .merge(scoped::post(CreateNwcClient, user::create_nwc_client))
-                .merge(scoped::put(UpdateNwcClient, user::update_nwc_client))
-                .merge(scoped::delete(DeleteNwcClient, user::delete_nwc_client)));
+                .merge(scoped::put(UpdateNwcClient, user::update_nwc_client)));
 
     Router::new()
         .merge(user_routes)

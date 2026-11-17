@@ -297,7 +297,6 @@ impl Scope {
                     UpdateRevocableClient,
                     CreateNwcClient,
                     UpdateNwcClient,
-                    DeleteNwcClient,
                     SetupGdrive,
                     UpdateHumanBitcoinAddress,
                     UpdateUserSettings,
@@ -560,7 +559,6 @@ pub enum Permission {
     UpdateRevocableClient,
     CreateNwcClient,
     UpdateNwcClient,
-    DeleteNwcClient,
     SetupGdrive,
     UpdateHumanBitcoinAddress,
     UpdateUserSettings,
@@ -616,7 +614,6 @@ impl Permission {
             Permission::UpdateRevocableClient => "update_revocable_client",
             Permission::CreateNwcClient => "create_nwc_client",
             Permission::UpdateNwcClient => "update_nwc_client",
-            Permission::DeleteNwcClient => "delete_nwc_client",
             Permission::SetupGdrive => "setup_gdrive",
             Permission::UpdateHumanBitcoinAddress =>
                 "update_human_bitcoin_address",
@@ -733,7 +730,6 @@ mod test {
             Permission::UpdateRevocableClient,
             Permission::CreateNwcClient,
             Permission::UpdateNwcClient,
-            Permission::DeleteNwcClient,
             Permission::SetupGdrive,
             Permission::UpdateHumanBitcoinAddress,
             Permission::UpdateUserSettings,
@@ -800,7 +796,7 @@ mod test {
     ///   snapshot.
     #[test]
     fn json_backwards_compat() {
-        let permissions_ser = r#"["node_info","list_channels","get_human_bitcoin_address","get_user_settings","get_payments_by_indexes","get_new_payments","get_updated_payments","get_payment_by_id","list_broadcasted_txs","backup_info","debug_info","list_revocable_clients","list_nwc_clients","list_peers","get_network_graph","get_prob_scorer","get_utxos","get_next_unused_address","get_exclusive_address","create_invoice","create_offer","resync","cancel_payment","open_channel","open_channel_preflight","close_channel","close_channel_preflight","connect_peer","disconnect_peer","pay_invoice","pay_invoice_preflight","pay_offer","pay_offer_preflight","pay_onchain","pay_onchain_preflight","create_payer_proof","update_personal_note","run_partner_payout_round","update_channel_config","archive_channel","sign_message","create_revocable_client","update_revocable_client","create_nwc_client","update_nwc_client","delete_nwc_client","setup_gdrive","update_human_bitcoin_address","update_user_settings","get_file"]"#;
+        let permissions_ser = r#"["node_info","list_channels","get_human_bitcoin_address","get_user_settings","get_payments_by_indexes","get_new_payments","get_updated_payments","get_payment_by_id","list_broadcasted_txs","backup_info","debug_info","list_revocable_clients","list_nwc_clients","list_peers","get_network_graph","get_prob_scorer","get_utxos","get_next_unused_address","get_exclusive_address","create_invoice","create_offer","resync","cancel_payment","open_channel","open_channel_preflight","close_channel","close_channel_preflight","connect_peer","disconnect_peer","pay_invoice","pay_invoice_preflight","pay_offer","pay_offer_preflight","pay_onchain","pay_onchain_preflight","create_payer_proof","update_personal_note","run_partner_payout_round","update_channel_config","archive_channel","sign_message","create_revocable_client","update_revocable_client","create_nwc_client","update_nwc_client","setup_gdrive","update_human_bitcoin_address","update_user_settings","get_file"]"#;
         roundtrip::json_unit_enum_backwards_compat::<Permission>(
             permissions_ser,
         );

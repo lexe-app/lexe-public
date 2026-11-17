@@ -31,7 +31,7 @@ use lexe_api::{
         },
         nwc::{
             CreateNwcClientRequest, CreateNwcClientResponse,
-            ListNwcClientResponse, NostrPkStruct, UpdateNwcClientRequest,
+            ListNwcClientResponse, ListNwcClients, UpdateNwcClientRequest,
             UpdateNwcClientResponse,
         },
     },
@@ -1013,20 +1013,23 @@ async fn build_upsert_custom_hba_request(
     Ok((token, req))
 }
 
-/// List all NWC clients for the current user.
+/// List the current user's NWC clients.
 ///
 /// Returns client info without the connection string URI.
 pub(super) async fn list_nwc_clients(
     State(state): State<Arc<RouterState>>,
+    LxQuery(req): LxQuery<ListNwcClients>,
 ) -> Result<LxJson<ListNwcClientResponse>, NodeApiError> {
     // Pair each client with its budget. Skip clients which somehow have no
     // budget, rather than failing the list.
+    let now = TimestampMs::now();
     let mut budget_infos = state.payments_manager.budget_infos().await;
     let mut clients = state
         .nwc_clients
         .lock()
         .await
         .iter()
+        .filter(|client| !req.valid_only || client.is_valid_at(now))
         .filter_map(|client| {
             let client_pk = client.client_pk();
             let Some(budget) = budget_infos.remove(&client_pk) else {
@@ -1104,6 +1107,7 @@ pub(super) async fn create_nwc_client(
             label: req.label,
             methods,
             expires_at: req.expires_at,
+            is_revoked: false,
         },
         now,
     );
@@ -1207,21 +1211,4 @@ pub(super) async fn update_nwc_client(
     let client_info = nwc_client.to_nwc_client_info(budget);
 
     Ok(LxJson(UpdateNwcClientResponse { client_info }))
-}
-
-/// Delete an NWC client.
-// TODO(phlip9): Revoke instead, like revocable clients. Deleting leaves the
-// client's budget behind.
-pub(super) async fn delete_nwc_client(
-    State(state): State<Arc<RouterState>>,
-    LxJson(req): LxJson<NostrPkStruct>,
-) -> Result<LxJson<Empty>, NodeApiError> {
-    state
-        .nwc_clients
-        .lock()
-        .await
-        .remove(&req.nostr_pk)
-        .await
-        .map_err(NodeApiError::command)?;
-    Ok(LxJson(Empty {}))
 }

@@ -43,7 +43,7 @@ use lexe_api::{
         },
         nwc::{
             CreateNwcClientRequest, CreateNwcClientResponse,
-            ListNwcClientResponse, NostrPkStruct, UpdateNwcClientRequest,
+            ListNwcClientResponse, ListNwcClients, UpdateNwcClientRequest,
             UpdateNwcClientResponse,
         },
     },
@@ -953,11 +953,12 @@ impl UserNodeRunApi for NodeClient {
 
     async fn list_nwc_clients(
         &self,
+        req: ListNwcClients,
     ) -> Result<ListNwcClientResponse, NodeApiError> {
         let run_rest = &self.authed_run_rest().await?.client;
         let run_url = &self.inner.run_url;
         let url = format!("{run_url}/user/v1/nwc_clients");
-        let req = run_rest.get(url, &Empty {});
+        let req = run_rest.get(url, &req);
         run_rest.send(req).await
     }
 
@@ -980,17 +981,6 @@ impl UserNodeRunApi for NodeClient {
         let run_url = &self.inner.run_url;
         let url = format!("{run_url}/user/v1/nwc_clients");
         let req = run_rest.put(url, &req);
-        run_rest.send(req).await
-    }
-
-    async fn delete_nwc_client(
-        &self,
-        req: NostrPkStruct,
-    ) -> Result<Empty, NodeApiError> {
-        let run_rest = &self.authed_run_rest().await?.client;
-        let run_url = &self.inner.run_url;
-        let url = format!("{run_url}/user/v1/nwc_clients");
-        let req = run_rest.delete(url, &req);
         run_rest.send(req).await
     }
 }
