@@ -12,7 +12,7 @@ use lexe_api::{
     budget::{ClientPk, models::BudgetInfo},
     models::nwc::{
         DbNwcClient, DbNwcClientFields, NostrPk, NwcClientInfo,
-        nip47::NwcMethod,
+        UpdateNwcClientRequest, nip47::NwcMethod,
     },
     revocable_clients::{
         RevocableClient, RevocableClients,
@@ -528,6 +528,11 @@ impl NwcClient {
         &self.data.methods
     }
 
+    /// When this client expires. [`None`] means it never expires.
+    pub(crate) fn expires_at(&self) -> Option<TimestampMs> {
+        self.data.expires_at
+    }
+
     /// Whether the client is expired at the given time.
     pub(crate) fn is_expired_at(&self, now: TimestampMs) -> bool {
         self.data
@@ -635,13 +640,28 @@ impl NwcClient {
             .tag(extensions)
     }
 
-    pub(crate) fn update_label(
+    /// Apply an update to this client's label, methods, and expiration,
+    /// re-signing its info event to advertise any new methods.
+    pub(crate) fn update(
         &mut self,
-        label: Option<String>,
+        rng: &mut impl Crng,
+        req: &UpdateNwcClientRequest,
+        now: TimestampMs,
     ) -> anyhow::Result<()> {
-        if let Some(label) = label {
-            Self::check_label(&label)?;
-            self.data.label = label;
+        if let Some(label) = &req.label {
+            Self::check_label(label)?;
+        }
+        let methods = req.methods.clone().map(grant_methods).transpose()?;
+
+        if let Some(label) = &req.label {
+            self.data.label = label.clone();
+        }
+        if let Some(methods) = methods {
+            self.data.methods = methods;
+            self.refresh_info_event(rng, now);
+        }
+        if let Some(expires_at) = req.expires_at {
+            self.data.expires_at = expires_at;
         }
         Ok(())
     }
@@ -1308,10 +1328,10 @@ mod test {
     }
 
     #[test]
-    fn test_update_label() {
+    fn test_update() {
         let mut rng = FastRng::from_u64(2025121306);
         let now = TimestampMs::from_secs_u32(2025121306);
-        let (mut connection, _) = NwcClient::new(
+        let (mut client, _) = NwcClient::new(
             &mut rng,
             &test_nwc_master_key(),
             DeployEnv::Prod,
@@ -1319,20 +1339,47 @@ mod test {
             test_data("Original Label"),
             now,
         );
-
-        assert_eq!(connection.data.label, "Original Label");
-
-        connection
-            .update_label(Some("Updated Label".to_string()))
-            .unwrap();
-        assert_eq!(connection.data.label, "Updated Label");
+        let client_nostr_pk = *client.keys.client_nostr_pk();
+        let update = |label, methods, expires_at| UpdateNwcClientRequest {
+            client_nostr_pk,
+            label,
+            methods,
+            expires_at,
+            budget: Default::default(),
+        };
 
         // Labels are at most `MAX_LABEL_LEN` bytes
         let max_label = "x".repeat(NwcClient::MAX_LABEL_LEN);
-        connection.update_label(Some(max_label.clone())).unwrap();
+        let req = update(Some(max_label.clone()), None, None);
+        client.update(&mut rng, &req, now).unwrap();
+        assert_eq!(client.data.label, max_label);
         let long_label = "x".repeat(NwcClient::MAX_LABEL_LEN + 1);
-        connection.update_label(Some(long_label)).unwrap_err();
-        assert_eq!(connection.data.label, max_label);
+        let req = update(Some(long_label), None, None);
+        client.update(&mut rng, &req, now).unwrap_err();
+        assert_eq!(client.data.label, max_label);
+
+        // An invalid update changes nothing
+        let unsupported = BTreeSet::from([NwcMethod::PayKeysend]);
+        let req = update(Some("Invalid".to_owned()), Some(unsupported), None);
+        client.update(&mut rng, &req, now).unwrap_err();
+        assert_eq!(client.data.label, max_label);
+
+        // New methods are granted and advertised
+        let methods = BTreeSet::from([NwcMethod::GetBalance]);
+        let req = update(None, Some(methods), None);
+        client.update(&mut rng, &req, now).unwrap();
+        let granted =
+            BTreeSet::from([NwcMethod::GetInfo, NwcMethod::GetBalance]);
+        assert_eq!(client.data.methods, granted);
+        assert!(!client.info_event_is_stale());
+
+        // The expiration can be set and cleared
+        let req = update(None, None, Some(Some(now)));
+        client.update(&mut rng, &req, now).unwrap();
+        assert_eq!(client.expires_at(), Some(now));
+        let req = update(None, None, Some(None));
+        client.update(&mut rng, &req, now).unwrap();
+        assert_eq!(client.expires_at(), None);
     }
 
     #[test]

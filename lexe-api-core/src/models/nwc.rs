@@ -12,14 +12,17 @@ use lexe_byte_array::ByteArray;
 #[cfg(any(test, feature = "test-utils"))]
 use lexe_common::test_utils::arbitrary;
 use lexe_common::{RefCast, time::TimestampMs};
-use lexe_serde::{base64_or_bytes, hexstr_or_bytes};
+use lexe_serde::{
+    base64_or_bytes, hexstr_or_bytes,
+    optopt::{self, none},
+};
 use lexe_std::const_utils;
 #[cfg(any(test, feature = "test-utils"))]
 use proptest_derive::Arbitrary;
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    budget::models::{BudgetInfo, BudgetParams},
+    budget::models::{BudgetInfo, BudgetParams, UpdateBudgetParams},
     types::payments::{DbPaymentV2, PaymentDirection, PaymentStatus},
 };
 
@@ -133,21 +136,38 @@ pub struct CreateNwcClientRequest {
     pub expires_at: Option<TimestampMs>,
 }
 
-/// Request to update an existing NWC client.
-// TODO(a-mpch): Add option to update budget limits, budget restriction type
-// (single-use, monthly, yearly, total, etc.).
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[cfg_attr(any(test, feature = "test-utils"), derive(Arbitrary))]
+/// Request to update an existing NWC client. Fields which are [`None`] are
+/// not updated.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[cfg_attr(any(test, feature = "test-utils"), derive(PartialEq, Arbitrary))]
 pub struct UpdateNwcClientRequest {
     /// The client public key identifying the client to update.
     pub client_nostr_pk: NostrPk,
-    /// Updated human-readable label for this client, at most 64 bytes. If
-    /// `None`, the label is not updated.
+    /// Set this client's label, at most 64 bytes.
     #[cfg_attr(
         any(test, feature = "test-utils"),
         proptest(strategy = "arbitrary::any_option_string()")
     )]
     pub label: Option<String>,
+    /// Set the NWC methods granted to this client, like
+    /// [`CreateNwcClientRequest::methods`].
+    pub methods: Option<BTreeSet<nip47::NwcMethod>>,
+    /// Set this client's expiration (`Some(None)` means never expire).
+    #[serde(default, skip_serializing_if = "none", with = "optopt")]
+    pub expires_at: Option<Option<TimestampMs>>,
+    /// Update the client's spending budget.
+    #[serde(default)]
+    pub budget: UpdateBudgetParams,
+}
+
+impl UpdateNwcClientRequest {
+    /// Whether this update changes the client's grant: its methods,
+    /// expiration, or budget. Relabeling doesn't.
+    pub fn changes_grant(&self) -> bool {
+        self.methods.is_some()
+            || self.expires_at.is_some()
+            || !self.budget.is_noop()
+    }
 }
 
 /// Response for creating a new NWC client.

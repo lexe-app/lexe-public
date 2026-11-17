@@ -4,6 +4,7 @@ use anyhow::{Context, anyhow, ensure};
 use axum::extract::State;
 use gdrive::gvfs::GvfsRootName;
 use lexe_api::{
+    budget::ClientPk,
     def::{FiatRatesBackendApi, NodeBackendApi},
     error::{CommonApiError, CommonErrorKind, NodeApiError},
     models::{
@@ -1133,30 +1134,73 @@ pub(super) async fn create_nwc_client(
     }))
 }
 
-/// Update an existing NWC client's label.
+/// Update an existing NWC client.
 pub(super) async fn update_nwc_client(
+    auth: VerifiedClientAuthorization,
     State(state): State<Arc<RouterState>>,
     LxJson(req): LxJson<UpdateNwcClientRequest>,
 ) -> Result<LxJson<UpdateNwcClientResponse>, NodeApiError> {
+    if req.changes_grant() {
+        auth.require_unlimited_budget(&state.payments_manager)
+            .await
+            .map_err(NodeApiError::from)?;
+    }
+
     let mut nwc_clients = state.nwc_clients.lock().await;
+
+    // Validate the budget update before updating the client, so that an
+    // invalid budget update leaves the client untouched. Only NWC client
+    // updates reconfigure NWC budgets, so the lock keeps this valid.
+    let client_pk = ClientPk::Nwc(req.client_nostr_pk);
+    let budget_has_update = !req.budget.is_noop();
+    if budget_has_update {
+        state
+            .payments_manager
+            .check_reconfigure_budget(&client_pk, req.budget.clone())
+            .await
+            .map_err(NodeApiError::command)?;
+    }
+
     let mut nwc_client = nwc_clients
         .get(&req.client_nostr_pk)
         .context("NWC client not found")
         .map_err(NodeApiError::command)?
         .clone();
-    nwc_client
-        .update_label(req.label)
-        .map_err(NodeApiError::command)?;
 
     let mut rng = SysRng::new();
+    let now = TimestampMs::now();
+    nwc_client
+        .update(&mut rng, &req, now)
+        .map_err(NodeApiError::command)?;
+    auth.require_nwc_update_covered(
+        &req,
+        &nwc::required_permissions(nwc_client.methods()),
+        nwc_client.expires_at(),
+        &state.revocable_clients.0.read().unwrap(),
+    )
+    .map_err(NodeApiError::from)?;
+
+    // The client is stored in the DB and its budget in the VFS, so they can't
+    // be persisted atomically. Persist the budget first, so that a failed
+    // update can't leave an expanded grant with its old budget.
+    let budget = if budget_has_update {
+        let upserts = Vec::new();
+        state
+            .payments_manager
+            .reconfigure_budget(client_pk, req.budget, upserts)
+            .await
+            .context("Failed to persist the client's budget")
+            .map_err(NodeApiError::command)?
+    } else {
+        state
+            .payments_manager
+            .budget_info(&client_pk)
+            .await
+            .map_err(NodeApiError::command)?
+    };
+
     let nwc_client = nwc_clients
         .update(&mut rng, nwc_client)
-        .await
-        .map_err(NodeApiError::command)?;
-
-    let budget = state
-        .payments_manager
-        .budget_info(&nwc_client.client_pk())
         .await
         .map_err(NodeApiError::command)?;
     let client_info = nwc_client.to_nwc_client_info(budget);

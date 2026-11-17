@@ -14,6 +14,7 @@ use axum::{
 use lexe_api_core::{
     budget::{ClientPk, GetClientBudgetPolicy},
     error::{CommonApiError, CommonErrorKind},
+    models::nwc::UpdateNwcClientRequest,
     revocable_clients::{
         ListRevocableClientsHandle, RevocableClient, RevocableClients,
         models::UpdateClientWithBudgetRequest,
@@ -195,6 +196,29 @@ impl VerifiedClientAuthorization {
     ) -> Result<(), CommonApiError> {
         let current = Self::resolve(self.cert_kind, clients)?;
         current.require(Permission::CreateNwcClient)?;
+        current.require_permissions_covered(permissions)?;
+        current.require_expiration_covered(expires_at)
+    }
+
+    /// Authorize an NWC client update against the current store.
+    ///
+    /// If the update changes the client's grant, our own credential must
+    /// cover the client's resulting `permissions` and `expires_at`, like
+    /// [`require_update_covered`](Self::require_update_covered).
+    pub fn require_nwc_update_covered(
+        &self,
+        req: &UpdateNwcClientRequest,
+        permissions: &ClientPermissions,
+        expires_at: Option<TimestampMs>,
+        clients: &RevocableClients,
+    ) -> Result<(), CommonApiError> {
+        let current = Self::resolve(self.cert_kind, clients)?;
+        current.require(Permission::UpdateNwcClient)?;
+
+        if !req.changes_grant() {
+            return Ok(());
+        }
+
         current.require_permissions_covered(permissions)?;
         current.require_expiration_covered(expires_at)
     }
