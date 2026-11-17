@@ -264,10 +264,6 @@ impl LockedNwcClients<'_> {
         self.clients.values()
     }
 
-    pub(crate) fn len(&self) -> usize {
-        self.clients.len()
-    }
-
     /// Persist a new `client` to the backend, then cache it.
     pub(crate) async fn insert(
         &mut self,
@@ -312,6 +308,48 @@ impl LockedNwcClients<'_> {
         self.clients.remove(client_nostr_pk);
         self.persister.delete_nwc_client(*client_nostr_pk).await
     }
+
+    /// Make room for another client within `limit` by removing the oldest
+    /// invalid clients, if needed. Returns the removed clients' pks.
+    pub(crate) async fn evict_invalid(
+        &mut self,
+        now: TimestampMs,
+        limit: usize,
+    ) -> anyhow::Result<Vec<NostrPk>> {
+        let evictions = select_evictions(self.clients.values(), now, limit)?;
+        for client_nostr_pk in &evictions {
+            self.remove(client_nostr_pk).await?;
+        }
+        Ok(evictions)
+    }
+}
+
+/// The oldest invalid `clients` to evict to make room for another within
+/// `limit`. Errors if too few are invalid.
+fn select_evictions<'a>(
+    clients: impl ExactSizeIterator<Item = &'a NwcClient>,
+    now: TimestampMs,
+    limit: usize,
+) -> anyhow::Result<Vec<NostrPk>> {
+    let num_evictions = (clients.len() + 1).saturating_sub(limit);
+    if num_evictions == 0 {
+        return Ok(Vec::new());
+    }
+
+    let mut invalid = clients
+        .filter(|client| client.is_expired_at(now))
+        .collect::<Vec<_>>();
+    ensure!(
+        invalid.len() >= num_evictions,
+        "Reached the max of {limit} NWC clients; delete one to add another"
+    );
+    invalid.sort_by_key(|client| client.created_at);
+    let evictions = invalid
+        .into_iter()
+        .take(num_evictions)
+        .map(|client| *client.keys.client_nostr_pk())
+        .collect();
+    Ok(evictions)
 }
 
 /// NWC (Nostr Wallet Connect) client connection.
@@ -1380,6 +1418,47 @@ mod test {
         let req = update(None, None, Some(None));
         client.update(&mut rng, &req, now).unwrap();
         assert_eq!(client.expires_at(), None);
+    }
+
+    /// Evict the oldest invalid clients, just enough to fit another.
+    #[test]
+    fn test_select_evictions() {
+        let mut rng = FastRng::from_u64(20261117);
+        let now = TimestampMs::from_secs_u32(20261117);
+        let mut client = |created_secs, expires_at| {
+            let data = NwcClientData {
+                expires_at,
+                ..test_data("test")
+            };
+            NwcClient::new(
+                &mut rng,
+                &test_nwc_master_key(),
+                DeployEnv::Prod,
+                &test_username(),
+                data,
+                TimestampMs::from_secs_u32(created_secs),
+            )
+            .0
+        };
+        let expired = Some(TimestampMs::from_secs_u32(1));
+        let valid = client(1, None);
+        let old_expired = client(2, expired);
+        let new_expired = client(3, expired);
+        let pk = |client: &NwcClient| *client.keys.client_nostr_pk();
+        let select = |clients: &[&NwcClient], limit| {
+            select_evictions(clients.iter().copied(), now, limit)
+        };
+
+        // Room for another
+        let clients = [&valid, &new_expired, &old_expired];
+        assert_eq!(select(&clients, 4).unwrap(), []);
+        // Full
+        assert_eq!(select(&clients, 3).unwrap(), [pk(&old_expired)]);
+        // Over the limit, e.g. if it was lowered
+        let evictions = select(&clients, 2).unwrap();
+        assert_eq!(evictions, [pk(&old_expired), pk(&new_expired)]);
+        // Too few invalid clients
+        select(&clients, 1).unwrap_err();
     }
 
     #[test]

@@ -1065,16 +1065,6 @@ pub(super) async fn create_nwc_client(
     )
     .map_err(NodeApiError::from)?;
 
-    // Hold the lock through the persist, so that concurrent creates can't
-    // exceed the limit.
-    let mut nwc_clients = state.nwc_clients.lock().await;
-    if nwc_clients.len() >= NwcClient::MAX_CLIENTS {
-        let max = NwcClient::MAX_CLIENTS;
-        return Err(NodeApiError::command(format!(
-            "Reached the max of {max} NWC clients; delete one to add another"
-        )));
-    }
-
     let username = state
         .persister
         .read_human_bitcoin_address()
@@ -1094,6 +1084,16 @@ pub(super) async fn create_nwc_client(
         .await
         .map_err(NodeApiError::command)?;
 
+    // We don't allow more than `MAX_CLIENTS` clients for DoS reasons. Like
+    // revocable clients, if we're at the limit, we evict the oldest invalid
+    // client(s). Hold the lock through the persist, so that concurrent
+    // creates can't exceed the limit.
+    let mut nwc_clients = state.nwc_clients.lock().await;
+    let evicted = nwc_clients
+        .evict_invalid(now, NwcClient::MAX_CLIENTS)
+        .await
+        .map_err(NodeApiError::command)?;
+
     let mut rng = SysRng::new();
     let (nwc_client, connection_string) = NwcClient::new(
         &mut rng,
@@ -1109,9 +1109,10 @@ pub(super) async fn create_nwc_client(
     );
 
     // Persist the budget first, so the client never exists without one. If
-    // persisting the client then fails, its budget is just left unused.
+    // persisting the client then fails, its budget is just left unused. Also
+    // delete the evicted clients' budgets.
     let upserts = Vec::new();
-    let deletions = Vec::new();
+    let deletions = evicted.into_iter().map(ClientPk::Nwc).collect();
     let budget = state
         .payments_manager
         .persist_new_budget(nwc_client.client_pk(), budget, upserts, deletions)
