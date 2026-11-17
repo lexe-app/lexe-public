@@ -922,19 +922,12 @@ pub(super) async fn setup_gdrive(
 pub(super) async fn get_human_bitcoin_address(
     State(state): State<Arc<RouterState>>,
 ) -> Result<LxJson<GetHumanBitcoinAddressResponse>, NodeApiError> {
-    let token = state
+    state
         .persister
-        .get_token()
+        .read_human_bitcoin_address()
         .await
-        .map_err(NodeApiError::command)?;
-
-    let hba = state
-        .persister
-        .backend_api()
-        .get_human_bitcoin_address(token)
-        .await
-        .map_err(NodeApiError::command)?;
-    Ok(LxJson(hba))
+        .map(LxJson)
+        .map_err(NodeApiError::command)
 }
 
 pub(super) async fn get_human_bitcoin_address_v1(
@@ -1099,8 +1092,14 @@ pub(super) async fn create_nwc_client(
     )
     .map_err(NodeApiError::from)?;
 
-    let LxJson(hba) = get_human_bitcoin_address(State(state.clone())).await?;
-    let username = hba.hba.hba.username;
+    let username = state
+        .persister
+        .read_human_bitcoin_address()
+        .await
+        .map_err(NodeApiError::command)?
+        .hba
+        .hba
+        .username;
 
     let mut rng = SysRng::new();
     let now = TimestampMs::now();

@@ -53,8 +53,9 @@ use lexe_api::{
     error::{BackendApiError, BackendErrorKind},
     models::{
         command::{
-            GetNewPayments, GetUpdatedPaymentMetadata, GetUpdatedPayments,
-            PaymentIdStruct, VecPaymentId,
+            GetHumanBitcoinAddressResponse, GetNewPayments,
+            GetUpdatedPaymentMetadata, GetUpdatedPayments, PaymentIdStruct,
+            VecPaymentId,
         },
         nwc::{
             DbNwcClient, DbNwcClientFields, GetNwcClients, NwcListPayments,
@@ -430,6 +431,17 @@ impl NodePersister {
             .await
             .map(|Scids { scids }| scids)
             .context("Could not fetch scids")
+    }
+
+    /// Read the user's active HBA.
+    pub(crate) async fn read_human_bitcoin_address(
+        &self,
+    ) -> anyhow::Result<GetHumanBitcoinAddressResponse> {
+        let token = self.get_token().await?;
+        self.backend_api
+            .get_human_bitcoin_address(token)
+            .await
+            .context("Could not fetch HBA")
     }
 
     /// Read an NWC client from the DB and decrypt it.
