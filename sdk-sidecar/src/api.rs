@@ -18,12 +18,14 @@ use lexe::{
             WithdrawLnurlRequest as SdkWithdrawLnurlRequest,
         },
         payment::{
-            Order, PaymentCreatedIndex, PaymentFilter, PaymentUpdatedIndex,
+            OpaqueMetadata, Order, PaymentCreatedIndex, PaymentFilter,
+            PaymentUpdatedIndex,
         },
         util::Ppm,
     },
     util::ed25519,
 };
+use lexe_api::types::payments::deserialize_optional_metadata;
 use lexe_common::time::TimestampMs;
 use serde::{Deserialize, Serialize};
 
@@ -98,6 +100,8 @@ pub struct PayRequest {
     pub amount: Option<Amount>,
     pub message: Option<String>,
     pub personal_note: Option<String>,
+    #[serde(default, deserialize_with = "deserialize_optional_metadata")]
+    pub metadata: Option<OpaqueMetadata>,
 }
 
 impl PayRequest {
@@ -109,6 +113,7 @@ impl PayRequest {
             amount,
             message,
             personal_note,
+            metadata,
         } = self;
 
         let err_msg_with = |field| format!("Found duplicate '{field}' field.");
@@ -128,12 +133,17 @@ impl PayRequest {
             !(personal_note.is_some() && other.personal_note.is_some()),
             err_msg_with("personal_note")
         );
+        ensure!(
+            !(metadata.is_some() && other.metadata.is_some()),
+            err_msg_with("metadata")
+        );
 
         let merged = Self {
             payable: payable.or(other.payable),
             amount: amount.or(other.amount),
             message: message.or(other.message),
             personal_note: personal_note.or(other.personal_note),
+            metadata: metadata.or(other.metadata),
         };
 
         Ok(merged)
@@ -151,6 +161,8 @@ pub struct PayLnurlRequest {
     pub partner_pk: Option<UserPk>,
     pub partner_prop_fee: Option<Ppm>,
     pub partner_base_fee: Option<Amount>,
+    #[serde(default, deserialize_with = "deserialize_optional_metadata")]
+    pub metadata: Option<OpaqueMetadata>,
 }
 
 impl From<PayLnurlRequest> for SdkPayLnurlRequest {
@@ -164,7 +176,7 @@ impl From<PayLnurlRequest> for SdkPayLnurlRequest {
             partner_pk: req.partner_pk,
             partner_prop_fee: req.partner_prop_fee,
             partner_base_fee: req.partner_base_fee,
-            metadata: None,
+            metadata: req.metadata,
         }
     }
 }
@@ -178,6 +190,8 @@ pub struct WithdrawLnurlRequest {
     pub amount: Option<Amount>,
     pub description: Option<String>,
     pub personal_note: Option<String>,
+    #[serde(default, deserialize_with = "deserialize_optional_metadata")]
+    pub metadata: Option<OpaqueMetadata>,
 }
 
 impl WithdrawLnurlRequest {
@@ -189,6 +203,7 @@ impl WithdrawLnurlRequest {
             amount,
             description,
             personal_note,
+            metadata,
         } = self;
 
         let err_msg_with = |field| format!("Found duplicate '{field}' field.");
@@ -208,12 +223,17 @@ impl WithdrawLnurlRequest {
             !(personal_note.is_some() && other.personal_note.is_some()),
             err_msg_with("personal_note")
         );
+        ensure!(
+            !(metadata.is_some() && other.metadata.is_some()),
+            err_msg_with("metadata")
+        );
 
         let merged = Self {
             lnurl: lnurl.or(other.lnurl),
             amount: amount.or(other.amount),
             description: description.or(other.description),
             personal_note: personal_note.or(other.personal_note),
+            metadata: metadata.or(other.metadata),
         };
 
         Ok(merged)
@@ -228,7 +248,7 @@ impl From<WithdrawLnurlRequest> for SdkWithdrawLnurlRequest {
             amount: req.amount,
             description: req.description,
             personal_note: req.personal_note,
-            metadata: None,
+            metadata: req.metadata,
         }
     }
 }
