@@ -2022,10 +2022,8 @@ impl PaymentsData {
             }
             PaymentStatus::Completed | PaymentStatus::Failed => {
                 self.pending.remove(&id);
-
-                let soft = true;
-                // Errors if `id` isn't in the cache -- ignore.
-                let _ = self.finalized_payments_cache.replace(id, pwm, soft);
+                // Callers often read a payment just after it finalizes
+                self.finalized_payments_cache.insert(id, pwm);
             }
         }
 
