@@ -61,7 +61,7 @@ use lexe_ln::{
         PaymentV2, PaymentWithMetadata, outbound::LxOutboundPaymentFailure,
     },
 };
-use lexe_std::{backoff::Backoff, const_assert};
+use lexe_std::const_assert;
 use serde::{Deserialize, Serialize};
 use tokio::time::Instant;
 use tracing::warn;
@@ -404,42 +404,30 @@ async fn pay_invoice(
         }
     })?;
 
-    // Poll until the payment finishes
-    let finished = async {
-        let mut backoff = Backoff::new(50, 1_000);
-        loop {
-            let pwm = state
-                .payments_manager
-                .get_payment(&id)
-                .await
-                .map_err(NwcError::internal)?
-                .ok_or_else(|| NwcError::internal("Payment not found"))?;
-            match pwm.payment.status() {
-                PaymentStatus::Pending =>
-                    tokio::time::sleep(backoff.next_delay()).await,
-                PaymentStatus::Completed => return Ok(pwm),
-                PaymentStatus::Failed => {
-                    // A retry can fail the payment for exceeding the budget
-                    let failure = match &pwm.payment {
-                        PaymentV2::OutboundInvoice(oip) => oip.failure,
-                        _ => None,
-                    };
-                    return Err(match failure {
-                        Some(
-                            failure @ LxOutboundPaymentFailure::BudgetExceeded,
-                        ) => NwcError::quota_exceeded(failure.as_str()),
-                        _ => NwcError::payment_failed(pwm.payment.status_str()),
-                    });
-                }
-            }
+    // Bound the payment reads too, so we respond before the handler times out
+    let still_pending =
+        || NwcError::other("Payment still pending; check `lookup_invoice`");
+    let wait = state.payments_manager.wait_for_finalized(&id, deadline);
+    let pwm = tokio::time::timeout_at(deadline, wait)
+        .await
+        .map_err(|_| still_pending())?
+        .map_err(NwcError::internal)?;
+    match pwm.payment.status() {
+        PaymentStatus::Pending => return Err(still_pending()),
+        PaymentStatus::Completed => (),
+        PaymentStatus::Failed => {
+            // A retry can fail the payment for exceeding the budget
+            let failure = match &pwm.payment {
+                PaymentV2::OutboundInvoice(oip) => oip.failure,
+                _ => None,
+            };
+            return Err(match failure {
+                Some(failure @ LxOutboundPaymentFailure::BudgetExceeded) =>
+                    NwcError::quota_exceeded(failure.as_str()),
+                _ => NwcError::payment_failed(pwm.payment.status_str()),
+            });
         }
-    };
-    let pwm =
-        tokio::time::timeout_at(deadline, finished)
-            .await
-            .map_err(|_| {
-                NwcError::other("Payment still pending; check `lookup_invoice`")
-            })??;
+    }
 
     let preimage = pwm.payment.preimage().ok_or_else(|| {
         NwcError::internal("Completed payment has no preimage")
