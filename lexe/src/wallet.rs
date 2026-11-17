@@ -70,7 +70,9 @@ use crate::{
             WaitForNextPaymentResponse, WaitForPaymentUpdateRequest,
             WithdrawLnurlRequest,
         },
-        payment::{Order, Payment, PaymentFilter, PaymentUpdatedIndex},
+        payment::{
+            OpaqueMetadata, Order, Payment, PaymentFilter, PaymentUpdatedIndex,
+        },
     },
     unstable::{
         ffs::DiskFs, payments_db::PaymentsDb, provision, wallet_db::WalletDb,
@@ -1030,6 +1032,7 @@ impl LexeWallet {
             amount,
             message,
             personal_note,
+            metadata,
         } = req;
 
         // Validate note fields against Lexe's limits before any resolution
@@ -1078,9 +1081,15 @@ impl LexeWallet {
         .context("No payment method found")?;
 
         // Validate and pay via the method-specific `pay_*` function
-        self.pay_inner(best_payment_method, amount, message, personal_note)
-            .await
-            .context(uri_err_context)
+        self.pay_inner(
+            best_payment_method,
+            amount,
+            message,
+            personal_note,
+            metadata,
+        )
+        .await
+        .context(uri_err_context)
     }
 
     /// Pay the given [`PaymentMethod`] and return the resulting [`Payment`].
@@ -1092,6 +1101,7 @@ impl LexeWallet {
         amount: Option<Amount>,
         message: Option<BoundedString>,
         personal_note: Option<BoundedString>,
+        metadata: Option<OpaqueMetadata>,
     ) -> anyhow::Result<Payment> {
         match best_method {
             PaymentMethod::Invoice {
@@ -1131,6 +1141,7 @@ impl LexeWallet {
                     partner_pk: None,
                     partner_prop_fee: None,
                     partner_base_fee: None,
+                    metadata,
                 };
                 self.pay_invoice(req).await
             }
@@ -1152,6 +1163,7 @@ impl LexeWallet {
                     partner_pk: None,
                     partner_prop_fee: None,
                     partner_base_fee: None,
+                    metadata,
                 };
                 self.pay_lnurl(pay_req).await
             }
@@ -1188,6 +1200,7 @@ impl LexeWallet {
                     client_payment_id: None,
                     message: message.map(BoundedString::into_inner),
                     personal_note: personal_note.map(BoundedString::into_inner),
+                    metadata,
                 };
                 self.pay_offer(pay_req).await
             }
@@ -1223,6 +1236,7 @@ impl LexeWallet {
                     priority: None,
                     client_payment_id: None,
                     personal_note: personal_note.map(BoundedString::into_inner),
+                    metadata,
                 };
                 self.pay_onchain(pay_req).await
             }
@@ -1648,7 +1662,7 @@ impl LexeWallet {
             partner_pk: req.partner_pk.map(|pk| pk.unstable()),
             partner_prop_fee: req.partner_prop_fee,
             partner_base_fee: req.partner_base_fee,
-            metadata: None,
+            metadata: req.metadata,
         };
         let invoice_resp = self
             .node_client
@@ -1731,6 +1745,7 @@ impl LexeWallet {
             partner_pk: None,
             partner_prop_fee: None,
             partner_base_fee: None,
+            metadata: req.metadata,
         };
         let invoice_resp = self
             .create_invoice(invoice_req)

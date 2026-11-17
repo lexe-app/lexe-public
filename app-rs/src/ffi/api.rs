@@ -883,6 +883,7 @@ impl From<WithdrawLnurlRequest> for WithdrawLnurlRequestRs {
             amount: Some(Amount::from_msat(value.amount_msat)),
             description: value.description,
             personal_note: value.personal_note,
+            metadata: None,
         }
     }
 }

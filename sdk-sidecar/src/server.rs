@@ -431,6 +431,7 @@ mod node {
             amount: merged.amount,
             message: merged.message,
             personal_note: merged.personal_note,
+            metadata: None,
         };
 
         let resp = wallet.pay(req).await.map_err(SdkApiError::command)?;

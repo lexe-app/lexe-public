@@ -995,6 +995,7 @@ impl PayArgs {
             amount: self.amount_sats,
             message: self.message,
             personal_note: self.personal_note,
+            metadata: None,
         };
         let payment = wallet.pay(req).await?;
 
@@ -1090,6 +1091,7 @@ impl CreateInvoiceArgs {
             partner_pk: self.partner_pk,
             partner_prop_fee: self.partner_prop_fee,
             partner_base_fee: self.partner_base_fee_sats,
+            metadata: None,
         };
         let resp = wallet
             .create_invoice(req)
@@ -1206,6 +1208,7 @@ impl PayInvoiceArgs {
             partner_pk: self.partner_pk,
             partner_prop_fee: self.partner_prop_fee,
             partner_base_fee: self.partner_base_fee_sats,
+            metadata: None,
         };
         let payment = wallet
             .pay_invoice(req)
@@ -1365,6 +1368,7 @@ impl PayOfferArgs {
             client_payment_id: self.client_payment_id,
             message: self.message,
             personal_note: self.personal_note,
+            metadata: None,
         };
         let payment =
             wallet.pay_offer(req).await.context("Failed to pay offer")?;
@@ -1561,6 +1565,7 @@ impl PayOnchainArgs {
             priority: self.priority.map(ConfirmationPriority::from),
             client_payment_id: self.client_payment_id,
             personal_note: self.personal_note,
+            metadata: None,
         };
         let payment = wallet
             .pay_onchain(req)
@@ -1711,6 +1716,7 @@ impl PayLnurlArgs {
             partner_pk: self.partner_pk,
             partner_prop_fee: self.partner_prop_fee,
             partner_base_fee: self.partner_base_fee_sats,
+            metadata: None,
         };
         let payment =
             wallet.pay_lnurl(req).await.context("Failed to pay LNURL")?;
@@ -1783,6 +1789,7 @@ impl WithdrawLnurlArgs {
             amount,
             description: self.description,
             personal_note: self.personal_note,
+            metadata: None,
         };
         info!("Waiting for withdrawal...");
         let payment = wallet

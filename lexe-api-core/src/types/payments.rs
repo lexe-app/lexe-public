@@ -850,7 +850,8 @@ pub struct PartnerFeeFields {
 }
 
 /// Opaque JSON a client attaches to a payment, stored and returned as-is.
-/// Never `null` or `{}`, and at most [`OpaqueMetadata::MAX_LEN`] bytes.
+/// Never `null` or `{}`, and at most [`OpaqueMetadata::MAX_LEN`] bytes. Use
+/// [`OpaqueMetadata::parse_optional`] to treat `null` and `{}` as no metadata.
 #[derive(Clone, Debug, Serialize)]
 #[serde(transparent)]
 pub struct OpaqueMetadata(Box<RawValue>);
@@ -866,6 +867,22 @@ impl OpaqueMetadata {
         self.0.get()
     }
 
+    /// Parse JSON text, e.g. `{"order_id":"abc123"}`. Unlike [`FromStr`],
+    /// `null` and `{}` are [`None`] rather than an error.
+    pub fn parse_optional(json: &str) -> anyhow::Result<Option<Self>> {
+        let json = serde_json::from_str::<Box<RawValue>>(json)
+            .context("Invalid JSON")?;
+        Self::try_from_optional(json)
+    }
+
+
+    /// Like [`TryFrom`], but `null` and `{}` are [`None`].
+    fn try_from_optional(json: Box<RawValue>) -> anyhow::Result<Option<Self>> {
+        if Self::is_empty(&json) {
+            return Ok(None);
+        }
+        Self::try_from(json).map(Some)
+    }
 
     /// Whether `json` is `null` or `{}`.
     fn is_empty(json: &RawValue) -> bool {
@@ -893,6 +910,22 @@ impl TryFrom<Box<RawValue>> for OpaqueMetadata {
     }
 }
 
+impl FromStr for OpaqueMetadata {
+    type Err = serde_json::Error;
+
+    /// Parse JSON text, e.g. `{"order_id":"abc123"}`.
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        serde_json::from_str(s)
+    }
+}
+
+impl Display for OpaqueMetadata {
+    /// The raw JSON.
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
 impl<'de> Deserialize<'de> for OpaqueMetadata {
     fn deserialize<D: Deserializer<'de>>(
         deserializer: D,
@@ -909,6 +942,23 @@ impl PartialEq for OpaqueMetadata {
 }
 
 impl Eq for OpaqueMetadata {}
+
+/// Deserialize an optional [`OpaqueMetadata`] field, treating `null` and `{}`
+/// as [`None`], for SDK request types.
+//
+// Not an `OpaqueMetadata` method, since the SDK re-exports `OpaqueMetadata` but
+// not `serde`.
+pub fn deserialize_optional_metadata<'de, D>(
+    deserializer: D,
+) -> Result<Option<OpaqueMetadata>, D::Error>
+where
+    D: Deserializer<'de>,
+{
+    let Some(json) = Option::<Box<RawValue>>::deserialize(deserializer)? else {
+        return Ok(None);
+    };
+    OpaqueMetadata::try_from_optional(json).map_err(de::Error::custom)
+}
 
 // --- impl BasicPaymentV2 --- //
 
@@ -1983,6 +2033,31 @@ mod test {
         for json in ["null", "{}", "{ }"] {
             strict(json).unwrap_err();
         }
+
+        // Optional fields and `parse_optional` treat empty metadata as `None`,
+        // but still reject invalid metadata
+        #[derive(Deserialize)]
+        struct Optional {
+            #[serde(
+                default,
+                deserialize_with = "deserialize_optional_metadata"
+            )]
+            metadata: Option<OpaqueMetadata>,
+        }
+        let optional = |json: &str| {
+            let json = format!(r#"{{"metadata":{json}}}"#);
+            serde_json::from_str::<Optional>(&json).map(|o| o.metadata)
+        };
+        let parse = OpaqueMetadata::parse_optional;
+        for json in ["null", "{}", "{ }"] {
+            assert_eq!(optional(json).unwrap(), None, "{json}");
+            assert_eq!(parse(json).unwrap(), None, "{json}");
+        }
+        optional(&too_large).unwrap_err();
+        parse(&too_large).unwrap_err();
+        parse("not json").unwrap_err();
+        assert_eq!(optional("[1]").unwrap().unwrap().as_str(), "[1]");
+        assert_eq!(parse("[1]").unwrap().unwrap().as_str(), "[1]");
 
         roundtrip::json_string_roundtrip_proptest::<OpaqueMetadata>();
     }

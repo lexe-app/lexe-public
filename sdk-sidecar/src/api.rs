@@ -164,6 +164,7 @@ impl From<PayLnurlRequest> for SdkPayLnurlRequest {
             partner_pk: req.partner_pk,
             partner_prop_fee: req.partner_prop_fee,
             partner_base_fee: req.partner_base_fee,
+            metadata: None,
         }
     }
 }
@@ -227,6 +228,7 @@ impl From<WithdrawLnurlRequest> for SdkWithdrawLnurlRequest {
             amount: req.amount,
             description: req.description,
             personal_note: req.personal_note,
+            metadata: None,
         }
     }
 }

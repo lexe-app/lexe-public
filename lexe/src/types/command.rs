@@ -23,6 +23,7 @@ use lexe_api::{
         payments::{
             ClientPaymentId, PaymentCreatedIndex, PaymentHash, PaymentId,
             PaymentKind, PaymentSecret, PaymentUpdatedIndex,
+            deserialize_optional_metadata,
         },
     },
 };
@@ -45,7 +46,7 @@ use crate::{
             ChannelId, ConfirmationPriority, Offer, OutPoint, PayerProof,
             UserChannelId,
         },
-        payment::Payment,
+        payment::{OpaqueMetadata, Payment},
     },
     util::{ByteArray, ed25519},
 };
@@ -269,6 +270,13 @@ pub struct PayRequest {
     /// If provided, it must be non-empty and no longer than 200 chars /
     /// 512 UTF-8 bytes.
     pub personal_note: Option<String>,
+
+    /// Optional opaque JSON to store with this payment, returned as-is in
+    /// [`Payment::metadata`]. The receiver will not see it.
+    ///
+    /// Must be at most 4096 bytes.
+    #[serde(default, deserialize_with = "deserialize_optional_metadata")]
+    pub metadata: Option<OpaqueMetadata>,
 }
 
 /// A request to create a BOLT 11 invoice.
@@ -332,6 +340,13 @@ pub struct CreateInvoiceRequest {
     /// If this is set, the invoice `amount` must also be set.
     // Added in `node-v0.9.6`
     pub partner_base_fee: Option<Amount>,
+
+    /// Optional opaque JSON to store with this payment, returned as-is in
+    /// [`Payment::metadata`]. The payer will not see it.
+    ///
+    /// Must be at most 4096 bytes.
+    #[serde(default, deserialize_with = "deserialize_optional_metadata")]
+    pub metadata: Option<OpaqueMetadata>,
 }
 
 /// The response to a BOLT 11 invoice request.
@@ -407,7 +422,7 @@ impl TryFrom<CreateInvoiceRequest> for command::CreateInvoiceRequest {
             partner_pk: req.partner_pk.map(|pk| pk.unstable()),
             partner_prop_fee: req.partner_prop_fee,
             partner_base_fee: req.partner_base_fee,
-            metadata: None,
+            metadata: req.metadata,
         })
     }
 }
@@ -452,6 +467,13 @@ pub struct PayInvoiceRequest {
     /// The partner-chosen base fee to charge on this payment, paid on top of
     /// the routing fees.
     pub partner_base_fee: Option<Amount>,
+
+    /// Optional opaque JSON to store with this payment, returned as-is in
+    /// [`Payment::metadata`]. The receiver will not see it.
+    ///
+    /// Must be at most 4096 bytes.
+    #[serde(default, deserialize_with = "deserialize_optional_metadata")]
+    pub metadata: Option<OpaqueMetadata>,
 }
 
 impl TryFrom<PayInvoiceRequest> for command::PayInvoiceRequest {
@@ -478,7 +500,7 @@ impl TryFrom<PayInvoiceRequest> for command::PayInvoiceRequest {
             partner_pk: req.partner_pk.map(|pk| pk.unstable()),
             partner_prop_fee: req.partner_prop_fee,
             partner_base_fee: req.partner_base_fee,
-            metadata: None,
+            metadata: req.metadata,
         })
     }
 }
@@ -556,6 +578,13 @@ pub struct PayOfferRequest {
     /// If provided, it must be non-empty and no longer than 200 chars /
     /// 512 UTF-8 bytes.
     pub personal_note: Option<String>,
+
+    /// Optional opaque JSON to store with this payment, returned as-is in
+    /// [`Payment::metadata`]. The receiver will not see it.
+    ///
+    /// Must be at most 4096 bytes.
+    #[serde(default, deserialize_with = "deserialize_optional_metadata")]
+    pub metadata: Option<OpaqueMetadata>,
 }
 
 impl PayOfferRequest {
@@ -569,6 +598,7 @@ impl PayOfferRequest {
             client_payment_id,
             message,
             personal_note,
+            metadata,
         } = self;
         let client_payment_id =
             client_payment_id.unwrap_or_else(ClientPaymentId::generate);
@@ -587,7 +617,7 @@ impl PayOfferRequest {
                 .context("Invalid personal note")?,
             // We intentionally do not expose the payment kind in the Lexe SDK.
             kind: PaymentKind::Offer,
-            metadata: None,
+            metadata,
         })
     }
 }
@@ -634,6 +664,13 @@ pub struct PayOnchainRequest {
     /// If provided, it must be non-empty and no longer than 200 chars /
     /// 512 UTF-8 bytes.
     pub personal_note: Option<String>,
+
+    /// Optional opaque JSON to store with this payment, returned as-is in
+    /// [`Payment::metadata`]. The receiver will not see it.
+    ///
+    /// Must be at most 4096 bytes.
+    #[serde(default, deserialize_with = "deserialize_optional_metadata")]
+    pub metadata: Option<OpaqueMetadata>,
 }
 
 impl TryFrom<PayOnchainRequest> for command::PayOnchainRequest {
@@ -652,7 +689,7 @@ impl TryFrom<PayOnchainRequest> for command::PayOnchainRequest {
                 .map(BoundedString::new)
                 .transpose()
                 .context("Invalid personal note")?,
-            metadata: None,
+            metadata: req.metadata,
         })
     }
 }
@@ -766,6 +803,12 @@ pub struct PayLnurlRequest {
     /// The partner-chosen base fee to charge on this payment, paid on top of
     /// the routing fees.
     pub partner_base_fee: Option<Amount>,
+
+    /// Optional opaque JSON to store with this payment, returned as-is in
+    /// [`Payment::metadata`]. The receiver will not see it.
+    ///
+    /// Must be at most 4096 bytes.
+    pub metadata: Option<OpaqueMetadata>,
 }
 
 /// A request to withdraw from an LNURL-withdraw endpoint.
@@ -801,6 +844,11 @@ pub struct WithdrawLnurlRequest {
     /// If provided, it must be non-empty and no longer than 200 chars /
     /// 512 UTF-8 bytes.
     pub personal_note: Option<String>,
+    /// Optional opaque JSON to store with this withdrawal, returned as-is in
+    /// [`Payment::metadata`]. The LNURL endpoint will not see it.
+    ///
+    /// Must be at most 4096 bytes.
+    pub metadata: Option<OpaqueMetadata>,
 }
 
 /// A request to buy Bitcoin with Cash App.
@@ -2294,6 +2342,7 @@ mod test {
             partner_pk: None,
             partner_prop_fee: None,
             partner_base_fee: None,
+            metadata: None,
         };
         let convert = |req| command::PayInvoiceRequest::try_from(req);
 

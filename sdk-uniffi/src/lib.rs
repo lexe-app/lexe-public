@@ -983,6 +983,7 @@ impl AsyncLexeWallet {
             amount,
             message,
             personal_note,
+            metadata: None,
         };
         let resp = self.inner.pay(req).await?;
         Ok(Payment::from(resp))
@@ -1063,6 +1064,7 @@ impl AsyncLexeWallet {
             partner_pk,
             partner_prop_fee,
             partner_base_fee,
+            metadata: None,
         };
         let resp = self.inner.create_invoice(req).await?;
         Ok(CreateInvoiceResponse::from(resp))
@@ -1135,6 +1137,7 @@ impl AsyncLexeWallet {
             partner_pk,
             partner_prop_fee,
             partner_base_fee,
+            metadata: None,
         };
         let resp = self.inner.pay_invoice(req).await?;
         Ok(Payment::from(resp))
@@ -1221,6 +1224,7 @@ impl AsyncLexeWallet {
             client_payment_id,
             message,
             personal_note,
+            metadata: None,
         };
         let resp = self.inner.pay_offer(req).await?;
         Ok(Payment::from(resp))
@@ -1329,6 +1333,7 @@ impl AsyncLexeWallet {
             priority: priority.map(SdkConfirmationPriority::from),
             client_payment_id,
             personal_note,
+            metadata: None,
         };
         let resp = self.inner.pay_onchain(req).await?;
         Ok(Payment::from(resp))
@@ -1435,6 +1440,7 @@ impl AsyncLexeWallet {
             partner_pk,
             partner_prop_fee,
             partner_base_fee,
+            metadata: None,
         };
         let resp = self.inner.pay_lnurl(req).await?;
         Ok(Payment::from(resp))
@@ -1482,6 +1488,7 @@ impl AsyncLexeWallet {
             amount,
             description,
             personal_note,
+            metadata: None,
         };
         let resp = self.inner.withdraw_lnurl(req).await?;
         Ok(Payment::from(resp))
@@ -2331,6 +2338,7 @@ impl BlockingLexeWallet {
             amount,
             message,
             personal_note,
+            metadata: None,
         };
         let resp = self.inner.pay(req)?;
         Ok(Payment::from(resp))
@@ -2411,6 +2419,7 @@ impl BlockingLexeWallet {
             partner_pk,
             partner_prop_fee,
             partner_base_fee,
+            metadata: None,
         };
         let resp = self.inner.create_invoice(req)?;
         Ok(CreateInvoiceResponse::from(resp))
@@ -2483,6 +2492,7 @@ impl BlockingLexeWallet {
             partner_pk,
             partner_prop_fee,
             partner_base_fee,
+            metadata: None,
         };
         let resp = self.inner.pay_invoice(req)?;
         Ok(Payment::from(resp))
@@ -2563,6 +2573,7 @@ impl BlockingLexeWallet {
             client_payment_id,
             message,
             personal_note,
+            metadata: None,
         };
         let resp = self.inner.pay_offer(req)?;
         Ok(Payment::from(resp))
@@ -2671,6 +2682,7 @@ impl BlockingLexeWallet {
             priority: priority.map(SdkConfirmationPriority::from),
             client_payment_id,
             personal_note,
+            metadata: None,
         };
         let resp = self.inner.pay_onchain(req)?;
         Ok(Payment::from(resp))
@@ -2777,6 +2789,7 @@ impl BlockingLexeWallet {
             partner_pk,
             partner_prop_fee,
             partner_base_fee,
+            metadata: None,
         };
         let resp = self.inner.pay_lnurl(req)?;
         Ok(Payment::from(resp))
@@ -2824,6 +2837,7 @@ impl BlockingLexeWallet {
             amount,
             description,
             personal_note,
+            metadata: None,
         };
         let resp = self.inner.withdraw_lnurl(req)?;
         Ok(Payment::from(resp))
@@ -3806,6 +3820,7 @@ impl From<SdkPayment> for Payment {
             finalized_at,
             created_at,
             updated_at,
+            metadata: _,
         } = payment;
 
         Self {

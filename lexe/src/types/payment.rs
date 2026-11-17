@@ -17,9 +17,10 @@ use crate::{types::auth::UserPk, util::ed25519};
 /// Wrapped in a module so `rustfmt` doesn't merge them with regular imports.
 mod reexports {
     pub use lexe_api::types::payments::{
-        ClientPaymentId, LnClaimId, OfferId, PaymentCreatedIndex,
-        PaymentDirection, PaymentHash, PaymentId, PaymentKind, PaymentPreimage,
-        PaymentRail, PaymentSecret, PaymentStatus, PaymentUpdatedIndex,
+        ClientPaymentId, LnClaimId, OfferId, OpaqueMetadata,
+        PaymentCreatedIndex, PaymentDirection, PaymentHash, PaymentId,
+        PaymentKind, PaymentPreimage, PaymentRail, PaymentSecret,
+        PaymentStatus, PaymentUpdatedIndex,
     };
 }
 pub use reexports::*;
@@ -126,6 +127,12 @@ pub struct Payment {
     /// exists, but this may not always be possible at creation time.
     pub personal_note: Option<String>,
 
+    /// Opaque JSON attached when this payment was created, e.g. via
+    /// [`PayInvoiceRequest::metadata`], returned as-is.
+    ///
+    /// [`PayInvoiceRequest::metadata`]: crate::types::command::PayInvoiceRequest::metadata
+    pub metadata: Option<OpaqueMetadata>,
+
     /// (Onchain send only) The confirmation priority used for this payment.
     pub priority: Option<ConfirmationPriority>,
 
@@ -217,6 +224,7 @@ impl From<BasicPaymentV2> for Payment {
             payer_name,
             message,
             personal_note,
+            metadata,
             priority,
             quantity: _,
             replacement_txid: _,
@@ -224,7 +232,6 @@ impl From<BasicPaymentV2> for Payment {
             finalized_at,
             created_at,
             updated_at,
-            metadata: _,
         } = p;
 
         let index = PaymentCreatedIndex { created_at, id };
@@ -252,6 +259,7 @@ impl From<BasicPaymentV2> for Payment {
             payer_name,
             message,
             personal_note,
+            metadata,
             priority,
             expires_at,
             finalized_at,
