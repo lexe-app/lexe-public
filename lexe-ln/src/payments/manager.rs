@@ -41,7 +41,12 @@ use lexe_common::{
     time::TimestampMs,
 };
 use lexe_logger::debug_panic_release_log;
-use lexe_tokio::{notify, notify_once::NotifyOnce, task::LxTask};
+use lexe_tokio::{
+    events_bus::{EventsBus, EventsRx},
+    notify,
+    notify_once::NotifyOnce,
+    task::LxTask,
+};
 #[cfg(doc)]
 use lightning::events::Event::PaymentFailed;
 use lightning::{
@@ -105,6 +110,15 @@ pub struct PersistedPayment {
     pub pwm: PaymentWithMetadata,
 }
 
+/// A pending payment just completed or failed.
+///
+/// Subscribe with [`PaymentsManager::subscribe_finalized`].
+#[derive(Copy, Clone, Debug)]
+pub struct PaymentFinalized {
+    pub id: PaymentId,
+    pub status: PaymentStatus,
+}
+
 /// The top-level, cloneable actor which exposes the main entrypoints for
 /// various payment actions, including creating, updating, and finalizing
 /// payments.
@@ -138,6 +152,8 @@ pub struct PaymentsManager<CM, PS, FRA> {
     //   ID (which is also cacheable), and mark as HBA if the offer `is_hba`.
     hba_offer_ids: Arc<RwLock<HashSet<OfferId>>>,
 
+    finalized_bus: EventsBus<PaymentFinalized>,
+
     test_event_tx: TestEventSender,
 }
 
@@ -155,6 +171,10 @@ pub struct PaymentsManager<CM, PS, FRA> {
 ///    [`upsert_payment`] and [`upsert_payment_batch`] methods.
 /// 3) Commit: We commit the validated + persisted state transition to the local
 ///    state. This is done by [`PaymentsData::commit`].
+///
+/// Stages 2 and 3 MUST go through [`persist_and_commit`] or
+/// [`persist_and_commit_batch`], which also publish [`PaymentFinalized`]
+/// events. A payment committed any other way finalizes silently.
 ///
 /// To prevent update and persist races, a (Tokio) lock to the [`PaymentsData`]
 /// struct (or at least the [`PaymentId`] of the payment) should be held
@@ -174,6 +194,8 @@ pub struct PaymentsManager<CM, PS, FRA> {
 ///
 /// [`upsert_payment`]: PaymentsPersisterMethods::upsert_payment
 /// [`upsert_payment_batch`]: PaymentsPersisterMethods::upsert_payment_batch
+/// [`persist_and_commit`]: PaymentsManager::persist_and_commit
+/// [`persist_and_commit_batch`]: PaymentsManager::persist_and_commit_batch
 /// [`new_payment`]: PaymentsManager::new_payment
 /// [`retry_payment`]: PaymentsManager::retry_payment
 #[cfg_attr(test, derive(Clone, Debug))]
@@ -296,6 +318,7 @@ where
             router,
             fiat_rates_api,
             hba_offer_ids,
+            finalized_bus: EventsBus::new(),
             test_event_tx,
         };
 
@@ -735,6 +758,11 @@ where
         self.get_cow_payment(&mut locked_data, id)
             .await
             .map(|maybe_payment| maybe_payment.map(|p| p.into_owned()))
+    }
+
+    /// Subscribe to [`PaymentFinalized`] events published from now on.
+    pub fn subscribe_finalized(&self) -> EventsRx<'_, PaymentFinalized> {
+        self.finalized_bus.subscribe()
     }
 
     /// Given a locked [`PaymentsData`], get either a reference to an in-memory
@@ -1946,7 +1974,11 @@ where
     // --- Helpers --- //
 
     /// Persist a payment atomically with its client's updated budget, if any,
-    /// then commit both to memory.
+    /// then commit both to memory. Publishes a [`PaymentFinalized`] event if
+    /// this finalized the payment.
+    ///
+    /// This and [`Self::persist_and_commit_batch`] are the only ways to update
+    /// payment state; see [`PaymentsData`].
     async fn persist_and_commit(
         &self,
         locked_data: &mut PaymentsData,
@@ -1958,9 +1990,12 @@ where
             .upsert_payment(checked, budget)
             .await
             .context("Could not persist payment")?;
-        locked_data.commit(persisted);
+        let maybe_finalized = locked_data.commit(persisted);
         if let Some(persisted_budget) = maybe_persisted_budget {
             locked_data.budgets.commit(persisted_budget);
+        }
+        if let Some(finalized) = maybe_finalized {
+            self.publish_finalized(finalized);
         }
         Ok(())
     }
@@ -1978,13 +2013,27 @@ where
             .upsert_payment_batch(all_checked, budgets)
             .await
             .context("Couldn't persist payment batch")?;
-        for persisted in all_persisted {
-            locked_data.commit(persisted);
-        }
+        let all_finalized = all_persisted
+            .into_iter()
+            .filter_map(|persisted| locked_data.commit(persisted))
+            .collect::<Vec<_>>();
         for persisted_budget in persisted_budgets {
             locked_data.budgets.commit(persisted_budget);
         }
+        for finalized in all_finalized {
+            self.publish_finalized(finalized);
+        }
         Ok(())
+    }
+
+    /// Publish a [`PaymentFinalized`] event once its payment is committed.
+    ///
+    /// Callers hold the [`PaymentsData`] lock. That's fine, since `send` never
+    /// blocks or awaits; a receiver that then reads payment state just waits
+    /// for the lock like any other caller.
+    fn publish_finalized(&self, finalized: PaymentFinalized) {
+        debug!(id = %finalized.id, status = %finalized.status, "Finalized");
+        self.finalized_bus.send(finalized);
     }
 }
 
@@ -2008,26 +2057,35 @@ where
 }
 
 impl PaymentsData {
-    /// Commits a [`PersistedPayment`] to the local state.
-    fn commit(&mut self, persisted: PersistedPayment) {
+    /// Commits a [`PersistedPayment`] to the local state. Returns a
+    /// [`PaymentFinalized`] event if the payment was pending and is now
+    /// finalized.
+    fn commit(
+        &mut self,
+        persisted: PersistedPayment,
+    ) -> Option<PaymentFinalized> {
         let pwm = persisted.pwm;
         let id = pwm.payment.id();
+        let status = pwm.payment.status();
 
         pwm.payment.debug_assert_invariants();
         self.debug_assert_invariants();
 
-        match pwm.payment.status() {
+        let finalized = match status {
             PaymentStatus::Pending => {
                 self.pending.insert(id, pwm);
+                None
             }
             PaymentStatus::Completed | PaymentStatus::Failed => {
-                self.pending.remove(&id);
+                let was_pending = self.pending.remove(&id).is_some();
                 // Callers often read a payment just after it finalizes
                 self.finalized_payments_cache.insert(id, pwm);
+                was_pending.then_some(PaymentFinalized { id, status })
             }
-        }
+        };
 
         self.debug_assert_invariants();
+        finalized
     }
 
     /// Assert invariants about the internal state of the [`PaymentsData`] when
@@ -2630,7 +2688,7 @@ mod test {
     use lexe_crypto::rng::FastRng;
     use proptest::{
         arbitrary::{any, any_with},
-        prop_assert_eq, proptest,
+        prop_assert, prop_assert_eq, proptest,
     };
 
     use super::*;
@@ -2995,6 +3053,71 @@ mod test {
                 .check_payment_expiries(expires_at)
                 .unwrap();
             prop_assert_eq!(0, checked_payments.len());
+        });
+    }
+
+    /// `commit` returns a [`PaymentFinalized`] iff a pending payment finalizes,
+    /// and caches the finalized payment.
+    #[test]
+    fn prop_commit_finalized() {
+        let preimage = PaymentPreimage::from_array([0x42; 32]);
+        proptest!(|(
+            oip in any_with::<OutboundInvoicePaymentV2>(OipParamsV2 {
+                payment_preimage: Some(preimage),
+                pending_only: true,
+            }),
+            failure in any::<LxOutboundPaymentFailure>(),
+        )| {
+            let payment = PaymentV2::OutboundInvoice(oip.clone());
+            let id = payment.id();
+            let pwm = PaymentWithMetadata {
+                payment: payment.clone(),
+                metadata: PaymentMetadata::empty(id),
+            };
+
+            // New pending payment -> no event
+            let mut empty = PaymentsData::from_vec(Vec::new());
+            let new = CheckedPayment(pwm.clone()).persisted();
+            prop_assert!(empty.commit(new).is_none());
+
+            let data = PaymentsData::from_vec(vec![payment]);
+
+            // Pending update -> no event
+            let (mut expired, _) =
+                data.check_payment_expiries(TimestampMs::MAX).unwrap();
+            if let Some(checked) = expired.pop() {
+                prop_assert!(checked.0.payment.status().is_pending());
+                prop_assert!(data.clone().commit(checked.persisted()).is_none());
+            }
+
+            // Pending -> Completed -> event, cached
+            let checked = data
+                .check_payment_sent(
+                    id,
+                    oip.hash,
+                    preimage,
+                    Some(oip.amount),
+                    oip.routing_fee,
+                    Some(Amount::ZERO),
+                    None,
+                )
+                .unwrap();
+            let mut sent = data.clone();
+            let completed = checked.0.clone();
+            let finalized = sent.commit(checked.persisted()).unwrap();
+            prop_assert_eq!(finalized.id, id);
+            prop_assert_eq!(finalized.status, PaymentStatus::Completed);
+            prop_assert!(sent.finalized_payments_cache.contains_key(&id));
+
+            // Finalized update -> no event
+            let update = CheckedPayment(completed).persisted();
+            prop_assert!(sent.commit(update).is_none());
+
+            // Pending -> Failed -> event
+            let checked = data.check_payment_failed(id, failure).unwrap();
+            let finalized = data.clone().commit(checked.persisted()).unwrap();
+            prop_assert_eq!(finalized.id, id);
+            prop_assert_eq!(finalized.status, PaymentStatus::Failed);
         });
     }
 
