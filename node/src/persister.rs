@@ -444,6 +444,21 @@ impl NodePersister {
             .context("Could not fetch HBA")
     }
 
+    /// Read all of the user's NWC clients from the DB, still encrypted.
+    pub(crate) async fn read_db_nwc_clients(
+        &self,
+    ) -> anyhow::Result<Vec<DbNwcClient>> {
+        let token = self.get_token().await?;
+        let params = GetNwcClients {
+            client_nostr_pk: None,
+        };
+        self.backend_api
+            .get_nwc_clients(params, token)
+            .await
+            .map(|resp| resp.nwc_clients)
+            .context("Failed to fetch NWC clients")
+    }
+
     /// Read an NWC client from the DB and decrypt it.
     pub(crate) async fn read_nwc_client(
         &self,

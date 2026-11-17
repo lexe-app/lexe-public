@@ -29,7 +29,7 @@ use lexe_api::{
             UpsertHumanBitcoinAddressResponse, UserSettings,
         },
         nwc::{
-            CreateNwcClientRequest, CreateNwcClientResponse, GetNwcClients,
+            CreateNwcClientRequest, CreateNwcClientResponse,
             ListNwcClientResponse, NostrPkStruct, UpdateNwcClientRequest,
             UpdateNwcClientResponse,
         },
@@ -1018,27 +1018,15 @@ async fn build_upsert_custom_hba_request(
 pub(super) async fn list_nwc_clients(
     State(state): State<Arc<RouterState>>,
 ) -> Result<LxJson<ListNwcClientResponse>, NodeApiError> {
-    let token = state
+    let db_clients = state
         .persister
-        .get_token()
-        .await
-        .map_err(NodeApiError::command)?;
-
-    let params = GetNwcClients {
-        client_nostr_pk: None,
-    };
-
-    let vec_nwc_client = state
-        .persister
-        .backend_api()
-        .get_nwc_clients(params, token)
+        .read_db_nwc_clients()
         .await
         .map_err(NodeApiError::command)?;
 
     // Decrypt each ciphertext to get the label and expose the client info.
     let nwc_master_key = state.persister.nwc_master_key();
-    let clients = vec_nwc_client
-        .nwc_clients
+    let clients = db_clients
         .into_iter()
         .filter_map(|client| {
             let keys =
