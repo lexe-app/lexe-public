@@ -66,6 +66,11 @@ pub struct DbNwcClientFields {
     /// relay for capability discovery.
     #[serde(with = "base64_or_bytes")]
     pub info_event: Vec<u8>,
+    /// Plaintext copies of the client's encrypted expiration and revocation,
+    /// so the relay can skip invalid clients. The node only trusts the
+    /// encrypted copies.
+    pub expires_at: Option<TimestampMs>,
+    pub is_revoked: bool,
 }
 
 /// Full NWC client record from the DB.

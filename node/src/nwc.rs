@@ -603,6 +603,8 @@ impl NwcClient {
             wallet_nostr_pk: *self.keys.wallet_nostr_pk(),
             ciphertext,
             info_event: self.info_event.clone(),
+            expires_at: self.data.expires_at,
+            is_revoked: self.data.is_revoked,
         }
     }
 
