@@ -1052,6 +1052,7 @@ pub(super) async fn create_nwc_client(
     auth.require_unlimited_budget(&state.payments_manager)
         .await
         .map_err(NodeApiError::from)?;
+    NwcClient::check_label(&req.label).map_err(NodeApiError::command)?;
 
     // Grant only supported methods, each of which the caller could call
     // itself, plus those every client is granted
@@ -1086,6 +1087,19 @@ pub(super) async fn create_nwc_client(
         &state.revocable_clients.0.read().unwrap(),
     )
     .map_err(NodeApiError::from)?;
+
+    let num_clients = state
+        .persister
+        .read_db_nwc_clients()
+        .await
+        .map_err(NodeApiError::command)?
+        .len();
+    if num_clients >= NwcClient::MAX_CLIENTS {
+        let max = NwcClient::MAX_CLIENTS;
+        return Err(NodeApiError::command(format!(
+            "Reached the max of {max} NWC clients; delete one to add another"
+        )));
+    }
 
     let username = state
         .persister
@@ -1146,7 +1160,9 @@ pub(super) async fn update_nwc_client(
         .await
         .map_err(NodeApiError::command)?;
 
-    nwc_client.update_label(req.label);
+    nwc_client
+        .update_label(req.label)
+        .map_err(NodeApiError::command)?;
 
     let mut rng = SysRng::new();
     let now = TimestampMs::now();

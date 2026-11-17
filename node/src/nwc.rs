@@ -12,7 +12,9 @@ use lexe_api::{
         DbNwcClient, DbNwcClientFields, NostrPk, NwcClientInfo,
         nip47::NwcMethod,
     },
-    revocable_clients::scopes::Permission,
+    revocable_clients::{
+        RevocableClient, RevocableClients, scopes::Permission,
+    },
     types::username::Username,
 };
 use lexe_byte_array::ByteArray;
@@ -221,6 +223,21 @@ impl NwcClientData {
 }
 
 impl NwcClient {
+    /// The max number of NWC clients per user, like SDK clients.
+    pub(crate) const MAX_CLIENTS: usize = RevocableClients::MAX_LEN;
+    /// The max label length in bytes, like SDK clients.
+    pub(crate) const MAX_LABEL_LEN: usize = RevocableClient::MAX_LABEL_LEN;
+
+    /// Errors if `label` is longer than [`Self::MAX_LABEL_LEN`].
+    pub(crate) fn check_label(label: &str) -> anyhow::Result<()> {
+        let max = Self::MAX_LABEL_LEN;
+        ensure!(
+            label.len() <= max,
+            "Label must not be longer than {max} bytes",
+        );
+        Ok(())
+    }
+
     /// Generate a new NWC client and its connection string.
     ///
     /// Generates a random client keypair and derives the node's wallet keypair
@@ -436,10 +453,15 @@ impl NwcClient {
             .tags(extensions)
     }
 
-    pub(crate) fn update_label(&mut self, label: Option<String>) {
+    pub(crate) fn update_label(
+        &mut self,
+        label: Option<String>,
+    ) -> anyhow::Result<()> {
         if let Some(label) = label {
+            Self::check_label(&label)?;
             self.data.label = label;
         }
+        Ok(())
     }
 
     /// Decrypt an NWC request's content.
@@ -1078,8 +1100,17 @@ mod test {
 
         assert_eq!(connection.data.label, "Original Label");
 
-        connection.update_label(Some("Updated Label".to_string()));
+        connection
+            .update_label(Some("Updated Label".to_string()))
+            .unwrap();
         assert_eq!(connection.data.label, "Updated Label");
+
+        // Labels are at most `MAX_LABEL_LEN` bytes
+        let max_label = "x".repeat(NwcClient::MAX_LABEL_LEN);
+        connection.update_label(Some(max_label.clone())).unwrap();
+        let long_label = "x".repeat(NwcClient::MAX_LABEL_LEN + 1);
+        connection.update_label(Some(long_label)).unwrap_err();
+        assert_eq!(connection.data.label, max_label);
     }
 
     #[test]

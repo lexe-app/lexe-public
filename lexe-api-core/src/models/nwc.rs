@@ -109,7 +109,7 @@ pub struct ListNwcClientResponse {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(any(test, feature = "test-utils"), derive(Arbitrary))]
 pub struct CreateNwcClientRequest {
-    /// Human-readable label for this client.
+    /// Human-readable label for this client, at most 64 bytes.
     #[cfg_attr(
         any(test, feature = "test-utils"),
         proptest(strategy = "arbitrary::any_string()")
@@ -129,8 +129,8 @@ pub struct CreateNwcClientRequest {
 pub struct UpdateNwcClientRequest {
     /// The client public key identifying the client to update.
     pub client_nostr_pk: NostrPk,
-    /// Updated human-readable label for this client. If `None`, the label is
-    /// not updated.
+    /// Updated human-readable label for this client, at most 64 bytes. If
+    /// `None`, the label is not updated.
     #[cfg_attr(
         any(test, feature = "test-utils"),
         proptest(strategy = "arbitrary::any_option_string()")
