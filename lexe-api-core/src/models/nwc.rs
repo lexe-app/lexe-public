@@ -97,6 +97,8 @@ pub struct NwcClientInfo {
     pub budget: Option<BudgetInfo>,
     /// When this connection was created.
     pub created_at: TimestampMs,
+    /// When this connection expires. [`None`] means it never expires.
+    pub expires_at: Option<TimestampMs>,
     /// When this connection was last updated.
     pub updated_at: TimestampMs,
 }
@@ -126,6 +128,9 @@ pub struct CreateNwcClientRequest {
     pub methods: BTreeSet<nip47::NwcMethod>,
     /// The spending budget to enforce for this client.
     pub budget: BudgetParams,
+    /// The time after which the node should reject this client.
+    /// [`None`] indicates that the client will never expire (use carefully!).
+    pub expires_at: Option<TimestampMs>,
 }
 
 /// Request to update an existing NWC client.
@@ -704,6 +709,13 @@ pub mod nip47 {
         pub fn quota_exceeded(message: impl fmt::Display) -> Self {
             Self {
                 code: NwcErrorCode::QuotaExceeded,
+                message: format!("{message:#}"),
+            }
+        }
+
+        pub fn unauthorized(message: impl fmt::Display) -> Self {
+            Self {
+                code: NwcErrorCode::Unauthorized,
                 message: format!("{message:#}"),
             }
         }

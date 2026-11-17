@@ -176,6 +176,9 @@ pub struct NwcClientData {
     pub label: String,
     /// The NWC methods granted to this connection.
     pub methods: BTreeSet<NwcMethod>,
+    /// The time after which we reject this connection's requests.
+    /// [`None`] means it never expires.
+    pub expires_at: Option<TimestampMs>,
 }
 
 impl NwcClientData {
@@ -345,6 +348,7 @@ impl NwcClient {
             methods: self.data.methods.clone(),
             budget,
             created_at: self.created_at,
+            expires_at: self.data.expires_at,
             updated_at: self.updated_at,
         }
     }
@@ -358,6 +362,13 @@ impl NwcClient {
     /// event and in `get_info` responses.
     pub(crate) fn methods(&self) -> &BTreeSet<NwcMethod> {
         &self.data.methods
+    }
+
+    /// Whether the client is expired at the given time.
+    pub(crate) fn is_expired_at(&self, now: TimestampMs) -> bool {
+        self.data
+            .expires_at
+            .is_some_and(|expires_at| now > expires_at)
     }
 
     /// Encrypt the client data for storage in the DB.
@@ -722,6 +733,7 @@ mod test {
                 NwcMethod::GetInfo,
                 NwcMethod::MakeInvoice,
             ]),
+            expires_at: None,
         }
     }
 
@@ -903,7 +915,10 @@ mod test {
         let mut rng = FastRng::from_u64(2025121301);
         let master_key = test_vfs_master_key();
 
-        let data = test_data("Test Connection");
+        let data = NwcClientData {
+            expires_at: Some(TimestampMs::from_secs_u32(2025121301)),
+            ..test_data("Test Connection")
+        };
         let keys =
             test_nwc_master_key().derive_keys(NostrPk::from_array([2u8; 32]));
 
@@ -1192,6 +1207,7 @@ mod test {
             let data = NwcClientData {
                 label: "test".to_owned(),
                 methods,
+                expires_at: None,
             };
             let (client, _) = NwcClient::new(
                 rng,

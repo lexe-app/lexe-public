@@ -182,20 +182,21 @@ impl VerifiedClientAuthorization {
         current.require_expiration_covered(expires_at)
     }
 
-    /// Authorize granting a new NWC client `permissions` against the current
-    /// store. NWC clients never expire, so neither may the caller.
+    /// Authorize granting a new NWC client `permissions` until `expires_at`
+    /// against the current store.
     //
     // NWC clients aren't stored in `clients`, so unlike revocable clients,
     // their insertion can't happen under its lock.
     pub fn require_nwc_create_covered(
         &self,
         permissions: &ClientPermissions,
+        expires_at: Option<TimestampMs>,
         clients: &RevocableClients,
     ) -> Result<(), CommonApiError> {
         let current = Self::resolve(self.cert_kind, clients)?;
         current.require(Permission::CreateNwcClient)?;
         current.require_permissions_covered(permissions)?;
-        current.require_expiration_covered(None)
+        current.require_expiration_covered(expires_at)
     }
 
     /// Resolve the current authorization for a verified client cert.

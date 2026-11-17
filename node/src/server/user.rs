@@ -1095,6 +1095,7 @@ pub(super) async fn create_nwc_client(
     };
     auth.require_nwc_create_covered(
         &requested,
+        req.expires_at,
         &state.revocable_clients.0.read().unwrap(),
     )
     .map_err(NodeApiError::from)?;
@@ -1140,6 +1141,7 @@ pub(super) async fn create_nwc_client(
         NwcClientData {
             label: req.label,
             methods,
+            expires_at: req.expires_at,
         },
         now,
     );

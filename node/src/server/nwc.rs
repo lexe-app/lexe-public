@@ -160,7 +160,7 @@ pub(super) async fn handle_nwc_request(
             error_json(&req_payload.method, error)
         }
         NwcEncryption::Nip44 =>
-            dispatch(state, &nwc_client, &req_payload).await,
+            dispatch(state, &nwc_client, &req_payload, now).await,
     };
 
     let resp_content = nwc_client
@@ -178,18 +178,24 @@ pub(super) async fn handle_nwc_request(
     Ok(Bytes::from(resp_event_bytes))
 }
 
-/// Route a `client`'s decrypted request to its method, if the client was
-/// granted it. Returns the serialized [`NwcResponsePayload`].
+/// Route a `client`'s decrypted request to its method, if the client hasn't
+/// expired and was granted it. Returns the serialized [`NwcResponsePayload`].
 async fn dispatch(
     state: &RouterState,
     client: &NwcClient,
     req: &NwcRequestPayload<'_>,
+    now: TimestampMs,
 ) -> String {
     let method = &req.method;
     let not_implemented = || {
         let error = NwcError::not_implemented("Method not implemented");
         error_json(method, error)
     };
+
+    if client.is_expired_at(now) {
+        let error = NwcError::unauthorized("This connection has expired");
+        return error_json(method, error);
+    }
 
     // Unsupported methods are never granted, so report them as unimplemented
     // rather than restricted
