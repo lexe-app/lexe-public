@@ -7,7 +7,7 @@ use std::{
 use anyhow::{Context, anyhow, ensure};
 use bitcoin::secp256k1;
 use lexe_api::{
-    budget::ClientPk,
+    budget::{ClientPk, models::BudgetInfo},
     models::nwc::{
         DbNwcClient, DbNwcClientFields, NostrPk, NwcClientInfo,
         nip47::NwcMethod,
@@ -334,12 +334,16 @@ impl NwcClient {
     }
 
     /// Convert to the public client info struct (for API responses).
-    pub(crate) fn to_nwc_client_info(&self) -> NwcClientInfo {
+    pub(crate) fn to_nwc_client_info(
+        &self,
+        budget: Option<BudgetInfo>,
+    ) -> NwcClientInfo {
         NwcClientInfo {
             client_nostr_pk: *self.keys.client_nostr_pk(),
             wallet_nostr_pk: *self.keys.wallet_nostr_pk(),
             label: self.data.label.clone(),
             methods: self.data.methods.clone(),
+            budget,
             created_at: self.created_at,
             updated_at: self.updated_at,
         }
@@ -1235,7 +1239,7 @@ mod test {
             now,
         );
 
-        let info = client.to_nwc_client_info();
+        let info = client.to_nwc_client_info(None);
 
         assert_eq!(info.label, label);
         assert_eq!(&info.wallet_nostr_pk, client.keys.wallet_nostr_pk());
@@ -1269,7 +1273,7 @@ mod test {
 
         let restored = NwcClient::decrypt(&master_key, keys, db_client)
             .expect("Should restore");
-        let info = restored.to_nwc_client_info();
+        let info = restored.to_nwc_client_info(None);
 
         assert_eq!(info.label, label);
         assert_eq!(&info.wallet_nostr_pk, restored.keys.wallet_nostr_pk());

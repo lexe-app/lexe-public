@@ -18,7 +18,10 @@ use lexe_std::const_utils;
 use proptest_derive::Arbitrary;
 use serde::{Deserialize, Serialize};
 
-use crate::types::payments::{DbPaymentV2, PaymentDirection, PaymentStatus};
+use crate::{
+    budget::models::{BudgetInfo, BudgetParams},
+    types::payments::{DbPaymentV2, PaymentDirection, PaymentStatus},
+};
 
 /// A Nostr x-only public key. Like `nostr::PublicKey`, it isn't validated as a
 /// curve point.
@@ -90,6 +93,8 @@ pub struct NwcClientInfo {
     pub label: String,
     /// The NWC methods granted to this connection.
     pub methods: BTreeSet<nip47::NwcMethod>,
+    /// The connection's budget. [`None`] means no spending limit.
+    pub budget: Option<BudgetInfo>,
     /// When this connection was created.
     pub created_at: TimestampMs,
     /// When this connection was last updated.
@@ -106,8 +111,8 @@ pub struct ListNwcClientResponse {
 }
 
 /// Request to create a new NWC client.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[cfg_attr(any(test, feature = "test-utils"), derive(Arbitrary))]
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[cfg_attr(any(test, feature = "test-utils"), derive(PartialEq, Arbitrary))]
 pub struct CreateNwcClientRequest {
     /// Human-readable label for this client, at most 64 bytes.
     #[cfg_attr(
@@ -119,6 +124,8 @@ pub struct CreateNwcClientRequest {
     /// client is granted. Must include another method. Each must be
     /// supported, and the caller must hold the permission to grant it.
     pub methods: BTreeSet<nip47::NwcMethod>,
+    /// The spending budget to enforce for this client.
+    pub budget: BudgetParams,
 }
 
 /// Request to update an existing NWC client.
@@ -158,6 +165,8 @@ pub struct CreateNwcClientResponse {
         proptest(strategy = "arbitrary::any_string()")
     )]
     pub connection_string: String,
+    /// The created client's budget. [`None`] means no spending limit.
+    pub budget: Option<BudgetInfo>,
 }
 
 /// Response for updating an existing NWC client.

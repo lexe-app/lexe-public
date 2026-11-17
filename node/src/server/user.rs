@@ -79,7 +79,7 @@ use lexe_ln::{
     persister::PaymentsPersisterMethods,
 };
 use lexe_tokio::task::MaybeLxTask;
-use tracing::warn;
+use tracing::{error, warn};
 
 use super::RouterState;
 use crate::{
@@ -1024,17 +1024,28 @@ pub(super) async fn list_nwc_clients(
         .await
         .map_err(NodeApiError::command)?;
 
-    // Decrypt each ciphertext to get the label and expose the client info.
+    // Decrypt each client and pair it with its budget. Skip clients we can't
+    // decrypt or which somehow have no budget, rather than failing the list.
     let nwc_master_key = state.persister.nwc_master_key();
+    let mut budget_infos = state.payments_manager.budget_infos().await;
     let clients = db_clients
         .into_iter()
         .filter_map(|client| {
             let keys =
                 nwc_master_key.derive_keys(client.fields.client_nostr_pk);
-            NwcClient::decrypt(state.persister.vfs_master_key(), keys, client)
-                .map(|c| c.to_nwc_client_info())
-                .inspect_err(|e| warn!("Failed to decrypt NWC client: {e:#}"))
-                .ok()
+            let client = NwcClient::decrypt(
+                state.persister.vfs_master_key(),
+                keys,
+                client,
+            )
+            .inspect_err(|e| warn!("Failed to decrypt NWC client: {e:#}"))
+            .ok()?;
+            let client_pk = client.client_pk();
+            let Some(budget) = budget_infos.remove(&client_pk) else {
+                error!("Skipping client {client_pk}, which has no budget");
+                return None;
+            };
+            Some(client.to_nwc_client_info(budget))
         })
         .collect();
 
@@ -1110,8 +1121,17 @@ pub(super) async fn create_nwc_client(
         .hba
         .username;
 
-    let mut rng = SysRng::new();
+    // Create the budget before the client, so that an invalid budget leaves
+    // no client behind.
     let now = TimestampMs::now();
+    let default_fiat_currency = state.settings.read().await.fiat_currency();
+    let budget = state
+        .payments_manager
+        .new_budget(&req.budget, default_fiat_currency, now)
+        .await
+        .map_err(NodeApiError::command)?;
+
+    let mut rng = SysRng::new();
     let (nwc_client, connection_string) = NwcClient::new(
         &mut rng,
         state.persister.nwc_master_key(),
@@ -1124,6 +1144,17 @@ pub(super) async fn create_nwc_client(
         now,
     );
 
+    // Persist the budget first, so the client never exists without one. If
+    // persisting the client then fails, its budget is just left unused.
+    let upserts = Vec::new();
+    let deletions = Vec::new();
+    let budget = state
+        .payments_manager
+        .persist_new_budget(nwc_client.client_pk(), budget, upserts, deletions)
+        .await
+        .context("Failed to persist the client's budget")
+        .map_err(NodeApiError::command)?;
+
     let fields = nwc_client.encrypt(&mut rng, state.persister.vfs_master_key());
     state
         .persister
@@ -1131,12 +1162,13 @@ pub(super) async fn create_nwc_client(
         .await
         .map_err(NodeApiError::command)?;
 
-    let info = nwc_client.to_nwc_client_info();
+    let info = nwc_client.to_nwc_client_info(budget);
     Ok(LxJson(CreateNwcClientResponse {
         wallet_nostr_pk: info.wallet_nostr_pk,
         client_nostr_pk: info.client_nostr_pk,
         label: info.label,
         connection_string,
+        budget: info.budget,
     }))
 }
 
@@ -1177,9 +1209,15 @@ pub(super) async fn update_nwc_client(
         .await
         .map_err(NodeApiError::command)?;
 
+    let budget = state
+        .payments_manager
+        .budget_info(&nwc_client.client_pk())
+        .await
+        .map_err(NodeApiError::command)?;
+
     // We build the client info from the plaintext and update the timestamps
     // from the backend response.
-    let mut client_info = nwc_client.to_nwc_client_info();
+    let mut client_info = nwc_client.to_nwc_client_info(budget);
     client_info.updated_at = db_nwc_client.updated_at;
     client_info.created_at = db_nwc_client.created_at;
 
@@ -1187,6 +1225,8 @@ pub(super) async fn update_nwc_client(
 }
 
 /// Delete an NWC client.
+// TODO(phlip9): Revoke instead, like revocable clients. Deleting leaves the
+// client's budget behind.
 pub(super) async fn delete_nwc_client(
     State(state): State<Arc<RouterState>>,
     LxJson(req): LxJson<NostrPkStruct>,
