@@ -5566,8 +5566,8 @@ class AppRsApiImpl extends AppRsApiImplPlatform implements AppRsApi {
   Payment dco_decode_payment(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 23)
-      throw Exception('unexpected arr length: expect 23 but see ${arr.length}');
+    if (arr.length != 24)
+      throw Exception('unexpected arr length: expect 24 but see ${arr.length}');
     return Payment(
       index: dco_decode_payment_created_index(arr[0]),
       kind: dco_decode_payment_kind(arr[1]),
@@ -5589,9 +5589,10 @@ class AppRsApiImpl extends AppRsApiImplPlatform implements AppRsApi {
       payerName: dco_decode_opt_String(arr[17]),
       message: dco_decode_opt_String(arr[18]),
       personalNote: dco_decode_opt_String(arr[19]),
-      createdAt: dco_decode_CastedPrimitive_i_64(arr[20]),
-      updatedAt: dco_decode_CastedPrimitive_i_64(arr[21]),
-      finalizedAt: dco_decode_opt_CastedPrimitive_i_64(arr[22]),
+      metadata: dco_decode_opt_String(arr[20]),
+      createdAt: dco_decode_CastedPrimitive_i_64(arr[21]),
+      updatedAt: dco_decode_CastedPrimitive_i_64(arr[22]),
+      finalizedAt: dco_decode_opt_CastedPrimitive_i_64(arr[23]),
     );
   }
 
@@ -8079,6 +8080,7 @@ class AppRsApiImpl extends AppRsApiImplPlatform implements AppRsApi {
     var var_payerName = sse_decode_opt_String(deserializer);
     var var_message = sse_decode_opt_String(deserializer);
     var var_personalNote = sse_decode_opt_String(deserializer);
+    var var_metadata = sse_decode_opt_String(deserializer);
     var var_createdAt = sse_decode_CastedPrimitive_i_64(deserializer);
     var var_updatedAt = sse_decode_CastedPrimitive_i_64(deserializer);
     var var_finalizedAt = sse_decode_opt_CastedPrimitive_i_64(deserializer);
@@ -8103,6 +8105,7 @@ class AppRsApiImpl extends AppRsApiImplPlatform implements AppRsApi {
       payerName: var_payerName,
       message: var_message,
       personalNote: var_personalNote,
+      metadata: var_metadata,
       createdAt: var_createdAt,
       updatedAt: var_updatedAt,
       finalizedAt: var_finalizedAt,
@@ -10459,6 +10462,7 @@ class AppRsApiImpl extends AppRsApiImplPlatform implements AppRsApi {
     sse_encode_opt_String(self.payerName, serializer);
     sse_encode_opt_String(self.message, serializer);
     sse_encode_opt_String(self.personalNote, serializer);
+    sse_encode_opt_String(self.metadata, serializer);
     sse_encode_CastedPrimitive_i_64(self.createdAt, serializer);
     sse_encode_CastedPrimitive_i_64(self.updatedAt, serializer);
     sse_encode_opt_CastedPrimitive_i_64(self.finalizedAt, serializer);

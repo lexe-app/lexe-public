@@ -557,6 +557,8 @@ pub struct Payment {
     pub payer_name: Option<String>,
     pub message: Option<String>,
     pub personal_note: Option<String>,
+    /// Opaque JSON attached to the payment by the client that created it.
+    pub metadata: Option<String>,
 
     pub created_at: i64,
     pub updated_at: i64,
@@ -607,6 +609,7 @@ impl From<&BasicPaymentV2Rs> for Payment {
             payer_name: payment.payer_name.clone(),
             message: payment.message.clone(),
             personal_note: payment.personal_note.as_deref().map(String::from),
+            metadata: payment.metadata.as_ref().map(|m| m.as_str().to_owned()),
 
             created_at: payment.created_at.to_i64(),
             updated_at: payment.updated_at.to_i64(),
@@ -652,6 +655,7 @@ impl From<PaymentRs> for Payment {
             payer_name: value.payer_name.as_deref().map(String::from),
             message: value.message.as_deref().map(String::from),
             personal_note: value.personal_note.as_deref().map(String::from),
+            metadata: value.metadata.as_ref().map(|m| m.as_str().to_owned()),
 
             created_at: value.created_at.to_i64(),
             updated_at: value.updated_at.to_i64(),

@@ -3619,6 +3619,7 @@ impl SseDecode for crate::ffi::types::Payment {
         let mut var_payerName = <Option<String>>::sse_decode(deserializer);
         let mut var_message = <Option<String>>::sse_decode(deserializer);
         let mut var_personalNote = <Option<String>>::sse_decode(deserializer);
+        let mut var_metadata = <Option<String>>::sse_decode(deserializer);
         let mut var_createdAt = <i64>::sse_decode(deserializer);
         let mut var_updatedAt = <i64>::sse_decode(deserializer);
         let mut var_finalizedAt = <Option<i64>>::sse_decode(deserializer);
@@ -3643,6 +3644,7 @@ impl SseDecode for crate::ffi::types::Payment {
             payer_name: var_payerName,
             message: var_message,
             personal_note: var_personalNote,
+            metadata: var_metadata,
             created_at: var_createdAt,
             updated_at: var_updatedAt,
             finalized_at: var_finalizedAt,
@@ -6008,6 +6010,7 @@ impl flutter_rust_bridge::IntoDart for crate::ffi::types::Payment {
             self.payer_name.into_into_dart().into_dart(),
             self.message.into_into_dart().into_dart(),
             self.personal_note.into_into_dart().into_dart(),
+            self.metadata.into_into_dart().into_dart(),
             self.created_at.into_into_dart().into_dart(),
             self.updated_at.into_into_dart().into_dart(),
             self.finalized_at.into_into_dart().into_dart(),
@@ -8395,6 +8398,7 @@ impl SseEncode for crate::ffi::types::Payment {
         <Option<String>>::sse_encode(self.payer_name, serializer);
         <Option<String>>::sse_encode(self.message, serializer);
         <Option<String>>::sse_encode(self.personal_note, serializer);
+        <Option<String>>::sse_encode(self.metadata, serializer);
         <i64>::sse_encode(self.created_at, serializer);
         <i64>::sse_encode(self.updated_at, serializer);
         <Option<i64>>::sse_encode(self.finalized_at, serializer);

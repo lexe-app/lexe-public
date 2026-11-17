@@ -699,6 +699,7 @@ sealed class Payment with _$Payment {
     String? payerName,
     String? message,
     String? personalNote,
+    String? metadata,
     required int createdAt,
     required int updatedAt,
     int? finalizedAt,
