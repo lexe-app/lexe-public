@@ -524,6 +524,7 @@ api_error!(GatewayApiError, GatewayErrorKind);
 api_error!(LspApiError, LspErrorKind);
 api_error!(MegaApiError, MegaErrorKind);
 api_error!(NodeApiError, NodeErrorKind);
+api_error!(RelayApiError, RelayErrorKind);
 api_error!(RunnerApiError, RunnerErrorKind);
 api_error!(SdkApiError, SdkErrorKind);
 
@@ -971,6 +972,63 @@ impl ToHttpStatus for NodeErrorKind {
             Proxy => SERVER_502_BAD_GATEWAY,
             Command => SERVER_500_INTERNAL_SERVER_ERROR,
             NotFound => CLIENT_404_NOT_FOUND,
+        }
+    }
+}
+
+api_error_kind! {
+    /// All variants of errors that the nostr relay can return.
+    #[derive(Copy, Clone, Debug, Eq, PartialEq, Hash)]
+    pub enum RelayErrorKind {
+        /// Unknown error
+        Unknown(ErrorCode),
+
+        // --- Common --- //
+
+        /// Unknown Reqwest client error
+        UnknownReqwest = 1,
+        /// Error building the HTTP request
+        Building = 2,
+        /// Error connecting to a remote HTTP service
+        Connect = 3,
+        /// Request timed out
+        Timeout = 4,
+        /// Error decoding/deserializing the HTTP response body
+        Decode = 5,
+        /// General server error
+        Server = 6,
+        /// Client provided a bad request that the server rejected
+        Rejection = 7,
+        /// Server is at capacity
+        AtCapacity = 8,
+        /// Client authentication failed; cert missing or malformed
+        ClientAuth = 9,
+        /// Client lacks the required permission
+        InsufficientScope = 10,
+        /// Error
+        // NOTE: Intentionally NOT descriptive.
+        // These might be surfaced to an end user and should be concise.
+        General = 11,
+    }
+}
+
+impl ToHttpStatus for RelayErrorKind {
+    fn to_http_status(&self) -> StatusCode {
+        use RelayErrorKind::*;
+        match self {
+            Unknown(_) => SERVER_500_INTERNAL_SERVER_ERROR,
+
+            UnknownReqwest => CLIENT_400_BAD_REQUEST,
+            Building => CLIENT_400_BAD_REQUEST,
+            Connect => SERVER_503_SERVICE_UNAVAILABLE,
+            Timeout => SERVER_504_GATEWAY_TIMEOUT,
+            Decode => SERVER_502_BAD_GATEWAY,
+            Server => SERVER_500_INTERNAL_SERVER_ERROR,
+            Rejection => CLIENT_400_BAD_REQUEST,
+            AtCapacity => SERVER_503_SERVICE_UNAVAILABLE,
+            ClientAuth => CLIENT_401_UNAUTHORIZED,
+            InsufficientScope => CLIENT_403_FORBIDDEN,
+            General => SERVER_500_INTERNAL_SERVER_ERROR,
         }
     }
 }
@@ -1666,6 +1724,28 @@ impl NodeApiError {
     }
 }
 
+impl RelayApiError {
+    pub fn rejection(error: impl fmt::Display) -> Self {
+        let msg = format!("{error:#}");
+        let kind = RelayErrorKind::Rejection;
+        Self {
+            kind,
+            msg,
+            ..Default::default()
+        }
+    }
+
+    pub fn server(error: impl fmt::Display) -> Self {
+        let msg = format!("{error:#}");
+        let kind = RelayErrorKind::Server;
+        Self {
+            kind,
+            msg,
+            ..Default::default()
+        }
+    }
+}
+
 impl RunnerApiError {
     pub fn at_capacity(error: impl fmt::Display) -> Self {
         let kind = RunnerErrorKind::AtCapacity;
@@ -1928,6 +2008,7 @@ mod test {
         invariants::assert_error_kind_invariants::<LspErrorKind>();
         invariants::assert_error_kind_invariants::<MegaErrorKind>();
         invariants::assert_error_kind_invariants::<NodeErrorKind>();
+        invariants::assert_error_kind_invariants::<RelayErrorKind>();
         invariants::assert_error_kind_invariants::<RunnerErrorKind>();
         invariants::assert_error_kind_invariants::<SdkErrorKind>();
     }
@@ -1940,6 +2021,7 @@ mod test {
         assert_api_error_invariants::<LspApiError, LspErrorKind>();
         assert_api_error_invariants::<MegaApiError, MegaErrorKind>();
         assert_api_error_invariants::<NodeApiError, NodeErrorKind>();
+        assert_api_error_invariants::<RelayApiError, RelayErrorKind>();
         assert_api_error_invariants::<RunnerApiError, RunnerErrorKind>();
         assert_api_error_invariants::<SdkApiError, SdkErrorKind>();
     }

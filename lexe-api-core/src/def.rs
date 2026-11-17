@@ -65,7 +65,7 @@ use crate::types::payments::{PaymentCreatedIndex, PaymentId};
 use crate::{
     error::{
         BackendApiError, GatewayApiError, LspApiError, MegaApiError,
-        NodeApiError, RunnerApiError,
+        NodeApiError, RelayApiError, RunnerApiError,
     },
     models::{
         command::{
@@ -1167,6 +1167,20 @@ pub trait NodeLspApi {
     /// and older have a subtle bug in how they anonymize payment paths, so
     /// we now ignore all payment path feedback from <=node-v0.9.5
     async fn payment_path(&self, event: &Event) -> Result<Empty, LspApiError>;
+}
+
+/// Defines the api that the nostr relay exposes to user nodes.
+pub trait NodeRelayApi {
+    /// POST /node/v1/nwc_notification [`Bytes`] -> [`Empty`]
+    ///
+    /// The body is a signed NWC notification event (kind 23197), encoded as
+    /// JSON. The relay accepts it only if it's signed by the wallet key of the
+    /// one valid client it `p`-tags. `Ok` means the relay accepted the event
+    /// for fan-out to its subscriptions, not that any client received it.
+    async fn nwc_notification(
+        &self,
+        event: Bytes,
+    ) -> Result<Empty, RelayApiError>;
 }
 
 /// Defines the api that the runner exposes to the user node.
