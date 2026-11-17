@@ -7,6 +7,7 @@ use std::{
 use anyhow::{Context, anyhow, ensure};
 use bitcoin::secp256k1;
 use lexe_api::{
+    budget::ClientPk,
     models::nwc::{
         DbNwcClient, DbNwcClientFields, NostrPk, NwcClientInfo,
         nip47::NwcMethod,
@@ -327,6 +328,11 @@ impl NwcClient {
         }
     }
 
+    /// The key of this client's spending budget.
+    pub(crate) fn client_pk(&self) -> ClientPk {
+        ClientPk::Nwc(*self.keys.client_nostr_pk())
+    }
+
     /// The NWC methods granted to this client, advertised in its `13194` info
     /// event and in `get_info` responses.
     pub(crate) fn methods(&self) -> &BTreeSet<NwcMethod> {
@@ -529,12 +535,12 @@ pub(crate) fn extensions(
 /// `None` if this wallet doesn't support `method`.
 pub(crate) fn required_permission(method: &NwcMethod) -> Option<Permission> {
     match method {
-        NwcMethod::GetInfo => Some(Permission::NodeInfo),
+        NwcMethod::GetInfo | NwcMethod::GetBalance =>
+            Some(Permission::NodeInfo),
         NwcMethod::MakeInvoice => Some(Permission::CreateInvoice),
         NwcMethod::LookupInvoice => Some(Permission::GetPaymentById),
         NwcMethod::ListTransactions => Some(Permission::GetUpdatedPayments),
-        NwcMethod::GetBalance
-        | NwcMethod::MultiPayKeysend
+        NwcMethod::MultiPayKeysend
         | NwcMethod::PayKeysend
         | NwcMethod::MultiPayInvoice
         | NwcMethod::PayInvoice

@@ -10,8 +10,8 @@ use anyhow::{Context, anyhow, bail, ensure};
 use either::Either;
 use lexe_api::{
     budget::{
-        Budget, BudgetPaymentStatus, BudgetPolicy, ClientBudgets, ClientPk,
-        GetClientBudgetPolicy, PersistedBudget,
+        Budget, BudgetAmount, BudgetPaymentStatus, BudgetPolicy, ClientBudgets,
+        ClientPk, GetClientBudgetPolicy, PersistedBudget,
         models::{
             BudgetCurrency, BudgetInfo, BudgetParams, UpdateBudgetParams,
         },
@@ -890,6 +890,35 @@ where
             .get(client_pk)
             .with_context(|| format!("No budget for client {client_pk}"))?;
         Ok(budget.info(TimestampMs::now()))
+    }
+
+    /// How much a client can still spend, as of now, pricing a fiat budget at
+    /// the current rate. [`None`] if the client has no budget or no spending
+    /// limit.
+    pub async fn spendable_budget(
+        &self,
+        client_pk: &ClientPk,
+    ) -> anyhow::Result<Option<Amount>> {
+        let maybe_budget =
+            self.data.lock().await.budgets.get(client_pk).cloned();
+        let Some(budget) = maybe_budget else {
+            return Ok(None);
+        };
+
+        let spendable = match budget.spendable(TimestampMs::now()) {
+            None => return Ok(None),
+            Some(BudgetAmount::Bitcoin(spendable)) => spendable,
+            Some(BudgetAmount::Fiat(spendable)) => {
+                let fiat_rates =
+                    self.fetch_fiat_rate(budget.fiat_currency()).await?;
+                let btc_price = budget.btc_price(&fiat_rates)?;
+                let btc = spendable
+                    .checked_div(btc_price)
+                    .context("Invalid BTC price")?;
+                Amount::try_from_btc(btc).context("Invalid spendable budget")?
+            }
+        };
+        Ok(Some(spendable))
     }
 
     /// Check that [`Self::reconfigure_budget`] would accept `update`, without

@@ -31,7 +31,7 @@ use lexe_api::{
         nwc::{
             NwcListPayments,
             nip47::{
-                GetInfoResponse, ListTransactionsRequest,
+                GetBalanceResponse, GetInfoResponse, ListTransactionsRequest,
                 ListTransactionsResponse, LookupInvoiceRequest,
                 MakeInvoiceRequest, NwcError, NwcErrorCode, NwcMethod,
                 NwcRequestPayload, NwcResponsePayload, NwcTransaction,
@@ -184,6 +184,8 @@ async fn dispatch(
 
     match method {
         NwcMethod::GetInfo => call(req, |p| get_info(state, client, p)).await,
+        NwcMethod::GetBalance =>
+            call(req, |p| get_balance(state, client, p)).await,
         NwcMethod::MakeInvoice => call(req, |p| make_invoice(state, p)).await,
         NwcMethod::LookupInvoice =>
             call(req, |p| lookup_invoice(state, p)).await,
@@ -272,6 +274,37 @@ async fn get_info(
             .into_iter()
             .map(str::to_owned)
             .collect(),
+    })
+}
+
+/// The client's Lightning balance: what it could send if it paid an invoice,
+/// capped at its remaining budget, which NWC clients can't otherwise query.
+async fn get_balance(
+    state: &RouterState,
+    client: &NwcClient,
+    _: Empty,
+) -> Result<GetBalanceResponse, NwcError> {
+    let channels = state.channel_manager.list_channels();
+    let caller_is_lsp = false;
+    let (lightning_balance, _num_usable_channels) =
+        lexe_ln::balance::all_channel_balances(
+            &state.chain_monitor,
+            &channels,
+            state.lsp_info.lsp_fees(),
+            caller_is_lsp,
+        );
+    let max_sendable = lightning_balance.max_sendable;
+
+    let spendable_budget = state
+        .payments_manager
+        .spendable_budget(&client.client_pk())
+        .await
+        .map_err(NwcError::internal)?;
+    let balance = spendable_budget
+        .map_or(max_sendable, |budget| max_sendable.min(budget));
+
+    Ok(GetBalanceResponse {
+        balance_msat: balance.msat(),
     })
 }
 

@@ -433,6 +433,15 @@ pub mod nip47 {
         pub extensions: Vec<String>,
     }
 
+    /// Response for the `get_balance` method.
+    #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+    #[cfg_attr(any(test, feature = "test-utils"), derive(Arbitrary))]
+    pub struct GetBalanceResponse {
+        /// Balance in millisats.
+        #[serde(rename = "balance")]
+        pub balance_msat: u64,
+    }
+
     /// Request for the `make_invoice` method.
     #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
     #[cfg_attr(any(test, feature = "test-utils"), derive(Arbitrary))]
