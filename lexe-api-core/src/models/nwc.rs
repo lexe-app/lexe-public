@@ -394,7 +394,7 @@ pub mod nip47 {
     #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
     #[cfg_attr(any(test, feature = "test-utils"), derive(Arbitrary))]
     pub struct GetInfoResponse {
-        /// LN node alias (e.g., "lexe-abc12345").
+        /// LN node alias, e.g. the user's HBA, "satoshi@lexe.app".
         #[cfg_attr(
             any(test, feature = "test-utils"),
             proptest(strategy = "arbitrary::any_string()")

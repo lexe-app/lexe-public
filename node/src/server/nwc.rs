@@ -252,6 +252,14 @@ async fn get_info(
     _: Empty,
 ) -> Result<GetInfoResponse, NwcError> {
     let best_block = state.channel_manager.current_best_block();
+    let username = state
+        .persister
+        .read_human_bitcoin_address()
+        .await
+        .map_err(NwcError::internal)?
+        .hba
+        .hba
+        .username;
 
     // NIP-47 only supports mainnet, regtest, testnet, and signet.
     let network = match state.network {
@@ -263,7 +271,7 @@ async fn get_info(
     };
 
     Ok(GetInfoResponse {
-        alias: format!("lexe-{}", state.user_pk.short()),
+        alias: username.lightning_address(),
         color: NODE_COLOR.to_owned(),
         pubkey: state.node_pk,
         network: network.to_string(),
