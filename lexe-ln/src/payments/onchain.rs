@@ -167,6 +167,7 @@ impl OnchainSendV2 {
             payer_name: None,
             message: None,
             personal_note,
+            opaque_metadata: None,
             priority: Some(priority),
             quantity: None,
             replacement_txid: None,

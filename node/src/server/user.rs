@@ -420,6 +420,7 @@ pub(super) async fn create_invoice(
         partners: &state.partners,
     };
 
+    let opaque_metadata = None;
     lexe_ln::command::create_invoice(
         req,
         &state.user_pk,
@@ -429,6 +430,7 @@ pub(super) async fn create_invoice(
         caller,
         state.network,
         auth.cert_kind().client_pk(),
+        opaque_metadata,
     )
     .await
     .map(LxJson)

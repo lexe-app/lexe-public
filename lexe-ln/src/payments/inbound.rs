@@ -6,8 +6,8 @@ use lexe_api::types::{
     invoice::Invoice,
     offer::Offer,
     payments::{
-        LnClaimId, OfferId, PartnerFeeFields, PaymentHash, PaymentId,
-        PaymentKind, PaymentPreimage, PaymentRail, PaymentSecret,
+        LnClaimId, OfferId, OpaqueMetadata, PartnerFeeFields, PaymentHash,
+        PaymentId, PaymentKind, PaymentPreimage, PaymentRail, PaymentSecret,
     },
 };
 use lexe_common::{ln::amount::Amount, time::TimestampMs};
@@ -399,6 +399,7 @@ impl InboundInvoicePaymentV2 {
         personal_note: Option<BoundedString>,
         partner_fee: Option<PartnerFeeFields>,
         client_pk: Option<ed25519::PublicKey>,
+        opaque_metadata: Option<OpaqueMetadata>,
     ) -> anyhow::Result<PaymentWithMetadata<Self>> {
         kind.expect_rail(PaymentRail::Invoice)?;
 
@@ -436,6 +437,7 @@ impl InboundInvoicePaymentV2 {
             payer_name: None,
             message,
             personal_note,
+            opaque_metadata,
             priority: None,
             quantity: None,
             replacement_txid: None,
@@ -800,6 +802,7 @@ impl InboundOfferReusablePaymentV2 {
             payer_name: ctx.payer_name,
             message: ctx.payer_note.map(BoundedString::into_inner),
             personal_note: None,
+            opaque_metadata: None,
             priority: None,
             quantity: ctx.quantity,
             replacement_txid: None,

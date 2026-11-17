@@ -323,6 +323,7 @@ async fn make_invoice(
         caller,
         state.network,
         client_pk,
+        None,
     )
     .await
     .map_err(NwcError::internal)?;

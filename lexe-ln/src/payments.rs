@@ -11,9 +11,9 @@ use lexe_api::types::{
     invoice::Invoice,
     offer::Offer,
     payments::{
-        BasicPaymentV2, OfferId, PartnerFeeFields, PaymentDirection,
-        PaymentHash, PaymentId, PaymentKind, PaymentPreimage, PaymentRail,
-        PaymentStatus,
+        BasicPaymentV2, OfferId, OpaqueMetadata, PartnerFeeFields,
+        PaymentDirection, PaymentHash, PaymentId, PaymentKind, PaymentPreimage,
+        PaymentRail, PaymentStatus,
     },
 };
 #[cfg(test)]
@@ -254,6 +254,12 @@ pub struct PaymentMetadata {
     #[serde(rename = "note", alias = "personal_note")]
     pub personal_note: Option<String>,
 
+    /// Opaque JSON the payment's creator attached, e.g. an NWC client's
+    /// `metadata`.
+    // compat: Added in node-v0.10.10.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub opaque_metadata: Option<OpaqueMetadata>,
+
     // --- Other --- //
     // -
     /// (On-chain send only) The confirmation priority used for this payment.
@@ -270,7 +276,7 @@ pub struct PaymentMetadata {
 }
 
 // Debug the size_of `PaymentMetadata`
-const_assert_mem_size!(PaymentMetadata, 264);
+const_assert_mem_size!(PaymentMetadata, 280);
 
 /// An update to a [`PaymentMetadata`].
 #[must_use]
@@ -454,6 +460,7 @@ impl PaymentMetadata {
             payer_name: None,
             message: None,
             personal_note: None,
+            opaque_metadata: None,
             priority: None,
             quantity: None,
             replacement_txid: None,
@@ -476,6 +483,7 @@ impl PaymentMetadata {
             payer_name,
             message,
             personal_note,
+            opaque_metadata,
             priority,
             quantity,
             replacement_txid,
@@ -490,6 +498,7 @@ impl PaymentMetadata {
             && payer_name.is_none()
             && message.is_none()
             && personal_note.is_none()
+            && opaque_metadata.is_none()
             && priority.is_none()
             && quantity.is_none()
             && replacement_txid.is_none()

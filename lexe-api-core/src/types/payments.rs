@@ -39,7 +39,8 @@ use proptest::{
 use proptest_derive::Arbitrary;
 use ref_cast::RefCast;
 use rust_decimal::Decimal;
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize, de};
+use serde_json::value::RawValue;
 use serde_with::{DeserializeFromStr, SerializeDisplay};
 #[cfg(test)]
 use strum::VariantArray;
@@ -842,6 +843,67 @@ pub struct PartnerFeeFields {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub revshare: Option<Decimal>,
 }
+
+/// Opaque JSON a client attaches to a payment, stored and returned as-is.
+/// Never `null` or `{}`, and at most [`OpaqueMetadata::MAX_LEN`] bytes.
+#[derive(Clone, Debug, Serialize)]
+#[serde(transparent)]
+pub struct OpaqueMetadata(Box<RawValue>);
+
+// --- impl OpaqueMetadata --- //
+
+impl OpaqueMetadata {
+    /// The max length of the JSON, in bytes.
+    pub const MAX_LEN: usize = 4096;
+
+    /// The raw JSON.
+    pub fn as_str(&self) -> &str {
+        self.0.get()
+    }
+
+
+    /// Whether `json` is `null` or `{}`.
+    fn is_empty(json: &RawValue) -> bool {
+        let trimmed = json.get().trim();
+        let is_empty_obj = trimmed
+            .strip_prefix('{')
+            .and_then(|s| s.strip_suffix('}'))
+            .is_some_and(|inner| inner.trim().is_empty());
+        trimmed == "null" || is_empty_obj
+    }
+}
+
+impl TryFrom<Box<RawValue>> for OpaqueMetadata {
+    type Error = anyhow::Error;
+
+    fn try_from(json: Box<RawValue>) -> anyhow::Result<Self> {
+        let json_len = json.get().len();
+        ensure!(
+            json_len <= Self::MAX_LEN,
+            "Metadata is too large: {json_len} > {} bytes",
+            Self::MAX_LEN,
+        );
+        ensure!(!Self::is_empty(&json), "Metadata is empty");
+        Ok(Self(json))
+    }
+}
+
+impl<'de> Deserialize<'de> for OpaqueMetadata {
+    fn deserialize<D: Deserializer<'de>>(
+        deserializer: D,
+    ) -> Result<Self, D::Error> {
+        let json = Box::<RawValue>::deserialize(deserializer)?;
+        Self::try_from(json).map_err(de::Error::custom)
+    }
+}
+
+impl PartialEq for OpaqueMetadata {
+    fn eq(&self, other: &Self) -> bool {
+        self.as_str() == other.as_str()
+    }
+}
+
+impl Eq for OpaqueMetadata {}
 
 // --- impl BasicPaymentV2 --- //
 
@@ -1822,6 +1884,34 @@ impl Display for PaymentId {
 }
 
 #[cfg(any(test, feature = "test-utils"))]
+mod opaque_metadata_arbitrary_impl {
+    use proptest::arbitrary::Arbitrary;
+
+    use super::*;
+
+    impl Arbitrary for OpaqueMetadata {
+        type Parameters = ();
+        type Strategy = BoxedStrategy<Self>;
+
+        fn arbitrary_with(_args: Self::Parameters) -> Self::Strategy {
+            // Compact, with sorted keys and no big numbers, so
+            // `serde_json::Value` roundtrips are canonical.
+            let json = prop_oneof![
+                Just(r#"{"comment":"thanks!"}"#),
+                Just(r#"{"n":[1,2.5],"payer_data":{"name":"satoshi"}}"#),
+                Just(r#""string""#),
+                Just("[1,true,null]"),
+                Just("-42"),
+            ];
+            json.prop_map(|json| {
+                Self(RawValue::from_string(json.to_owned()).unwrap())
+            })
+            .boxed()
+        }
+    }
+}
+
+#[cfg(any(test, feature = "test-utils"))]
 mod partner_fee_arbitrary_impl {
     use lexe_common::dec;
     use proptest::arbitrary::{Arbitrary, any};
@@ -1870,6 +1960,26 @@ mod test {
     use proptest::{arbitrary::any, prop_assert, prop_assert_eq, proptest};
 
     use super::*;
+
+    #[test]
+    fn opaque_metadata_deserialize() {
+        let strict = serde_json::from_str::<OpaqueMetadata>;
+
+        // Any non-empty JSON is kept as-is, up to `MAX_LEN` bytes
+        for json in [r#"{ "a": 1 }"#, r#""str""#, "[]", "123456789012345678901"]
+        {
+            assert_eq!(strict(json).unwrap().as_str(), json);
+        }
+        let max = format!(r#""{}""#, "a".repeat(OpaqueMetadata::MAX_LEN - 2));
+        strict(&max).unwrap();
+        let too_large = format!(r#""{}""#, "a".repeat(OpaqueMetadata::MAX_LEN));
+        strict(&too_large).unwrap_err();
+        for json in ["null", "{}", "{ }"] {
+            strict(json).unwrap_err();
+        }
+
+        roundtrip::json_string_roundtrip_proptest::<OpaqueMetadata>();
+    }
 
     #[test]
     fn enums_roundtrips() {
