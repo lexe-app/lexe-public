@@ -656,29 +656,27 @@ where
         // Check. Ensure a client's outbound payment fits its budget.
         let is_outbound =
             payment.payment.direction() == PaymentDirection::Outbound;
-        let updated_budget = if is_outbound
-            && let Some(client_pk) = payment.metadata.client_pk
-        {
-            let client_pk = ClientPk::Revocable(client_pk);
-            let amount = payment
-                .payment
-                .amount()
-                .context("Budgeted payment has no amount")?;
-            let total = amount.saturating_add(payment.payment.fee());
+        let updated_budget =
+            if is_outbound && let Some(client_pk) = payment.metadata.client() {
+                let amount = payment
+                    .payment
+                    .amount()
+                    .context("Budgeted payment has no amount")?;
+                let total = amount.saturating_add(payment.payment.fee());
 
-            let mut budget =
-                locked_data.budgets.get(&client_pk).cloned().with_context(
-                    || format!("No budget for client {client_pk}"),
-                )?;
+                let mut budget =
+                    locked_data.budgets.get(&client_pk).cloned().with_context(
+                        || format!("No budget for client {client_pk}"),
+                    )?;
 
-            // Price the payment in the budget's currency.
-            let fiat_rates =
-                self.fetch_fiat_rate(budget.fiat_currency()).await?;
-            budget.register_new_payment(index, total, &fiat_rates)?;
-            Some((client_pk, budget))
-        } else {
-            None
-        };
+                // Price the payment in the budget's currency.
+                let fiat_rates =
+                    self.fetch_fiat_rate(budget.fiat_currency()).await?;
+                budget.register_new_payment(index, total, &fiat_rates)?;
+                Some((client_pk, budget))
+            } else {
+                None
+            };
         let checked = CheckedPayment(payment);
 
         // Persist and commit
@@ -2123,7 +2121,7 @@ impl PaymentsData {
             amount: state.amount,
             first_hop_fee_policy: state.first_hop_fee_policy,
             failed_channel_scids,
-            client_pk: pwm.metadata.client_pk.map(ClientPk::Revocable),
+            client_pk: pwm.metadata.client(),
         })
     }
 
@@ -2537,11 +2535,9 @@ mod budget_helpers {
         let mut updated_budgets = HashMap::new();
         for CheckedPayment(pwm) in checked {
             let payment = &pwm.payment;
-            let client_pk =
-                match pwm.metadata.client_pk.map(ClientPk::Revocable) {
-                    Some(cpk) => cpk,
-                    None => continue,
-                };
+            let Some(client_pk) = pwm.metadata.client() else {
+                continue;
+            };
             if payment.direction() != PaymentDirection::Outbound
                 || !payment.status().is_finalized()
             {

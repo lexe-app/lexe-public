@@ -428,7 +428,7 @@ pub(super) async fn create_invoice(
         &state.payments_manager,
         caller,
         state.network,
-        auth.cert_kind().client_pk(),
+        auth.client_pk(),
     )
     .await
     .map(LxJson)
@@ -473,7 +473,7 @@ pub(super) async fn pay_invoice(
         &state.network_graph,
         &state.chain_monitor,
         state.lsp_info.lsp_fees(),
-        auth.cert_kind().client_pk(),
+        auth.client_pk(),
     )
     .await
     .map(LxJson)
@@ -508,7 +508,7 @@ pub(super) async fn pay_invoice_preflight(
         &state.network_graph,
         &state.chain_monitor,
         state.lsp_info.lsp_fees(),
-        auth.cert_kind().client_pk(),
+        auth.client_pk(),
     )
     .await
     .map_err(NodeApiError::command)?;
@@ -550,7 +550,7 @@ pub(super) async fn pay_offer(
         &state.network_graph,
         state.lsp_info.lsp_fees(),
         &state.lsp_info.node_pk,
-        auth.cert_kind().client_pk(),
+        auth.client_pk(),
         caller_is_lsp,
     )
     .await
@@ -573,7 +573,7 @@ pub(super) async fn pay_offer_preflight(
         &state.network_graph,
         state.lsp_info.lsp_fees(),
         &state.lsp_info.node_pk,
-        auth.cert_kind().client_pk(),
+        auth.client_pk(),
         caller_is_lsp,
     )
     .await
@@ -606,7 +606,7 @@ pub(super) async fn pay_onchain(
         &state.wallet,
         &state.tx_broadcaster,
         &state.payments_manager,
-        auth.cert_kind().client_pk(),
+        auth.client_pk(),
     )
     .await
     .map_err(NodeApiError::command)?;
@@ -624,7 +624,7 @@ pub(super) async fn pay_onchain_preflight(
         &state.wallet,
         state.network,
         &state.payments_manager,
-        auth.cert_kind().client_pk(),
+        auth.client_pk(),
     )
     .await
     .map(LxJson)

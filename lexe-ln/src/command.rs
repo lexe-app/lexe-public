@@ -741,7 +741,7 @@ pub async fn create_invoice<CM, PS, FRA>(
     payments_manager: &PaymentsManager<CM, PS, FRA>,
     caller: CreateInvoiceCaller<'_>,
     network: Network,
-    client_pk: Option<ed25519::PublicKey>,
+    client_pk: Option<ClientPk>,
 ) -> anyhow::Result<CreateInvoiceResponse>
 where
     CM: LexeChannelManager<PS>,
@@ -1011,7 +1011,7 @@ pub async fn pay_invoice<CM, PS, FRA>(
     network_graph: &NetworkGraphType,
     chain_monitor: &LexeChainMonitorType<PS>,
     lsp_fees: LspFees,
-    client_pk: Option<ed25519::PublicKey>,
+    client_pk: Option<ClientPk>,
 ) -> anyhow::Result<PayInvoiceResponse>
 where
     CM: LexeChannelManager<PS>,
@@ -1189,7 +1189,7 @@ pub async fn pay_invoice_preflight<CM, PS, FRA>(
     network_graph: &NetworkGraphType,
     chain_monitor: &LexeChainMonitorType<PS>,
     lsp_fees: LspFees,
-    client_pk: Option<ed25519::PublicKey>,
+    client_pk: Option<ClientPk>,
 ) -> anyhow::Result<PayInvoicePreflightResponseInner>
 where
     CM: LexeChannelManager<PS>,
@@ -1248,7 +1248,7 @@ where
             let fees = oipwm.payment.total_fees();
 
             // Reject up front if the payment wouldn't fit the caller's budget.
-            if let Some(client_pk) = client_pk.map(ClientPk::Revocable) {
+            if let Some(client_pk) = client_pk {
                 let total = amount.saturating_add(fees);
                 payments_manager.check_budget(client_pk, total).await?;
             }
@@ -1355,7 +1355,7 @@ pub async fn pay_offer<CM, PS, FRA>(
     network_graph: &NetworkGraphType,
     lsp_fees: LspFees,
     lsp_node_pk: &NodePk,
-    client_pk: Option<ed25519::PublicKey>,
+    client_pk: Option<ClientPk>,
     caller_is_lsp: bool,
 ) -> anyhow::Result<PayOfferResponse>
 where
@@ -1478,7 +1478,7 @@ pub async fn pay_offer_preflight<CM, PS, FRA>(
     network_graph: &NetworkGraphType,
     lsp_fees: LspFees,
     lsp_node_pk: &NodePk,
-    client_pk: Option<ed25519::PublicKey>,
+    client_pk: Option<ClientPk>,
     caller_is_lsp: bool,
 ) -> anyhow::Result<PayOfferPreflightResponse>
 where
@@ -1524,7 +1524,7 @@ where
             let fees = oopwm.payment.routing_fee;
 
             // Reject up front if the payment wouldn't fit the caller's budget.
-            if let Some(client_pk) = client_pk.map(ClientPk::Revocable) {
+            if let Some(client_pk) = client_pk {
                 let total = amount.saturating_add(fees);
                 payments_manager.check_budget(client_pk, total).await?;
             }
@@ -1545,7 +1545,7 @@ pub async fn pay_onchain<CM, PS, FRA>(
     wallet: &OnchainWallet,
     tx_broadcaster: &TxBroadcaster,
     payments_manager: &PaymentsManager<CM, PS, FRA>,
-    client_pk: Option<ed25519::PublicKey>,
+    client_pk: Option<ClientPk>,
 ) -> anyhow::Result<PayOnchainResponse>
 where
     CM: LexeChannelManager<PS>,
@@ -1628,7 +1628,7 @@ pub async fn pay_onchain_preflight<CM, PS, FRA>(
     wallet: &OnchainWallet,
     network: Network,
     payments_manager: &PaymentsManager<CM, PS, FRA>,
-    client_pk: Option<ed25519::PublicKey>,
+    client_pk: Option<ClientPk>,
 ) -> anyhow::Result<PayOnchainPreflightResponse>
 where
     CM: LexeChannelManager<PS>,
@@ -1653,7 +1653,7 @@ where
 
     // Reject up front if the payment wouldn't fit the caller's budget even at
     // the cheapest priority; the send checks the fee actually chosen.
-    if let Some(client_pk) = client_pk.map(ClientPk::Revocable) {
+    if let Some(client_pk) = client_pk {
         let total = amount.saturating_add(resp.background.amount);
         payments_manager.check_budget(client_pk, total).await?;
     }
@@ -1699,7 +1699,7 @@ async fn pay_invoice_preflight_inner<CM, PS, FRA>(
     network_graph: &NetworkGraphType,
     chain_monitor: &LexeChainMonitorType<PS>,
     lsp_fees: LspFees,
-    client_pk: Option<ed25519::PublicKey>,
+    client_pk: Option<ClientPk>,
 ) -> anyhow::Result<PreflightedPayInvoice>
 where
     CM: LexeChannelManager<PS>,
@@ -1909,7 +1909,7 @@ async fn pay_offer_preflight_inner<CM, PS, FRA>(
     network_graph: &NetworkGraphType,
     lsp_fees: LspFees,
     lsp_node_pk: &NodePk,
-    client_pk: Option<ed25519::PublicKey>,
+    client_pk: Option<ClientPk>,
     caller_is_lsp: bool,
 ) -> anyhow::Result<PreflightedPayOffer>
 where

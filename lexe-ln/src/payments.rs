@@ -6,14 +6,18 @@
 use std::{collections::HashSet, num::NonZeroU64, sync::Arc};
 
 use bitcoin::address::NetworkUnchecked;
-use lexe_api::types::{
-    bolt12_invoice::Bolt12Invoice,
-    invoice::Invoice,
-    offer::Offer,
-    payments::{
-        BasicPaymentV2, OfferId, OpaqueMetadata, PartnerFeeFields,
-        PaymentDirection, PaymentHash, PaymentId, PaymentKind, PaymentPreimage,
-        PaymentRail, PaymentStatus,
+use lexe_api::{
+    budget::ClientPk,
+    models::nwc::NostrPk,
+    types::{
+        bolt12_invoice::Bolt12Invoice,
+        invoice::Invoice,
+        offer::Offer,
+        payments::{
+            BasicPaymentV2, OfferId, OpaqueMetadata, PartnerFeeFields,
+            PaymentDirection, PaymentHash, PaymentId, PaymentKind,
+            PaymentPreimage, PaymentRail, PaymentStatus,
+        },
     },
 };
 #[cfg(test)]
@@ -217,11 +221,17 @@ pub struct PaymentMetadata {
     // --- Notes and sender/receiver identifiers --- //
     // -
     /// The Lexe SDK client which created this payment. (Inbound offer payments
-    /// aren't tracked yet.) [`None`] means either root seed authentication was
-    /// used, or the client was never recorded.
+    /// aren't tracked yet.) [`None`] means root seed authentication or an NWC
+    /// client was used, or the client was never recorded.
     // compat: Added in node-v0.10.5.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub client_pk: Option<ed25519::PublicKey>,
+
+    /// The NWC client which created this payment. Never set together with
+    /// `client_pk`.
+    // compat: Added in node-v0.10.10.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub nwc_client_pk: Option<NostrPk>,
 
     /// (Inbound offer reusable only)
     /// The payer's self-reported human-readable name.
@@ -276,7 +286,7 @@ pub struct PaymentMetadata {
 }
 
 // Debug the size_of `PaymentMetadata`
-const_assert_mem_size!(PaymentMetadata, 280);
+const_assert_mem_size!(PaymentMetadata, 312);
 
 /// An update to a [`PaymentMetadata`].
 #[must_use]
@@ -399,6 +409,7 @@ impl PaymentWithMetadata<PaymentV2> {
         let address = self.metadata.address;
         let invoice = self.metadata.invoice;
         let offer = self.metadata.offer;
+        // TODO(phlip9): Expose `nwc_client_pk`
         let client_pk = self.metadata.client_pk;
         let payer_name = self.metadata.payer_name;
         let message = self.metadata.message;
@@ -459,6 +470,7 @@ impl PaymentMetadata {
             offer: None,
             bolt12_invoice: None,
             client_pk: None,
+            nwc_client_pk: None,
             payer_name: None,
             message: None,
             personal_note: None,
@@ -466,6 +478,23 @@ impl PaymentMetadata {
             priority: None,
             quantity: None,
             replacement_txid: None,
+        }
+    }
+
+    /// The client which created this payment, whose budget it's charged to.
+    pub fn client(&self) -> Option<ClientPk> {
+        let revocable = self.client_pk.map(ClientPk::Revocable);
+        revocable.or(self.nwc_client_pk.map(ClientPk::Nwc))
+    }
+
+    /// The `client_pk` and `nwc_client_pk` fields for `client`.
+    pub(crate) fn client_fields(
+        client: Option<ClientPk>,
+    ) -> (Option<ed25519::PublicKey>, Option<NostrPk>) {
+        match client {
+            Some(ClientPk::Revocable(pk)) => (Some(pk), None),
+            Some(ClientPk::Nwc(pk)) => (None, Some(pk)),
+            None => (None, None),
         }
     }
 
@@ -482,6 +511,7 @@ impl PaymentMetadata {
             offer,
             bolt12_invoice,
             client_pk,
+            nwc_client_pk,
             payer_name,
             message,
             personal_note,
@@ -497,6 +527,7 @@ impl PaymentMetadata {
             && offer.is_none()
             && bolt12_invoice.is_none()
             && client_pk.is_none()
+            && nwc_client_pk.is_none()
             && payer_name.is_none()
             && message.is_none()
             && personal_note.is_none()

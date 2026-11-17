@@ -70,6 +70,12 @@ impl VerifiedClientAuthorization {
         self.permissions
     }
 
+    /// The client's key for budgets and payment attribution. [`None`] for
+    /// root seed clients.
+    pub fn client_pk(&self) -> Option<ClientPk> {
+        self.cert_kind.client_pk().map(ClientPk::Revocable)
+    }
+
     /// Require the client to hold `permission`, else reject (fail-closed).
     pub fn require(
         &self,
@@ -101,10 +107,9 @@ impl VerifiedClientAuthorization {
         &self,
         budgets: &impl GetClientBudgetPolicy,
     ) -> Result<(), CommonApiError> {
-        let Some(client_pk) = self.cert_kind.client_pk() else {
+        let Some(client_pk) = self.client_pk() else {
             return Ok(());
         };
-        let client_pk = ClientPk::Revocable(client_pk);
         let policy = budgets
             .budget_policy(&client_pk)
             .await

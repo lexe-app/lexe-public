@@ -1,17 +1,20 @@
 use std::{collections::HashSet, num::NonZeroU64, sync::Arc};
 
 use anyhow::{Context, anyhow, bail, ensure};
-use lexe_api::types::{
-    bounded_string::BoundedString,
-    invoice::Invoice,
-    offer::Offer,
-    payments::{
-        LnClaimId, OfferId, OpaqueMetadata, PartnerFeeFields, PaymentHash,
-        PaymentId, PaymentKind, PaymentPreimage, PaymentRail, PaymentSecret,
+use lexe_api::{
+    budget::ClientPk,
+    types::{
+        bounded_string::BoundedString,
+        invoice::Invoice,
+        offer::Offer,
+        payments::{
+            LnClaimId, OfferId, OpaqueMetadata, PartnerFeeFields, PaymentHash,
+            PaymentId, PaymentKind, PaymentPreimage, PaymentRail,
+            PaymentSecret,
+        },
     },
 };
 use lexe_common::{ln::amount::Amount, time::TimestampMs};
-use lexe_crypto::ed25519;
 use lightning::events::PaymentPurpose;
 #[cfg(doc)] // Adding these imports significantly reduces doc comment noise
 use lightning::{
@@ -398,7 +401,7 @@ impl InboundInvoicePaymentV2 {
         lud12_comment: Option<BoundedString>,
         personal_note: Option<BoundedString>,
         partner_fee: Option<PartnerFeeFields>,
-        client_pk: Option<ed25519::PublicKey>,
+        client_pk: Option<ClientPk>,
         opaque_metadata: Option<OpaqueMetadata>,
     ) -> anyhow::Result<PaymentWithMetadata<Self>> {
         kind.expect_rail(PaymentRail::Invoice)?;
@@ -426,6 +429,8 @@ impl InboundInvoicePaymentV2 {
             finalized_at: None,
         };
 
+        let (client_pk, nwc_client_pk) =
+            PaymentMetadata::client_fields(client_pk);
         let metadata = PaymentMetadata {
             id: iip.id(),
             related_ids: HashSet::new(),
@@ -434,6 +439,7 @@ impl InboundInvoicePaymentV2 {
             offer: None,
             bolt12_invoice: None,
             client_pk,
+            nwc_client_pk,
             payer_name: None,
             message,
             personal_note,
@@ -799,6 +805,7 @@ impl InboundOfferReusablePaymentV2 {
             // TODO(nicole): Once offers are stored immutably, look up the
             // client which created the offer and record it here.
             client_pk: None,
+            nwc_client_pk: None,
             payer_name: ctx.payer_name,
             message: ctx.payer_note.map(BoundedString::into_inner),
             personal_note: None,

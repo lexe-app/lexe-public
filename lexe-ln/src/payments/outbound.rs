@@ -1,18 +1,20 @@
 use std::{collections::HashSet, num::NonZeroU64, sync::Arc};
 
 use anyhow::ensure;
-use lexe_api::types::{
-    bounded_string::BoundedString,
-    invoice::Invoice,
-    offer::Offer,
-    payments::{
-        ClientPaymentId, OfferId, OpaqueMetadata, PartnerFeeFields,
-        PaymentHash, PaymentId, PaymentKind, PaymentPreimage, PaymentRail,
-        PaymentSecret,
+use lexe_api::{
+    budget::ClientPk,
+    types::{
+        bounded_string::BoundedString,
+        invoice::Invoice,
+        offer::Offer,
+        payments::{
+            ClientPaymentId, OfferId, OpaqueMetadata, PartnerFeeFields,
+            PaymentHash, PaymentId, PaymentKind, PaymentPreimage, PaymentRail,
+            PaymentSecret,
+        },
     },
 };
 use lexe_common::{ByteArray, ln::amount::Amount, time::TimestampMs};
-use lexe_crypto::ed25519;
 #[cfg(doc)] // Adding these imports significantly reduces doc comment noise
 use lightning::{
     events::Event::{PaymentFailed, PaymentSent},
@@ -190,7 +192,7 @@ impl OutboundInvoicePaymentV2 {
         partner_fee: Option<PartnerFeeFields>,
         lud12_comment: Option<BoundedString>,
         personal_note: Option<BoundedString>,
-        client_pk: Option<ed25519::PublicKey>,
+        client_pk: Option<ClientPk>,
         opaque_metadata: Option<OpaqueMetadata>,
     ) -> anyhow::Result<PaymentWithMetadata<Self>> {
         kind.expect_rail(PaymentRail::Invoice)?;
@@ -217,6 +219,8 @@ impl OutboundInvoicePaymentV2 {
             finalized_at: None,
         };
 
+        let (client_pk, nwc_client_pk) =
+            PaymentMetadata::client_fields(client_pk);
         let metadata = PaymentMetadata {
             id: oip.id(),
             related_ids: HashSet::new(),
@@ -225,6 +229,7 @@ impl OutboundInvoicePaymentV2 {
             offer: None,
             bolt12_invoice: None,
             client_pk,
+            nwc_client_pk,
             payer_name: None,
             message,
             personal_note,
@@ -520,7 +525,7 @@ impl OutboundOfferPaymentV2 {
         payer_name: Option<String>,
         payer_note: Option<BoundedString>,
         personal_note: Option<BoundedString>,
-        client_pk: Option<ed25519::PublicKey>,
+        client_pk: Option<ClientPk>,
         opaque_metadata: Option<OpaqueMetadata>,
     ) -> anyhow::Result<PaymentWithMetadata<Self>> {
         kind.expect_rail(PaymentRail::Offer)?;
@@ -545,6 +550,8 @@ impl OutboundOfferPaymentV2 {
             finalized_at: None,
         };
 
+        let (client_pk, nwc_client_pk) =
+            PaymentMetadata::client_fields(client_pk);
         let metadata = PaymentMetadata {
             id: oop.id(),
             related_ids: HashSet::new(),
@@ -553,6 +560,7 @@ impl OutboundOfferPaymentV2 {
             offer: Some(Arc::new(offer)),
             bolt12_invoice: None,
             client_pk,
+            nwc_client_pk,
             payer_name,
             message,
             personal_note,

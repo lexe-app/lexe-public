@@ -3,6 +3,7 @@ use std::{collections::HashSet, sync::Arc};
 use anyhow::{Context, bail, ensure};
 use bitcoin::{Transaction, address::NetworkUnchecked};
 use lexe_api::{
+    budget::ClientPk,
     models::command::PayOnchainRequest,
     types::{
         bounded_string::BoundedString,
@@ -13,7 +14,6 @@ use lexe_common::{
     ln::{amount::Amount, hashes::Txid},
     time::TimestampMs,
 };
-use lexe_crypto::ed25519;
 #[cfg(test)]
 use proptest_derive::Arbitrary;
 use serde::{Deserialize, Serialize};
@@ -129,7 +129,7 @@ impl OnchainSendV2 {
         req: PayOnchainRequest,
         kind: PaymentKind,
         onchain_fee: Amount,
-        client_pk: Option<ed25519::PublicKey>,
+        client_pk: Option<ClientPk>,
     ) -> anyhow::Result<PaymentWithMetadata<Self>> {
         kind.expect_rail(PaymentRail::Onchain)?;
 
@@ -157,6 +157,8 @@ impl OnchainSendV2 {
             finalized_at: None,
         };
 
+        let (client_pk, nwc_client_pk) =
+            PaymentMetadata::client_fields(client_pk);
         let metadata = PaymentMetadata {
             id: os.id(),
             related_ids: HashSet::new(),
@@ -165,6 +167,7 @@ impl OnchainSendV2 {
             offer: None,
             bolt12_invoice: None,
             client_pk,
+            nwc_client_pk,
             payer_name: None,
             message: None,
             personal_note,
@@ -695,7 +698,7 @@ mod arbitrary_impl {
             let any_req = any::<PayOnchainRequest>();
             let any_kind = PaymentRail::Onchain.any_child_kind();
             let any_fees = any::<Amount>();
-            let any_client_pk = any::<Option<ed25519::PublicKey>>();
+            let any_client_pk = any::<Option<ClientPk>>();
             let any_is_broadcasted = proptest::bool::weighted(0.8);
             // TODO(max): Make optional once payment_encryption_roundtrip tests
             // with PaymentV2 only. Currently must be non-optional because the

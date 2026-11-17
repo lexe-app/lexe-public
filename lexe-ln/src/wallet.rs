@@ -70,6 +70,7 @@ use bitcoin::{
     hashes::Hash as _,
 };
 use lexe_api::{
+    budget::ClientPk,
     models::command::{
         FeeEstimate, OnchainDescriptors, PayOnchainPreflightRequest,
         PayOnchainPreflightResponse, PayOnchainRequest,
@@ -90,7 +91,7 @@ use lexe_common::{
     secp256k1_ctx::SECP256K1,
     time::TimestampMs,
 };
-use lexe_crypto::{ed25519, rng::RngCore};
+use lexe_crypto::rng::RngCore;
 use lexe_tokio::{notify_once::NotifyOnce, task::LxTask};
 use lightning::util::wallet_utils;
 use tokio::sync::{mpsc, oneshot};
@@ -1434,7 +1435,7 @@ impl OnchainWallet {
         &self,
         req: PayOnchainRequest,
         network: Network,
-        client_pk: Option<ed25519::PublicKey>,
+        client_pk: Option<ClientPk>,
     ) -> anyhow::Result<PaymentWithMetadata<OnchainSendV2>> {
         let (tx, onchain_fee) = {
             let mut locked_wallet = self.write();
