@@ -912,10 +912,7 @@ where
                 let fiat_rates =
                     self.fetch_fiat_rate(budget.fiat_currency()).await?;
                 let btc_price = budget.btc_price(&fiat_rates)?;
-                let btc = spendable
-                    .checked_div(btc_price)
-                    .context("Invalid BTC price")?;
-                Amount::try_from_btc(btc).context("Invalid spendable budget")?
+                Budget::fiat_to_btc(spendable, btc_price)?
             }
         };
         Ok(Some(spendable))

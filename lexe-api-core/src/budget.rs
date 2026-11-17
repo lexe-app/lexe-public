@@ -409,6 +409,20 @@ impl Budget {
             .map_err(|_| anyhow!("Invalid BTC/{currency} rate"))
     }
 
+    /// Convert a non-negative `fiat` amount to bitcoin at `btc_price`, the
+    /// Bitcoin price quoted in that fiat currency. Saturates at
+    /// [`Amount::MAX`], as a fiat limit may exceed every bitcoin.
+    pub fn fiat_to_btc(
+        fiat: Decimal,
+        btc_price: Decimal,
+    ) -> anyhow::Result<Amount> {
+        ensure!(!fiat.is_sign_negative(), "Negative fiat amount: {fiat}");
+        ensure!(btc_price > Decimal::ZERO, "Invalid BTC price: {btc_price}");
+        let max_btc = Amount::MAX.btc();
+        let btc = fiat.checked_div(btc_price).unwrap_or(max_btc).min(max_btc);
+        Amount::try_from_btc(btc).context("Invalid fiat amount")
+    }
+
     /// Check `total`, a payment's amount plus fees, against the
     /// [`Self::spendable`] as of `at`.
     ///
@@ -927,6 +941,26 @@ mod test {
             &rates,
         );
         assert!(result.is_err());
+    }
+
+    /// Converting fiat to bitcoin saturates rather than failing or panicking
+    /// on fiat limits worth more than every bitcoin.
+    #[test]
+    fn fiat_to_btc_saturates() {
+        let usd_btc_price = Decimal::from(100_000);
+        let amount = Budget::fiat_to_btc(Decimal::ONE, usd_btc_price).unwrap();
+        assert_eq!(amount, sat!(1_000));
+
+        let amount = Budget::fiat_to_btc(Decimal::MAX, usd_btc_price).unwrap();
+        assert_eq!(amount, Amount::MAX);
+
+        // Overflows the division
+        let tiny_price = Decimal::new(1, 28);
+        let amount = Budget::fiat_to_btc(Decimal::MAX, tiny_price).unwrap();
+        assert_eq!(amount, Amount::MAX);
+
+        Budget::fiat_to_btc(Decimal::ONE, Decimal::ZERO).unwrap_err();
+        Budget::fiat_to_btc(Decimal::NEGATIVE_ONE, usd_btc_price).unwrap_err();
     }
 
     /// Since `Budget { policy: None, .. }` means "no spending limit", the
