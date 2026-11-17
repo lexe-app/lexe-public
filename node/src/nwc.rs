@@ -4,7 +4,7 @@ use std::{
     time::{Duration, Instant, SystemTime},
 };
 
-use anyhow::{Context, anyhow, ensure};
+use anyhow::{Context, anyhow, bail, ensure};
 use bitcoin::secp256k1;
 use lexe_api::{
     budget::{ClientPk, models::BudgetInfo},
@@ -13,7 +13,8 @@ use lexe_api::{
         nip47::NwcMethod,
     },
     revocable_clients::{
-        RevocableClient, RevocableClients, scopes::Permission,
+        RevocableClient, RevocableClients,
+        scopes::{ClientPermissions, Permission},
     },
     types::username::Username,
 };
@@ -599,6 +600,46 @@ pub(crate) fn method_grant(method: &NwcMethod) -> MethodGrant {
         | NwcMethod::PayKeysend
         | NwcMethod::MultiPayInvoice
         | NwcMethod::Unknown(_) => MethodGrant::Unsupported,
+    }
+}
+
+/// Validate the NWC methods a Lexe client requests to grant an NWC client.
+/// Returns them plus those every client is granted.
+pub(crate) fn grant_methods(
+    mut methods: BTreeSet<NwcMethod>,
+) -> anyhow::Result<BTreeSet<NwcMethod>> {
+    let mut grants_any = false;
+    for method in &methods {
+        match method_grant(method) {
+            MethodGrant::Always => (),
+            MethodGrant::Requires(_) => grants_any = true,
+            MethodGrant::Unsupported =>
+                bail!("Unsupported NWC method: {method}"),
+        }
+    }
+    // A client granted only `get_info` is useless
+    ensure!(
+        grants_any,
+        "Must grant at least one NWC method besides `get_info`"
+    );
+    methods.insert(NwcMethod::GetInfo);
+    Ok(methods)
+}
+
+/// The permissions a Lexe client must hold to grant an NWC client `methods`.
+pub(crate) fn required_permissions(
+    methods: &BTreeSet<NwcMethod>,
+) -> ClientPermissions {
+    let permissions = methods
+        .iter()
+        .filter_map(|method| match method_grant(method) {
+            MethodGrant::Requires(permission) => Some(permission),
+            MethodGrant::Always | MethodGrant::Unsupported => None,
+        })
+        .collect();
+    ClientPermissions {
+        scopes: BTreeSet::new(),
+        permissions,
     }
 }
 

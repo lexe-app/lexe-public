@@ -1,4 +1,4 @@
-use std::{collections::BTreeSet, ops::Deref, slice, sync::Arc};
+use std::{ops::Deref, slice, sync::Arc};
 
 use anyhow::{Context, anyhow, ensure};
 use axum::extract::State;
@@ -31,7 +31,7 @@ use lexe_api::{
         nwc::{
             CreateNwcClientRequest, CreateNwcClientResponse,
             ListNwcClientResponse, NostrPkStruct, UpdateNwcClientRequest,
-            UpdateNwcClientResponse, nip47::NwcMethod,
+            UpdateNwcClientResponse,
         },
     },
     revocable_clients::{
@@ -41,7 +41,7 @@ use lexe_api::{
             ListRevocableClientsResponse, UpdateClientResponse,
             UpdateClientWithBudgetRequest,
         },
-        scopes::{ClientPermissions, Permission},
+        scopes::Permission,
     },
     server::{
         LxJson, client_authz::VerifiedClientAuthorization, extract::LxQuery,
@@ -84,7 +84,7 @@ use tracing::{error, warn};
 use super::RouterState;
 use crate::{
     gdrive_setup,
-    nwc::{self, MethodGrant, NwcClient, NwcClientData},
+    nwc::{self, NwcClient, NwcClientData},
 };
 
 pub(super) async fn node_info(
@@ -1067,34 +1067,10 @@ pub(super) async fn create_nwc_client(
 
     // Grant only supported methods, each of which the caller could call
     // itself, plus those every client is granted
-    let mut methods = req.methods;
-    let mut permissions = BTreeSet::new();
-    for method in &methods {
-        match nwc::method_grant(method) {
-            MethodGrant::Always => (),
-            MethodGrant::Requires(permission) => {
-                permissions.insert(permission);
-            }
-            MethodGrant::Unsupported => {
-                let msg = format!("Unsupported NWC method: {method}");
-                return Err(NodeApiError::command(msg));
-            }
-        }
-    }
-    // A client granted only `get_info` is useless
-    if permissions.is_empty() {
-        return Err(NodeApiError::command(
-            "Must grant at least one NWC method besides `get_info`",
-        ));
-    }
-    methods.insert(NwcMethod::GetInfo);
-
-    let requested = ClientPermissions {
-        scopes: BTreeSet::new(),
-        permissions,
-    };
+    let methods =
+        nwc::grant_methods(req.methods).map_err(NodeApiError::command)?;
     auth.require_nwc_create_covered(
-        &requested,
+        &nwc::required_permissions(&methods),
         req.expires_at,
         &state.revocable_clients.0.read().unwrap(),
     )
