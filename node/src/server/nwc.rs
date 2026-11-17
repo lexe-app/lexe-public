@@ -57,7 +57,7 @@ use serde::{Deserialize, Serialize};
 use tracing::warn;
 
 use crate::{
-    nwc::{self, NwcClient, NwcEncryption},
+    nwc::{self, MethodGrant, NwcClient, NwcEncryption},
     server::RouterState,
 };
 
@@ -172,7 +172,7 @@ async fn dispatch(
 
     // Unsupported methods are never granted, so report them as unimplemented
     // rather than restricted
-    if nwc::required_permission(method).is_none() {
+    if let MethodGrant::Unsupported = nwc::method_grant(method) {
         return not_implemented();
     }
     if !client.methods().contains(method) {

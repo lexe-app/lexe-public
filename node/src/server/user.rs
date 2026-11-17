@@ -31,7 +31,7 @@ use lexe_api::{
         nwc::{
             CreateNwcClientRequest, CreateNwcClientResponse,
             ListNwcClientResponse, NostrPkStruct, UpdateNwcClientRequest,
-            UpdateNwcClientResponse,
+            UpdateNwcClientResponse, nip47::NwcMethod,
         },
     },
     revocable_clients::{
@@ -84,7 +84,7 @@ use tracing::warn;
 use super::RouterState;
 use crate::{
     gdrive_setup,
-    nwc::{self, NwcClient, NwcClientData},
+    nwc::{self, MethodGrant, NwcClient, NwcClientData},
 };
 
 pub(super) async fn node_info(
@@ -1049,27 +1049,34 @@ pub(super) async fn create_nwc_client(
     State(state): State<Arc<RouterState>>,
     LxJson(req): LxJson<CreateNwcClientRequest>,
 ) -> Result<LxJson<CreateNwcClientResponse>, NodeApiError> {
-    if req.methods.is_empty() {
-        return Err(NodeApiError::command(
-            "Must grant at least one NWC method",
-        ));
-    }
-
     auth.require_unlimited_budget(&state.payments_manager)
         .await
         .map_err(NodeApiError::from)?;
 
     // Grant only supported methods, each of which the caller could call
-    // itself.
-    let permissions = req
-        .methods
-        .iter()
-        .map(|method| {
-            nwc::required_permission(method)
-                .with_context(|| format!("Unsupported NWC method: {method}"))
-        })
-        .collect::<anyhow::Result<BTreeSet<_>>>()
-        .map_err(NodeApiError::command)?;
+    // itself, plus those every client is granted
+    let mut methods = req.methods;
+    let mut permissions = BTreeSet::new();
+    for method in &methods {
+        match nwc::method_grant(method) {
+            MethodGrant::Always => (),
+            MethodGrant::Requires(permission) => {
+                permissions.insert(permission);
+            }
+            MethodGrant::Unsupported => {
+                let msg = format!("Unsupported NWC method: {method}");
+                return Err(NodeApiError::command(msg));
+            }
+        }
+    }
+    // A client granted only `get_info` is useless
+    if permissions.is_empty() {
+        return Err(NodeApiError::command(
+            "Must grant at least one NWC method besides `get_info`",
+        ));
+    }
+    methods.insert(NwcMethod::GetInfo);
+
     let requested = ClientPermissions {
         scopes: BTreeSet::new(),
         permissions,
@@ -1098,7 +1105,7 @@ pub(super) async fn create_nwc_client(
         &username,
         NwcClientData {
             label: req.label,
-            methods: req.methods,
+            methods,
         },
         now,
     );

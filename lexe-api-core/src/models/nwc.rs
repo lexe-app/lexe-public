@@ -115,7 +115,8 @@ pub struct CreateNwcClientRequest {
         proptest(strategy = "arbitrary::any_string()")
     )]
     pub label: String,
-    /// The NWC methods to grant this client. Must be non-empty. Each must be
+    /// The NWC methods to grant this client, besides `get_info`, which every
+    /// client is granted. Must include another method. Each must be
     /// supported, and the caller must hold the permission to grant it.
     pub methods: BTreeSet<nip47::NwcMethod>,
 }

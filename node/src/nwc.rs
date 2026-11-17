@@ -531,20 +531,33 @@ pub(crate) fn extensions(
     methods.iter().filter_map(NwcMethod::extension).collect()
 }
 
-/// The permission a Lexe client needs to grant `method` to an NWC client, or
-/// `None` if this wallet doesn't support `method`.
-pub(crate) fn required_permission(method: &NwcMethod) -> Option<Permission> {
+/// How a Lexe client can grant an NWC method to an NWC client.
+pub(crate) enum MethodGrant {
+    /// Every NWC client is granted the method.
+    Always,
+    /// The Lexe client must hold this permission.
+    Requires(Permission),
+    /// This wallet doesn't support the method.
+    Unsupported,
+}
+
+/// How a Lexe client can grant `method` to an NWC client.
+pub(crate) fn method_grant(method: &NwcMethod) -> MethodGrant {
     match method {
-        NwcMethod::GetInfo | NwcMethod::GetBalance =>
-            Some(Permission::NodeInfo),
-        NwcMethod::MakeInvoice => Some(Permission::CreateInvoice),
-        NwcMethod::LookupInvoice => Some(Permission::GetPaymentById),
-        NwcMethod::ListTransactions => Some(Permission::GetUpdatedPayments),
+        // Clients may call it to check their connection
+        NwcMethod::GetInfo => MethodGrant::Always,
+        NwcMethod::MakeInvoice =>
+            MethodGrant::Requires(Permission::CreateInvoice),
+        NwcMethod::LookupInvoice =>
+            MethodGrant::Requires(Permission::GetPaymentById),
+        NwcMethod::ListTransactions =>
+            MethodGrant::Requires(Permission::GetUpdatedPayments),
+        NwcMethod::GetBalance => MethodGrant::Requires(Permission::NodeInfo),
         NwcMethod::MultiPayKeysend
         | NwcMethod::PayKeysend
         | NwcMethod::MultiPayInvoice
         | NwcMethod::PayInvoice
-        | NwcMethod::Unknown(_) => None,
+        | NwcMethod::Unknown(_) => MethodGrant::Unsupported,
     }
 }
 
