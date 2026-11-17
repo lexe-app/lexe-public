@@ -96,7 +96,8 @@ use lexe::{
             WithdrawLnurlRequest as SdkWithdrawLnurlRequest,
         },
         payment::{
-            ClientPaymentId as SdkClientPaymentId, Payment as SdkPayment,
+            ClientPaymentId as SdkClientPaymentId, OpaqueMetadata,
+            Payment as SdkPayment,
             PaymentCreatedIndex as SdkPaymentCreatedIndex,
             PaymentDirection as SdkPaymentDirection, PaymentId as SdkPaymentId,
             PaymentKind as SdkPaymentKind, PaymentRail as SdkPaymentRail,
@@ -957,6 +958,9 @@ impl AsyncLexeWallet {
     /// amount must be within the receiver's [min_amount, max_amount] range.
     /// `message` is an optional message to the recipient (BOLT12, LNURL).
     /// `personal_note` is an optional personal note (not visible to recipient).
+    /// `metadata` is optional opaque JSON text to store with this payment,
+    /// returned as-is in `Payment.metadata`. The receiver will not see it. If
+    /// provided, it must be at most 4096 bytes.
     ///
     /// Returns the resulting `Payment` once it reaches a terminal state
     /// (completed or failed). Exception: onchain sends return immediately with
@@ -966,6 +970,7 @@ impl AsyncLexeWallet {
         amount_sats = None,
         message = None,
         personal_note = None,
+        metadata = None,
     ))]
     pub async fn pay(
         &self,
@@ -973,17 +978,25 @@ impl AsyncLexeWallet {
         amount_sats: Option<u64>,
         message: Option<String>,
         personal_note: Option<String>,
+        metadata: Option<String>,
     ) -> Result<Payment, FfiError> {
         let amount = amount_sats
             .map(SdkAmount::try_from_sats_u64)
             .transpose()
             .map_err(|e| anyhow!("Invalid amount: {e}"))?;
+        let metadata = metadata
+            .as_deref()
+            .map(OpaqueMetadata::parse_optional)
+            .transpose()
+            .context("Invalid metadata")?
+            .flatten();
+
         let req = SdkPayRequest {
             payable,
             amount,
             message,
             personal_note,
-            metadata: None,
+            metadata,
         };
         let resp = self.inner.pay(req).await?;
         Ok(Payment::from(resp))
@@ -1010,6 +1023,9 @@ impl AsyncLexeWallet {
     /// set, the invoice `amount_sats` must also be set.
     /// The total partner fee must be at least 0.5% (5000 ppm) and less than 50%
     /// (500,000 ppm) of the payment amount.
+    /// `metadata` is optional opaque JSON text to store with this payment,
+    /// returned as-is in `Payment.metadata`. The payer will not see it. If
+    /// provided, it must be at most 4096 bytes.
     #[uniffi::method(default(
         expiration_secs = None,
         amount_sats = None,
@@ -1019,6 +1035,7 @@ impl AsyncLexeWallet {
         partner_pk = None,
         partner_prop_fee_ppm = None,
         partner_base_fee_sats = None,
+        metadata = None,
     ))]
     pub async fn create_invoice(
         &self,
@@ -1030,6 +1047,7 @@ impl AsyncLexeWallet {
         partner_pk: Option<String>,
         partner_prop_fee_ppm: Option<i32>,
         partner_base_fee_sats: Option<u64>,
+        metadata: Option<String>,
     ) -> Result<CreateInvoiceResponse, FfiError> {
         let amount = amount_sats
             .map(SdkAmount::try_from_sats_u64)
@@ -1055,6 +1073,13 @@ impl AsyncLexeWallet {
             .transpose()
             .context("Invalid partner_base_fee")?;
 
+        let metadata = metadata
+            .as_deref()
+            .map(OpaqueMetadata::parse_optional)
+            .transpose()
+            .context("Invalid metadata")?
+            .flatten();
+
         let req = SdkCreateInvoiceRequest {
             expiration_secs,
             amount,
@@ -1064,7 +1089,7 @@ impl AsyncLexeWallet {
             partner_pk,
             partner_prop_fee,
             partner_base_fee,
-            metadata: None,
+            metadata,
         };
         let resp = self.inner.create_invoice(req).await?;
         Ok(CreateInvoiceResponse::from(resp))
@@ -1085,6 +1110,9 @@ impl AsyncLexeWallet {
     /// requesting this invoice over LNURL-pay. It is stored with the payment
     /// as its `message`; nothing is sent to the recipient. If provided, it
     /// must be non-empty and at most 200 chars / 512 UTF-8 bytes.
+    /// `metadata` is optional opaque JSON text to store with this payment,
+    /// returned as-is in `Payment.metadata`. The receiver will not see it. If
+    /// provided, it must be at most 4096 bytes.
     ///
     /// Returns the resulting `Payment` once it reaches a terminal state
     /// (completed or failed).
@@ -1098,6 +1126,7 @@ impl AsyncLexeWallet {
         partner_prop_fee_ppm = None,
         partner_base_fee_sats = None,
         lud12_comment = None,
+        metadata = None,
     ))]
     pub async fn pay_invoice(
         &self,
@@ -1108,6 +1137,7 @@ impl AsyncLexeWallet {
         partner_prop_fee_ppm: Option<i32>,
         partner_base_fee_sats: Option<u64>,
         lud12_comment: Option<String>,
+        metadata: Option<String>,
     ) -> Result<Payment, FfiError> {
         let invoice =
             SdkInvoice::from_str(&invoice).context("Invalid invoice")?;
@@ -1129,6 +1159,13 @@ impl AsyncLexeWallet {
             .transpose()
             .context("Invalid partner_base_fee")?;
 
+        let metadata = metadata
+            .as_deref()
+            .map(OpaqueMetadata::parse_optional)
+            .transpose()
+            .context("Invalid metadata")?
+            .flatten();
+
         let req = SdkPayInvoiceRequest {
             invoice,
             fallback_amount,
@@ -1137,7 +1174,7 @@ impl AsyncLexeWallet {
             partner_pk,
             partner_prop_fee,
             partner_base_fee,
-            metadata: None,
+            metadata,
         };
         let resp = self.inner.pay_invoice(req).await?;
         Ok(Payment::from(resp))
@@ -1187,6 +1224,9 @@ impl AsyncLexeWallet {
     /// `personal_note` is a private note that the receiver does not see. If
     /// provided, it must be non-empty and no longer than 200 chars / 512 UTF-8
     /// bytes.
+    /// `metadata` is optional opaque JSON text to store with this payment,
+    /// returned as-is in `Payment.metadata`. The receiver will not see it. If
+    /// provided, it must be at most 4096 bytes.
     ///
     /// Returns the resulting `Payment` once it reaches a terminal state
     /// (completed or failed).
@@ -1203,6 +1243,7 @@ impl AsyncLexeWallet {
         message = None,
         personal_note = None,
         client_payment_id = None,
+        metadata = None,
     ))]
     pub async fn pay_offer(
         &self,
@@ -1211,6 +1252,7 @@ impl AsyncLexeWallet {
         message: Option<String>,
         personal_note: Option<String>,
         client_payment_id: Option<Arc<ClientPaymentId>>,
+        metadata: Option<String>,
     ) -> Result<Payment, FfiError> {
         let offer = SdkOffer::from_str(&offer).context("Invalid offer")?;
         let amount = SdkAmount::try_from_sats_u64(amount_sats)
@@ -1218,13 +1260,20 @@ impl AsyncLexeWallet {
 
         let client_payment_id = client_payment_id.map(|id| id.inner);
 
+        let metadata = metadata
+            .as_deref()
+            .map(OpaqueMetadata::parse_optional)
+            .transpose()
+            .context("Invalid metadata")?
+            .flatten();
+
         let req = SdkPayOfferRequest {
             offer,
             amount,
             client_payment_id,
             message,
             personal_note,
-            metadata: None,
+            metadata,
         };
         let resp = self.inner.pay_offer(req).await?;
         Ok(Payment::from(resp))
@@ -1295,6 +1344,9 @@ impl AsyncLexeWallet {
     /// `personal_note` is a private note that the receiver does not see. If
     /// provided, it must be non-empty and no longer than 200 chars / 512 UTF-8
     /// bytes.
+    /// `metadata` is optional opaque JSON text to store with this payment,
+    /// returned as-is in `Payment.metadata`. The receiver will not see it. If
+    /// provided, it must be at most 4096 bytes.
     ///
     /// Returns the resulting `Payment` without waiting for confirmations.
     /// On-chain sends finalize after 6 confirmations (~1 hour).
@@ -1311,6 +1363,7 @@ impl AsyncLexeWallet {
         priority = None,
         client_payment_id = None,
         personal_note = None,
+        metadata = None,
     ))]
     pub async fn pay_onchain(
         &self,
@@ -1319,6 +1372,7 @@ impl AsyncLexeWallet {
         priority: Option<ConfirmationPriority>,
         client_payment_id: Option<Arc<ClientPaymentId>>,
         personal_note: Option<String>,
+        metadata: Option<String>,
     ) -> Result<Payment, FfiError> {
         let address =
             SdkAddress::from_str(&address).context("Invalid address")?;
@@ -1327,13 +1381,20 @@ impl AsyncLexeWallet {
 
         let client_payment_id = client_payment_id.map(|id| id.inner);
 
+        let metadata = metadata
+            .as_deref()
+            .map(OpaqueMetadata::parse_optional)
+            .transpose()
+            .context("Invalid metadata")?
+            .flatten();
+
         let req = SdkPayOnchainRequest {
             address,
             amount,
             priority: priority.map(SdkConfirmationPriority::from),
             client_payment_id,
             personal_note,
-            metadata: None,
+            metadata,
         };
         let resp = self.inner.pay_onchain(req).await?;
         Ok(Payment::from(resp))
@@ -1392,6 +1453,9 @@ impl AsyncLexeWallet {
     /// `partner_base_fee_sats` is the partner base fee in satoshis.
     /// The total partner fee must be at least 0.5% (5000 ppm) and less than 50%
     /// (500,000 ppm) of the payment amount.
+    /// `metadata` is optional opaque JSON text to store with this payment,
+    /// returned as-is in `Payment.metadata`. The receiver will not see it. If
+    /// provided, it must be at most 4096 bytes.
     ///
     /// Returns the resulting `Payment` once it reaches a terminal state
     /// (completed or failed).
@@ -1404,6 +1468,7 @@ impl AsyncLexeWallet {
         partner_pk = None,
         partner_prop_fee_ppm = None,
         partner_base_fee_sats = None,
+        metadata = None,
     ))]
     pub async fn pay_lnurl(
         &self,
@@ -1414,6 +1479,7 @@ impl AsyncLexeWallet {
         partner_pk: Option<String>,
         partner_prop_fee_ppm: Option<i32>,
         partner_base_fee_sats: Option<u64>,
+        metadata: Option<String>,
     ) -> Result<Payment, FfiError> {
         let amount = SdkAmount::try_from_sats_u64(amount_sats)
             .context("Invalid amount")?;
@@ -1431,6 +1497,13 @@ impl AsyncLexeWallet {
             .transpose()
             .context("Invalid partner_base_fee")?;
 
+        let metadata = metadata
+            .as_deref()
+            .map(OpaqueMetadata::parse_optional)
+            .transpose()
+            .context("Invalid metadata")?
+            .flatten();
+
         let req = SdkPayLnurlRequest {
             lnurl: Some(lnurl),
             pay_request: None,
@@ -1440,7 +1513,7 @@ impl AsyncLexeWallet {
             partner_pk,
             partner_prop_fee,
             partner_base_fee,
-            metadata: None,
+            metadata,
         };
         let resp = self.inner.pay_lnurl(req).await?;
         Ok(Payment::from(resp))
@@ -1462,13 +1535,17 @@ impl AsyncLexeWallet {
     /// `personal_note` is a private note that the LNURL endpoint does not see.
     /// If provided, it must be non-empty and no longer than 200 chars / 512
     /// UTF-8 bytes.
+    /// `metadata` is optional opaque JSON text to store with this withdrawal,
+    /// returned as-is in `Payment.metadata`. The LNURL endpoint will not see
+    /// it. If provided, it must be at most 4096 bytes.
     ///
     /// Returns the resulting `Payment` once the withdrawal reaches a terminal
     /// state (completed or failed).
     #[uniffi::method(default(
         amount_sats = None,
         description = None,
-        personal_note = None
+        personal_note = None,
+        metadata = None,
     ))]
     pub async fn withdraw_lnurl(
         &self,
@@ -1476,11 +1553,19 @@ impl AsyncLexeWallet {
         amount_sats: Option<u64>,
         description: Option<String>,
         personal_note: Option<String>,
+        metadata: Option<String>,
     ) -> Result<Payment, FfiError> {
         let amount = amount_sats
             .map(SdkAmount::try_from_sats_u64)
             .transpose()
             .context("Invalid amount")?;
+
+        let metadata = metadata
+            .as_deref()
+            .map(OpaqueMetadata::parse_optional)
+            .transpose()
+            .context("Invalid metadata")?
+            .flatten();
 
         let req = SdkWithdrawLnurlRequest {
             lnurl: Some(lnurl),
@@ -1488,7 +1573,7 @@ impl AsyncLexeWallet {
             amount,
             description,
             personal_note,
-            metadata: None,
+            metadata,
         };
         let resp = self.inner.withdraw_lnurl(req).await?;
         Ok(Payment::from(resp))
@@ -2312,6 +2397,9 @@ impl BlockingLexeWallet {
     /// amount must be within the receiver's [min_amount, max_amount] range.
     /// `message` is an optional message to the recipient (BOLT12, LNURL).
     /// `personal_note` is an optional personal note (not visible to recipient).
+    /// `metadata` is optional opaque JSON text to store with this payment,
+    /// returned as-is in `Payment.metadata`. The receiver will not see it. If
+    /// provided, it must be at most 4096 bytes.
     ///
     /// Returns the resulting `Payment` once it reaches a terminal state
     /// (completed or failed). Exception: onchain sends return immediately with
@@ -2321,6 +2409,7 @@ impl BlockingLexeWallet {
         amount_sats = None,
         message = None,
         personal_note = None,
+        metadata = None,
     ))]
     pub fn pay(
         &self,
@@ -2328,17 +2417,25 @@ impl BlockingLexeWallet {
         amount_sats: Option<u64>,
         message: Option<String>,
         personal_note: Option<String>,
+        metadata: Option<String>,
     ) -> Result<Payment, FfiError> {
         let amount = amount_sats
             .map(SdkAmount::try_from_sats_u64)
             .transpose()
             .map_err(|e| anyhow!("Invalid amount: {e}"))?;
+        let metadata = metadata
+            .as_deref()
+            .map(OpaqueMetadata::parse_optional)
+            .transpose()
+            .context("Invalid metadata")?
+            .flatten();
+
         let req = SdkPayRequest {
             payable,
             amount,
             message,
             personal_note,
-            metadata: None,
+            metadata,
         };
         let resp = self.inner.pay(req)?;
         Ok(Payment::from(resp))
@@ -2365,6 +2462,9 @@ impl BlockingLexeWallet {
     /// set, the invoice `amount_sats` must also be set.
     /// The total partner fee must be at least 0.5% (5000 ppm) and less than 50%
     /// (500,000 ppm) of the payment amount.
+    /// `metadata` is optional opaque JSON text to store with this payment,
+    /// returned as-is in `Payment.metadata`. The payer will not see it. If
+    /// provided, it must be at most 4096 bytes.
     #[uniffi::method(default(
         expiration_secs = None,
         amount_sats = None,
@@ -2374,6 +2474,7 @@ impl BlockingLexeWallet {
         partner_pk = None,
         partner_prop_fee_ppm = None,
         partner_base_fee_sats = None,
+        metadata = None,
     ))]
     pub fn create_invoice(
         &self,
@@ -2385,6 +2486,7 @@ impl BlockingLexeWallet {
         partner_pk: Option<String>,
         partner_prop_fee_ppm: Option<i32>,
         partner_base_fee_sats: Option<u64>,
+        metadata: Option<String>,
     ) -> Result<CreateInvoiceResponse, FfiError> {
         let amount = amount_sats
             .map(SdkAmount::try_from_sats_u64)
@@ -2410,6 +2512,13 @@ impl BlockingLexeWallet {
             .transpose()
             .context("Invalid partner_base_fee")?;
 
+        let metadata = metadata
+            .as_deref()
+            .map(OpaqueMetadata::parse_optional)
+            .transpose()
+            .context("Invalid metadata")?
+            .flatten();
+
         let req = SdkCreateInvoiceRequest {
             expiration_secs,
             amount,
@@ -2419,7 +2528,7 @@ impl BlockingLexeWallet {
             partner_pk,
             partner_prop_fee,
             partner_base_fee,
-            metadata: None,
+            metadata,
         };
         let resp = self.inner.create_invoice(req)?;
         Ok(CreateInvoiceResponse::from(resp))
@@ -2440,6 +2549,9 @@ impl BlockingLexeWallet {
     /// requesting this invoice over LNURL-pay. It is stored with the payment
     /// as its `message`; nothing is sent to the recipient. If provided, it
     /// must be non-empty and at most 200 chars / 512 UTF-8 bytes.
+    /// `metadata` is optional opaque JSON text to store with this payment,
+    /// returned as-is in `Payment.metadata`. The receiver will not see it. If
+    /// provided, it must be at most 4096 bytes.
     ///
     /// Returns the resulting `Payment` once it reaches a terminal state
     /// (completed or failed).
@@ -2453,6 +2565,7 @@ impl BlockingLexeWallet {
         partner_prop_fee_ppm = None,
         partner_base_fee_sats = None,
         lud12_comment = None,
+        metadata = None,
     ))]
     pub fn pay_invoice(
         &self,
@@ -2463,6 +2576,7 @@ impl BlockingLexeWallet {
         partner_prop_fee_ppm: Option<i32>,
         partner_base_fee_sats: Option<u64>,
         lud12_comment: Option<String>,
+        metadata: Option<String>,
     ) -> Result<Payment, FfiError> {
         let invoice =
             SdkInvoice::from_str(&invoice).context("Invalid invoice")?;
@@ -2484,6 +2598,13 @@ impl BlockingLexeWallet {
             .transpose()
             .context("Invalid partner_base_fee")?;
 
+        let metadata = metadata
+            .as_deref()
+            .map(OpaqueMetadata::parse_optional)
+            .transpose()
+            .context("Invalid metadata")?
+            .flatten();
+
         let req = SdkPayInvoiceRequest {
             invoice,
             fallback_amount,
@@ -2492,7 +2613,7 @@ impl BlockingLexeWallet {
             partner_pk,
             partner_prop_fee,
             partner_base_fee,
-            metadata: None,
+            metadata,
         };
         let resp = self.inner.pay_invoice(req)?;
         Ok(Payment::from(resp))
@@ -2542,6 +2663,9 @@ impl BlockingLexeWallet {
     /// `personal_note` is a private note that the receiver does not see. If
     /// provided, it must be non-empty and no longer than 200 chars / 512 UTF-8
     /// bytes.
+    /// `metadata` is optional opaque JSON text to store with this payment,
+    /// returned as-is in `Payment.metadata`. The receiver will not see it. If
+    /// provided, it must be at most 4096 bytes.
     ///
     /// Returns the resulting `Payment` once it reaches a terminal state
     /// (completed or failed).
@@ -2552,6 +2676,7 @@ impl BlockingLexeWallet {
         message = None,
         personal_note = None,
         client_payment_id = None,
+        metadata = None,
     ))]
     pub fn pay_offer(
         &self,
@@ -2560,6 +2685,7 @@ impl BlockingLexeWallet {
         message: Option<String>,
         personal_note: Option<String>,
         client_payment_id: Option<Arc<ClientPaymentId>>,
+        metadata: Option<String>,
     ) -> Result<Payment, FfiError> {
         let offer = SdkOffer::from_str(&offer).context("Invalid offer")?;
         let amount = SdkAmount::try_from_sats_u64(amount_sats)
@@ -2567,13 +2693,20 @@ impl BlockingLexeWallet {
 
         let client_payment_id = client_payment_id.map(|id| id.inner);
 
+        let metadata = metadata
+            .as_deref()
+            .map(OpaqueMetadata::parse_optional)
+            .transpose()
+            .context("Invalid metadata")?
+            .flatten();
+
         let req = SdkPayOfferRequest {
             offer,
             amount,
             client_payment_id,
             message,
             personal_note,
-            metadata: None,
+            metadata,
         };
         let resp = self.inner.pay_offer(req)?;
         Ok(Payment::from(resp))
@@ -2644,6 +2777,9 @@ impl BlockingLexeWallet {
     /// `personal_note` is a private note that the receiver does not see. If
     /// provided, it must be non-empty and no longer than 200 chars / 512 UTF-8
     /// bytes.
+    /// `metadata` is optional opaque JSON text to store with this payment,
+    /// returned as-is in `Payment.metadata`. The receiver will not see it. If
+    /// provided, it must be at most 4096 bytes.
     ///
     /// Returns the resulting `Payment` without waiting for confirmations.
     /// On-chain sends finalize after 6 confirmations (~1 hour).
@@ -2660,6 +2796,7 @@ impl BlockingLexeWallet {
         priority = None,
         client_payment_id = None,
         personal_note = None,
+        metadata = None,
     ))]
     pub fn pay_onchain(
         &self,
@@ -2668,6 +2805,7 @@ impl BlockingLexeWallet {
         priority: Option<ConfirmationPriority>,
         client_payment_id: Option<Arc<ClientPaymentId>>,
         personal_note: Option<String>,
+        metadata: Option<String>,
     ) -> Result<Payment, FfiError> {
         let address =
             SdkAddress::from_str(&address).context("Invalid address")?;
@@ -2676,13 +2814,20 @@ impl BlockingLexeWallet {
 
         let client_payment_id = client_payment_id.map(|id| id.inner);
 
+        let metadata = metadata
+            .as_deref()
+            .map(OpaqueMetadata::parse_optional)
+            .transpose()
+            .context("Invalid metadata")?
+            .flatten();
+
         let req = SdkPayOnchainRequest {
             address,
             amount,
             priority: priority.map(SdkConfirmationPriority::from),
             client_payment_id,
             personal_note,
-            metadata: None,
+            metadata,
         };
         let resp = self.inner.pay_onchain(req)?;
         Ok(Payment::from(resp))
@@ -2741,6 +2886,9 @@ impl BlockingLexeWallet {
     /// `partner_base_fee_sats` is the partner base fee in satoshis.
     /// The total partner fee must be at least 0.5% (5000 ppm) and less than 50%
     /// (500,000 ppm) of the payment amount.
+    /// `metadata` is optional opaque JSON text to store with this payment,
+    /// returned as-is in `Payment.metadata`. The receiver will not see it. If
+    /// provided, it must be at most 4096 bytes.
     ///
     /// Returns the resulting `Payment` once it reaches a terminal state
     /// (completed or failed).
@@ -2753,6 +2901,7 @@ impl BlockingLexeWallet {
         partner_pk = None,
         partner_prop_fee_ppm = None,
         partner_base_fee_sats = None,
+        metadata = None,
     ))]
     pub fn pay_lnurl(
         &self,
@@ -2763,6 +2912,7 @@ impl BlockingLexeWallet {
         partner_pk: Option<String>,
         partner_prop_fee_ppm: Option<i32>,
         partner_base_fee_sats: Option<u64>,
+        metadata: Option<String>,
     ) -> Result<Payment, FfiError> {
         let amount = SdkAmount::try_from_sats_u64(amount_sats)
             .context("Invalid amount")?;
@@ -2780,6 +2930,13 @@ impl BlockingLexeWallet {
             .transpose()
             .context("Invalid partner_base_fee")?;
 
+        let metadata = metadata
+            .as_deref()
+            .map(OpaqueMetadata::parse_optional)
+            .transpose()
+            .context("Invalid metadata")?
+            .flatten();
+
         let req = SdkPayLnurlRequest {
             lnurl: Some(lnurl),
             pay_request: None,
@@ -2789,7 +2946,7 @@ impl BlockingLexeWallet {
             partner_pk,
             partner_prop_fee,
             partner_base_fee,
-            metadata: None,
+            metadata,
         };
         let resp = self.inner.pay_lnurl(req)?;
         Ok(Payment::from(resp))
@@ -2811,13 +2968,17 @@ impl BlockingLexeWallet {
     /// `personal_note` is a private note that the LNURL endpoint does not see.
     /// If provided, it must be non-empty and no longer than 200 chars / 512
     /// UTF-8 bytes.
+    /// `metadata` is optional opaque JSON text to store with this withdrawal,
+    /// returned as-is in `Payment.metadata`. The LNURL endpoint will not see
+    /// it. If provided, it must be at most 4096 bytes.
     ///
     /// Returns the resulting `Payment` once the withdrawal reaches a terminal
     /// state (completed or failed).
     #[uniffi::method(default(
         amount_sats = None,
         description = None,
-        personal_note = None
+        personal_note = None,
+        metadata = None,
     ))]
     pub fn withdraw_lnurl(
         &self,
@@ -2825,11 +2986,19 @@ impl BlockingLexeWallet {
         amount_sats: Option<u64>,
         description: Option<String>,
         personal_note: Option<String>,
+        metadata: Option<String>,
     ) -> Result<Payment, FfiError> {
         let amount = amount_sats
             .map(SdkAmount::try_from_sats_u64)
             .transpose()
             .context("Invalid amount")?;
+
+        let metadata = metadata
+            .as_deref()
+            .map(OpaqueMetadata::parse_optional)
+            .transpose()
+            .context("Invalid metadata")?
+            .flatten();
 
         let req = SdkWithdrawLnurlRequest {
             lnurl: Some(lnurl),
@@ -2837,7 +3006,7 @@ impl BlockingLexeWallet {
             amount,
             description,
             personal_note,
-            metadata: None,
+            metadata,
         };
         let resp = self.inner.withdraw_lnurl(req)?;
         Ok(Payment::from(resp))
@@ -3768,6 +3937,10 @@ pub struct Payment {
     /// exists, but this may not always be possible at creation time.
     pub personal_note: Option<String>,
 
+    /// Opaque JSON text attached when this payment was created, e.g. via
+    /// `pay_invoice`'s `metadata`, returned as-is.
+    pub metadata: Option<String>,
+
     /// (Onchain send only) The confirmation priority used for this payment.
     pub priority: Option<ConfirmationPriority>,
 
@@ -3815,12 +3988,12 @@ impl From<SdkPayment> for Payment {
             payer_name,
             message,
             personal_note,
+            metadata,
             priority,
             expires_at,
             finalized_at,
             created_at,
             updated_at,
-            metadata: _,
         } = payment;
 
         Self {
@@ -3847,6 +4020,7 @@ impl From<SdkPayment> for Payment {
             payer_name,
             message,
             personal_note,
+            metadata: metadata.map(|m| m.to_string()),
             priority: priority.map(ConfirmationPriority::from),
             expires_at_ms: expires_at.map(|t| t.to_millis()),
             finalized_at_ms: finalized_at.map(|t| t.to_millis()),

@@ -753,6 +753,9 @@ Args:
         within the receiver's minimum and maximum range.
     message: Optional message to the recipient (BOLT12 offers, LNURL).
     personal_note: Optional personal note (not visible to recipient).
+    metadata: Optional opaque JSON text to store with this payment, returned
+        as-is in ``Payment.metadata``. The receiver will not see it. If
+        provided, it must be at most 4096 bytes.
 
 Returns:
     The resulting :class:`Payment`, returned once it reaches a terminal state
@@ -792,6 +795,9 @@ Args:
         Must be set if ``partner_pk`` is set.
     partner_base_fee_sats: Partner base fee in satoshis. If set,
         ``amount_sats`` must also be set.
+    metadata: Optional opaque JSON text to store with this payment, returned
+        as-is in ``Payment.metadata``. The payer will not see it. If
+        provided, it must be at most 4096 bytes.
 
 Returns:
     A :class:`CreateInvoiceResponse` with the invoice string and metadata.
@@ -829,6 +835,9 @@ Args:
         this invoice over LNURL-pay. Stored with the payment as its
         ``message``; nothing is sent to the recipient. If provided, it must
         be non-empty and <= 200 chars / 512 UTF-8 bytes.
+    metadata: Optional opaque JSON text to store with this payment, returned
+        as-is in ``Payment.metadata``. The receiver will not see it. If
+        provided, it must be at most 4096 bytes.
 
 Returns:
     The resulting :class:`Payment`, returned once it reaches a terminal
@@ -888,6 +897,9 @@ Args:
         Use a fresh ID for each new payment. Reuse the same ID for retries.
         If ``None``, each ``pay_offer`` will generate a random ID. Separate
         calls will not be idempotent.
+    metadata: Optional opaque JSON text to store with this payment, returned
+        as-is in ``Payment.metadata``. The receiver will not see it. If
+        provided, it must be at most 4096 bytes.
 
 Returns:
     The resulting :class:`Payment`, returned once it reaches a terminal
@@ -992,6 +1004,9 @@ Args:
     personal_note: Optional personal note (not visible to the receiver).
         If provided, it must be non-empty and no longer than 200 chars /
         512 UTF-8 bytes.
+    metadata: Optional opaque JSON text to store with this payment, returned
+        as-is in ``Payment.metadata``. The receiver will not see it. If
+        provided, it must be at most 4096 bytes.
 
 Returns:
     The resulting :class:`Payment`, returned without waiting for confirmations.
@@ -1061,6 +1076,9 @@ Args:
         paid on top of the routing fees.
     partner_base_fee_sats: Partner base fee in satoshis, paid on top of the
         routing fees.
+    metadata: Optional opaque JSON text to store with this payment, returned
+        as-is in ``Payment.metadata``. The receiver will not see it. If
+        provided, it must be at most 4096 bytes.
 
 Returns:
     The resulting :class:`Payment`, returned once it reaches a terminal
@@ -1092,6 +1110,9 @@ Args:
     personal_note: Optional private note (not visible to the LNURL endpoint).
         If provided, it must be non-empty and no longer than 200 chars /
         512 UTF-8 bytes.
+    metadata: Optional opaque JSON text to store with this withdrawal, returned
+        as-is in ``Payment.metadata``. The LNURL endpoint will not see it. If
+        provided, it must be at most 4096 bytes.
 
 Returns:
     The resulting :class:`Payment`, returned once the withdrawal reaches a
@@ -1952,6 +1973,9 @@ Args:
         within the receiver's minimum and maximum range.
     message: Optional message to the recipient (BOLT12 offers, LNURL).
     personal_note: Optional personal note (not visible to recipient).
+    metadata: Optional opaque JSON text to store with this payment, returned
+        as-is in ``Payment.metadata``. The receiver will not see it. If
+        provided, it must be at most 4096 bytes.
 
 Returns:
     The resulting :class:`Payment`, returned once it reaches a terminal state
@@ -1991,6 +2015,9 @@ Args:
         Must be set if ``partner_pk`` is set.
     partner_base_fee_sats: Partner base fee in satoshis. If set,
         ``amount_sats`` must also be set.
+    metadata: Optional opaque JSON text to store with this payment, returned
+        as-is in ``Payment.metadata``. The payer will not see it. If
+        provided, it must be at most 4096 bytes.
 
 Returns:
     A :class:`CreateInvoiceResponse` with the invoice string and metadata.
@@ -2028,6 +2055,9 @@ Args:
         this invoice over LNURL-pay. Stored with the payment as its
         ``message``; nothing is sent to the recipient. If provided, it must
         be non-empty and <= 200 chars / 512 UTF-8 bytes.
+    metadata: Optional opaque JSON text to store with this payment, returned
+        as-is in ``Payment.metadata``. The receiver will not see it. If
+        provided, it must be at most 4096 bytes.
 
 Returns:
     The resulting :class:`Payment`, returned once it reaches a terminal
@@ -2087,6 +2117,9 @@ Args:
         Use a fresh ID for each new payment. Reuse the same ID for retries.
         If ``None``, each ``pay_offer`` will generate a random ID. Separate
         calls will not be idempotent.
+    metadata: Optional opaque JSON text to store with this payment, returned
+        as-is in ``Payment.metadata``. The receiver will not see it. If
+        provided, it must be at most 4096 bytes.
 
 Returns:
     The resulting :class:`Payment`, returned once it reaches a terminal
@@ -2191,6 +2224,9 @@ Args:
     personal_note: Optional personal note (not visible to the receiver).
         If provided, it must be non-empty and no longer than 200 chars /
         512 UTF-8 bytes.
+    metadata: Optional opaque JSON text to store with this payment, returned
+        as-is in ``Payment.metadata``. The receiver will not see it. If
+        provided, it must be at most 4096 bytes.
 
 Returns:
     The resulting :class:`Payment`, returned without waiting for confirmations.
@@ -2260,6 +2296,9 @@ Args:
         paid on top of the routing fees.
     partner_base_fee_sats: Partner base fee in satoshis, paid on top of the
         routing fees.
+    metadata: Optional opaque JSON text to store with this payment, returned
+        as-is in ``Payment.metadata``. The receiver will not see it. If
+        provided, it must be at most 4096 bytes.
 
 Returns:
     The resulting :class:`Payment`, returned once it reaches a terminal
@@ -2291,6 +2330,9 @@ Args:
     personal_note: Optional private note (not visible to the LNURL endpoint).
         If provided, it must be non-empty and no longer than 200 chars /
         512 UTF-8 bytes.
+    metadata: Optional opaque JSON text to store with this withdrawal, returned
+        as-is in ``Payment.metadata``. The LNURL endpoint will not see it. If
+        provided, it must be at most 4096 bytes.
 
 Returns:
     The resulting :class:`Payment`, returned once the withdrawal reaches a
@@ -3084,6 +3126,8 @@ Attributes:
     message: (Offer/LNURL-pay payments) Payer-provided message.
     personal_note: Optional personal note attached to this payment. Can always
         be added or modified after the payment exists.
+    metadata: Opaque JSON text attached when this payment was created, e.g.
+        via ``pay_invoice``'s ``metadata``, returned as-is.
     priority: (Onchain send only) Confirmation priority used.
     expires_at_ms: Invoice or offer expiry time (ms since UNIX epoch),
         or ``None`` if not applicable.
