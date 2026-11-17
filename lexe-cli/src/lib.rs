@@ -39,8 +39,9 @@ use lexe::{
             WithdrawLnurlRequest,
         },
         payment::{
-            ClientPaymentId, Order, Payment, PaymentCreatedIndex,
-            PaymentFilter, PaymentId, PaymentStatus, PaymentUpdatedIndex,
+            ClientPaymentId, OpaqueMetadata, Order, Payment,
+            PaymentCreatedIndex, PaymentFilter, PaymentId, PaymentStatus,
+            PaymentUpdatedIndex,
         },
         util::{Ppm, TimestampMs},
     },
@@ -975,6 +976,17 @@ pub struct PayArgs {
 
     #[arg(
         long,
+        value_name = "JSON",
+        help = "Opaque JSON text to store with this payment, returned as-is\n\
+        in the payment's metadata. The receiver will not see it.\n\
+        \n\
+        Must be at most 4096 bytes.\n\
+        Example: --metadata '{\"order_id\":\"abc123\"}'"
+    )]
+    metadata: Option<String>,
+
+    #[arg(
+        long,
         help = "Message sent to the receiver with the payment.\n\
         \n\
         Supported only if sending to BOLT 12 offers, HBAs pointing to offers,\n\
@@ -995,7 +1007,7 @@ impl PayArgs {
             amount: self.amount_sats,
             message: self.message,
             personal_note: self.personal_note,
-            metadata: None,
+            metadata: helpers::parse_metadata(self.metadata)?,
         };
         let payment = wallet.pay(req).await?;
 
@@ -1045,6 +1057,17 @@ pub struct CreateInvoiceArgs {
 
     #[arg(
         long,
+        value_name = "JSON",
+        help = "Opaque JSON text to store with this payment, returned as-is\n\
+        in the payment's metadata. The payer will not see it.\n\
+        \n\
+        Must be at most 4096 bytes.\n\
+        Example: --metadata '{\"order_id\":\"abc123\"}'"
+    )]
+    metadata: Option<String>,
+
+    #[arg(
+        long,
         help = "Invoice expiration duration in seconds. Maximum: 604800 = 1 \
         week.\n[default: 86400 = 1 day]"
     )]
@@ -1091,7 +1114,7 @@ impl CreateInvoiceArgs {
             partner_pk: self.partner_pk,
             partner_prop_fee: self.partner_prop_fee,
             partner_base_fee: self.partner_base_fee_sats,
-            metadata: None,
+            metadata: helpers::parse_metadata(self.metadata)?,
         };
         let resp = wallet
             .create_invoice(req)
@@ -1175,6 +1198,17 @@ pub struct PayInvoiceArgs {
 
     #[arg(
         long,
+        value_name = "JSON",
+        help = "Opaque JSON text to store with this payment, returned as-is\n\
+        in the payment's metadata. The receiver will not see it.\n\
+        \n\
+        Must be at most 4096 bytes.\n\
+        Example: --metadata '{\"order_id\":\"abc123\"}'"
+    )]
+    metadata: Option<String>,
+
+    #[arg(
+        long,
         help = "Partner user_pk for partner-set fees. Required for\n\
         partner_prop_fee and partner_base_fee_sats to take effect.\n\
         The total partner fee must be at least 0.5% (5000 ppm) and\n\
@@ -1208,7 +1242,7 @@ impl PayInvoiceArgs {
             partner_pk: self.partner_pk,
             partner_prop_fee: self.partner_prop_fee,
             partner_base_fee: self.partner_base_fee_sats,
-            metadata: None,
+            metadata: helpers::parse_metadata(self.metadata)?,
         };
         let payment = wallet
             .pay_invoice(req)
@@ -1356,6 +1390,17 @@ pub struct PayOfferArgs {
             Maximum length: 200 chars / 512 UTF-8 bytes."
     )]
     personal_note: Option<String>,
+
+    #[arg(
+        long,
+        value_name = "JSON",
+        help = "Opaque JSON text to store with this payment, returned as-is\n\
+        in the payment's metadata. The receiver will not see it.\n\
+        \n\
+        Must be at most 4096 bytes.\n\
+        Example: --metadata '{\"order_id\":\"abc123\"}'"
+    )]
+    metadata: Option<String>,
 }
 
 impl PayOfferArgs {
@@ -1368,7 +1413,7 @@ impl PayOfferArgs {
             client_payment_id: self.client_payment_id,
             message: self.message,
             personal_note: self.personal_note,
-            metadata: None,
+            metadata: helpers::parse_metadata(self.metadata)?,
         };
         let payment =
             wallet.pay_offer(req).await.context("Failed to pay offer")?;
@@ -1552,6 +1597,17 @@ pub struct PayOnchainArgs {
             Maximum length: 200 chars / 512 UTF-8 bytes."
     )]
     personal_note: Option<String>,
+
+    #[arg(
+        long,
+        value_name = "JSON",
+        help = "Opaque JSON text to store with this payment, returned as-is\n\
+        in the payment's metadata. The receiver will not see it.\n\
+        \n\
+        Must be at most 4096 bytes.\n\
+        Example: --metadata '{\"order_id\":\"abc123\"}'"
+    )]
+    metadata: Option<String>,
 }
 
 impl PayOnchainArgs {
@@ -1565,7 +1621,7 @@ impl PayOnchainArgs {
             priority: self.priority.map(ConfirmationPriority::from),
             client_payment_id: self.client_payment_id,
             personal_note: self.personal_note,
-            metadata: None,
+            metadata: helpers::parse_metadata(self.metadata)?,
         };
         let payment = wallet
             .pay_onchain(req)
@@ -1685,6 +1741,17 @@ pub struct PayLnurlArgs {
 
     #[arg(
         long,
+        value_name = "JSON",
+        help = "Opaque JSON text to store with this payment, returned as-is\n\
+        in the payment's metadata. The receiver will not see it.\n\
+        \n\
+        Must be at most 4096 bytes.\n\
+        Example: --metadata '{\"order_id\":\"abc123\"}'"
+    )]
+    metadata: Option<String>,
+
+    #[arg(
+        long,
         help = "Partner user_pk for partner-set fees. Required for\n\
         partner_prop_fee and partner_base_fee_sats to take effect.\n\
         The total partner fee must be at least 0.5% (5000 ppm) and\n\
@@ -1716,7 +1783,7 @@ impl PayLnurlArgs {
             partner_pk: self.partner_pk,
             partner_prop_fee: self.partner_prop_fee,
             partner_base_fee: self.partner_base_fee_sats,
-            metadata: None,
+            metadata: helpers::parse_metadata(self.metadata)?,
         };
         let payment =
             wallet.pay_lnurl(req).await.context("Failed to pay LNURL")?;
@@ -1778,6 +1845,17 @@ pub struct WithdrawLnurlArgs {
             Maximum length: 200 chars / 512 UTF-8 bytes."
     )]
     personal_note: Option<String>,
+
+    #[arg(
+        long,
+        value_name = "JSON",
+        help = "Opaque JSON text to store with this withdrawal, returned as-is\n\
+        in the payment's metadata. The LNURL endpoint will not see it.\n\
+        \n\
+        Must be at most 4096 bytes.\n\
+        Example: --metadata '{\"order_id\":\"abc123\"}'"
+    )]
+    metadata: Option<String>,
 }
 
 impl WithdrawLnurlArgs {
@@ -1789,7 +1867,7 @@ impl WithdrawLnurlArgs {
             amount,
             description: self.description,
             personal_note: self.personal_note,
-            metadata: None,
+            metadata: helpers::parse_metadata(self.metadata)?,
         };
         info!("Waiting for withdrawal...");
         let payment = wallet
@@ -3614,6 +3692,18 @@ mod helpers {
     use lexe_common::time::TimestampMs;
 
     use super::*;
+
+    /// Parse a `--metadata` arg, treating `null` and `{}` as no metadata.
+    pub fn parse_metadata(
+        metadata: Option<String>,
+    ) -> anyhow::Result<Option<OpaqueMetadata>> {
+        let metadata = metadata
+            .as_deref()
+            .map(OpaqueMetadata::parse_optional)
+            .transpose()
+            .context("Invalid metadata")?;
+        Ok(metadata.flatten())
+    }
 
     /// Print a value as pretty JSON to stdout.
     pub fn print_json_pretty(value: &impl Serialize) -> anyhow::Result<()> {
