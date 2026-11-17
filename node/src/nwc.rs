@@ -583,6 +583,7 @@ pub(crate) fn method_grant(method: &NwcMethod) -> MethodGrant {
             MethodGrant::Requires(Permission::GetUpdatedPayments),
         NwcMethod::GetBalance => MethodGrant::Requires(Permission::NodeInfo),
         NwcMethod::PayInvoice => MethodGrant::Requires(Permission::PayInvoice),
+        // TODO(phlip9): NWC-13 `get_budget`
         NwcMethod::MultiPayKeysend
         | NwcMethod::PayKeysend
         | NwcMethod::MultiPayInvoice

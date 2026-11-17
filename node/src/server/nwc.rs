@@ -25,6 +25,7 @@ use std::time::Duration;
 use anyhow::Context;
 use bytes::Bytes;
 use lexe_api::{
+    budget::BudgetExceeded,
     error::NodeApiError,
     models::{
         command::CreateInvoiceRequest,
@@ -56,7 +57,9 @@ use lexe_common::{
 use lexe_crypto::rng::SysRng;
 use lexe_ln::{
     command::{CreateInvoiceCaller, PayInvoiceCaller, PayInvoiceRequestInner},
-    payments::PaymentWithMetadata,
+    payments::{
+        PaymentV2, PaymentWithMetadata, outbound::LxOutboundPaymentFailure,
+    },
 };
 use lexe_std::{backoff::Backoff, const_assert};
 use serde::{Deserialize, Serialize};
@@ -204,8 +207,10 @@ async fn dispatch(
         NwcMethod::GetInfo => call(req, |p| get_info(state, client, p)).await,
         NwcMethod::GetBalance =>
             call(req, |p| get_balance(state, client, p)).await,
-        NwcMethod::PayInvoice => call(req, |p| pay_invoice(state, p)).await,
-        NwcMethod::MakeInvoice => call(req, |p| make_invoice(state, p)).await,
+        NwcMethod::PayInvoice =>
+            call(req, |p| pay_invoice(state, client, p)).await,
+        NwcMethod::MakeInvoice =>
+            call(req, |p| make_invoice(state, client, p)).await,
         NwcMethod::LookupInvoice =>
             call(req, |p| lookup_invoice(state, p)).await,
         NwcMethod::ListTransactions =>
@@ -339,6 +344,7 @@ async fn get_balance(
 /// needs its preimage.
 async fn pay_invoice(
     state: &RouterState,
+    client: &NwcClient,
     req: PayInvoiceRequest,
 ) -> Result<PayInvoiceResponse, NwcError> {
     let deadline = Instant::now() + PAY_INVOICE_TIMEOUT;
@@ -378,8 +384,7 @@ async fn pay_invoice(
         user_pk: &state.user_pk,
     };
     let ldk_route = None;
-    // TODO(phlip9): Budget NWC payments
-    let client_pk = None;
+    let client_pk = Some(client.client_pk());
     lexe_ln::command::pay_invoice(
         pay_req,
         caller,
@@ -393,7 +398,14 @@ async fn pay_invoice(
         client_pk,
     )
     .await
-    .map_err(NwcError::payment_failed)?;
+    .map_err(|err| {
+        let over_budget = err.chain().any(|cause| cause.is::<BudgetExceeded>());
+        if over_budget {
+            NwcError::quota_exceeded(err)
+        } else {
+            NwcError::payment_failed(err)
+        }
+    })?;
 
     // Poll until the payment finishes
     let finished = async {
@@ -409,10 +421,19 @@ async fn pay_invoice(
                 PaymentStatus::Pending =>
                     tokio::time::sleep(backoff.next_delay()).await,
                 PaymentStatus::Completed => return Ok(pwm),
-                PaymentStatus::Failed =>
-                    return Err(NwcError::payment_failed(
-                        pwm.payment.status_str(),
-                    )),
+                PaymentStatus::Failed => {
+                    // A retry can fail the payment for exceeding the budget
+                    let failure = match &pwm.payment {
+                        PaymentV2::OutboundInvoice(oip) => oip.failure,
+                        _ => None,
+                    };
+                    return Err(match failure {
+                        Some(
+                            failure @ LxOutboundPaymentFailure::BudgetExceeded,
+                        ) => NwcError::quota_exceeded(failure.as_str()),
+                        _ => NwcError::payment_failed(pwm.payment.status_str()),
+                    });
+                }
             }
         }
     };
@@ -434,6 +455,7 @@ async fn pay_invoice(
 
 async fn make_invoice(
     state: &RouterState,
+    client: &NwcClient,
     req: MakeInvoiceRequest,
 ) -> Result<NwcTransaction, NwcError> {
     // NIP-47 requires an `amount`, so `0` requests an amountless invoice.
@@ -473,9 +495,7 @@ async fn make_invoice(
         partners: &state.partners,
     };
 
-    // TODO(nicole): Record the NWC client once `PaymentMetadata` has a field
-    // for it; `client_pk` is for SDK clients only.
-    let client_pk = None;
+    let client_pk = Some(client.client_pk());
     let response = lexe_ln::command::create_invoice(
         create_inv_req,
         &state.user_pk,

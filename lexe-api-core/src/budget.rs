@@ -118,6 +118,20 @@ pub enum BudgetPaymentStatus {
     Failed,
 }
 
+/// A payment, including fees, exceeds its client's remaining budget.
+#[derive(Debug)]
+pub enum BudgetExceeded {
+    Bitcoin {
+        total: Amount,
+        spendable: Amount,
+    },
+    Fiat {
+        total: Decimal,
+        spendable: Decimal,
+        currency: IsoCurrencyCode,
+    },
+}
+
 /// The types of budgets that can be configured for a client.
 #[derive(Copy, Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -438,24 +452,23 @@ impl Budget {
             return Ok(());
         };
 
-        match spendable {
-            BudgetAmount::Bitcoin(spendable) => ensure!(
-                total <= spendable,
-                "Payment amount with fees ({total} sats) exceeds \
-                 the remaining budget of {spendable} sats"
-            ),
+        let exceeded = match spendable {
+            BudgetAmount::Bitcoin(spendable) => (total > spendable)
+                .then_some(BudgetExceeded::Bitcoin { total, spendable }),
             BudgetAmount::Fiat(spendable) => {
-                let total_fiat = total.btc() * btc_price;
+                let total = total.btc() * btc_price;
                 let currency = self.fiat_currency;
-                ensure!(
-                    total_fiat <= spendable,
-                    "Payment amount with fees ({total_fiat} {currency}) \
-                     exceeds the remaining budget of {spendable} {currency}"
-                )
+                (total > spendable).then_some(BudgetExceeded::Fiat {
+                    total,
+                    spendable,
+                    currency,
+                })
             }
+        };
+        match exceeded {
+            Some(exceeded) => Err(exceeded.into()),
+            None => Ok(()),
         }
-
-        Ok(())
     }
 
     /// Reconfigure a budget to a new [`BudgetPolicy`], preserving payment
@@ -717,6 +730,31 @@ impl CalendarUnit {
         }
     }
 }
+
+// --- impl BudgetExceeded --- //
+
+impl Display for BudgetExceeded {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Bitcoin { total, spendable } => write!(
+                f,
+                "Payment amount with fees ({total} sats) exceeds \
+                 the remaining budget of {spendable} sats"
+            ),
+            Self::Fiat {
+                total,
+                spendable,
+                currency,
+            } => write!(
+                f,
+                "Payment amount with fees ({total} {currency}) \
+                 exceeds the remaining budget of {spendable} {currency}"
+            ),
+        }
+    }
+}
+
+impl std::error::Error for BudgetExceeded {}
 
 // --- impl ClientPk --- //
 
@@ -1122,8 +1160,10 @@ mod test {
         assert_eq!(budget.spendable(now), Some(unspent));
 
         let before = budget.clone();
-        let result = budget.update_pending_payment(payment, sat!(1_001));
-        assert!(result.is_err());
+        let err = budget
+            .update_pending_payment(payment, sat!(1_001))
+            .unwrap_err();
+        assert!(err.is::<BudgetExceeded>(), "{err:#}");
         assert_eq!(budget, before);
 
         budget.update_pending_payment(payment, sat!(300)).unwrap();

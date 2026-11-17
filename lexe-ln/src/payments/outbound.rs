@@ -805,6 +805,8 @@ pub enum LxOutboundPaymentFailure {
     BlindedPathCreationFailed,
     /// Something about the BOLT12 offer was invalid.
     InvalidOffer,
+    /// A retry's fees would exceed the paying client's budget.
+    BudgetExceeded,
     /// API misuse error. Probably a bug in Lexe code.
     LexeErr,
     /// Any unrecognized variant we might deserialize. This variant is for
@@ -831,6 +833,8 @@ impl LxOutboundPaymentFailure {
             Self::BlindedPathCreationFailed =>
                 "failed to find a reply route back to us",
             Self::InvalidOffer => "invalid offer",
+            Self::BudgetExceeded =>
+                "the payment would exceed the client's spending budget",
             Self::LexeErr => "probable bug in LEXE user node payment router",
             Self::Unknown => "unknown error, app is likely out-of-date",
         }
@@ -847,6 +851,7 @@ impl LxOutboundPaymentFailure {
             Self::MetadataTooLarge => true,
             Self::UnknownFeatures => true,
             Self::InvalidOffer => true,
+            Self::BudgetExceeded => true,
             // LDK's `RetriesExhausted` maps here. Since we manage retries
             // with send_payment_with_route, we should continue retrying
             // if we have attempts remaining.
@@ -1246,7 +1251,7 @@ mod test {
 
     #[test]
     fn lx_outbound_payment_failure_json_backwards_compat() {
-        let expected_ser = r#"["NoRetries","Rejected","Abandoned","Expired","NoRoute","MetadataTooLarge","UnknownFeatures","InvoiceRequestExpired","InvoiceRequestRejected","BlindedPathCreationFailed","InvalidOffer","LexeErr","Unknown"]"#;
+        let expected_ser = r#"["NoRetries","Rejected","Abandoned","Expired","NoRoute","MetadataTooLarge","UnknownFeatures","InvoiceRequestExpired","InvoiceRequestRejected","BlindedPathCreationFailed","InvalidOffer","BudgetExceeded","LexeErr","Unknown"]"#;
         json_unit_enum_backwards_compat::<LxOutboundPaymentFailure>(
             expected_ser,
         );

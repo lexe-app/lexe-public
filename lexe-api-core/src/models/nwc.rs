@@ -700,6 +700,13 @@ pub mod nip47 {
                 message: format!("{message:#}"),
             }
         }
+
+        pub fn quota_exceeded(message: impl fmt::Display) -> Self {
+            Self {
+                code: NwcErrorCode::QuotaExceeded,
+                message: format!("{message:#}"),
+            }
+        }
     }
 
     /// NWC response payload (to be encrypted).

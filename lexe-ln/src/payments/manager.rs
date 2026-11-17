@@ -10,8 +10,9 @@ use anyhow::{Context, anyhow, bail, ensure};
 use either::Either;
 use lexe_api::{
     budget::{
-        Budget, BudgetAmount, BudgetPaymentStatus, BudgetPolicy, ClientBudgets,
-        ClientPk, GetClientBudgetPolicy, PersistedBudget,
+        Budget, BudgetAmount, BudgetExceeded, BudgetPaymentStatus,
+        BudgetPolicy, ClientBudgets, ClientPk, GetClientBudgetPolicy,
+        PersistedBudget,
         models::{
             BudgetCurrency, BudgetInfo, BudgetParams, UpdateBudgetParams,
         },
@@ -544,7 +545,13 @@ where
                 route::amount(&route).saturating_add(route::fees(&route));
             if let Err(e) = budget.update_pending_payment(retry.index, total) {
                 warn!("Retry rejected by the client's budget: {e:#}");
-                return Err(LxOutboundPaymentFailure::NoRoute);
+                let over_budget =
+                    e.chain().any(|cause| cause.is::<BudgetExceeded>());
+                return Err(if over_budget {
+                    LxOutboundPaymentFailure::BudgetExceeded
+                } else {
+                    LxOutboundPaymentFailure::NoRoute
+                });
             }
             let persist_result =
                 ClientBudgets::persist(&*self.persister, client_pk, budget)
