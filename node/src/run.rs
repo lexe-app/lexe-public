@@ -954,7 +954,9 @@ impl UserNode {
         let lexe_tls_and_dns = None;
         let lexe_layer_config = LayerConfig {
             body_limit: Some(constants::NODE_LEXE_API_BODY_LIMIT),
-            handling_timeout: Some(timeout::server::DEFAULT_HANDLER_TIMEOUT),
+            handling_timeout: Some(
+                timeout::lexe_node_run_api::SERVER_HANDLER_TIMEOUT,
+            ),
             // NOTE(phlip9): tokio mpsc channels already pre-allocate in
             // 32-entry chunks, so might as well use that capacity.
             buffer_size: Some(32),

@@ -150,3 +150,26 @@ pub mod user_node_run_api {
         );
     }
 }
+
+/// Timeouts for `LexeNodeRunApi` (Lexe -> Node).
+pub mod lexe_node_run_api {
+    use super::*;
+
+    /// Handling timeout for the node's lexe router. Generous because
+    /// `nwc_request` may pay an invoice; see [`user_node_run_api`].
+    pub const SERVER_HANDLER_TIMEOUT: Duration =
+        user_node_run_api::SERVER_HANDLER_TIMEOUT;
+
+    /// Timeouts for `nwc_request`, which may pay an invoice.
+    pub mod nwc_request {
+        use super::*;
+
+        /// Client timeout for `nwc_request`.
+        pub const CLIENT_TIMEOUT: Duration = Duration::from_secs(62);
+
+        const_assert!(
+            CLIENT_TIMEOUT.as_secs()
+                > lexe_node_run_api::SERVER_HANDLER_TIMEOUT.as_secs()
+        );
+    }
+}
