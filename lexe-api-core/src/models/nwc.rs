@@ -248,7 +248,7 @@ pub mod nip47 {
     use crate::types::Empty;
     use crate::types::{
         invoice::{DescriptionHash, Invoice},
-        payments::{PaymentHash, PaymentPreimage},
+        payments::{OpaqueMetadata, PaymentHash, PaymentPreimage},
     };
 
     /// NWC request method, e.g. `"get_info"`.
@@ -451,6 +451,13 @@ pub mod nip47 {
         /// Amount in millisats, required for amountless invoices.
         #[serde(rename = "amount", skip_serializing_if = "Option::is_none")]
         pub amount_msat: Option<u64>,
+        /// [`NwcTransaction::metadata`] to store with the payment.
+        #[serde(
+            default,
+            deserialize_with = "OpaqueMetadata::deserialize_lossy",
+            skip_serializing_if = "Option::is_none"
+        )]
+        pub metadata: Option<OpaqueMetadata>,
     }
 
     /// Response for the `pay_invoice` method.
@@ -483,6 +490,13 @@ pub mod nip47 {
         /// Invoice expiry in seconds.
         #[serde(rename = "expiry", skip_serializing_if = "Option::is_none")]
         pub expiry_secs: Option<u32>,
+        /// [`NwcTransaction::metadata`] to store with the invoice.
+        #[serde(
+            default,
+            deserialize_with = "OpaqueMetadata::deserialize_lossy",
+            skip_serializing_if = "Option::is_none"
+        )]
+        pub metadata: Option<OpaqueMetadata>,
     }
 
     /// Request for the `lookup_invoice` method. Clients send one of the fields.
@@ -572,6 +586,11 @@ pub mod nip47 {
             skip_serializing_if = "Option::is_none"
         )]
         pub settled_at_secs: Option<u64>,
+        /// The `metadata` the client attached ([NWC-06]).
+        ///
+        /// [NWC-06]: https://github.com/nostr-wallet-connect/nwc/blob/main/06.md
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub metadata: Option<OpaqueMetadata>,
     }
 
     /// Whether a NIP-47 transaction is an invoice or a payment.
@@ -779,7 +798,12 @@ mod test {
         use nip47::*;
         use serde_json::json;
 
-        // The spec's `make_invoice` example. We ignore `metadata`.
+        use crate::types::payments::OpaqueMetadata;
+
+        let metadata =
+            |json: &str| serde_json::from_str::<OpaqueMetadata>(json).unwrap();
+
+        // The spec's `make_invoice` example. Empty `metadata` is `None`.
         let params = json!({
             "amount": 123,
             "description": "string",
@@ -793,6 +817,7 @@ mod test {
             description: Some("string".to_owned()),
             description_hash: Some(DescriptionHash::from_array([0x42; 32])),
             expiry_secs: Some(213),
+            metadata: None,
         };
         assert_eq!(params.unwrap(), expected);
 
@@ -808,22 +833,24 @@ mod test {
             description: Some("memo".to_owned()),
             description_hash: None,
             expiry_secs: None,
+            metadata: None,
         };
         assert_eq!(params.unwrap(), expected);
 
         let mut rng = FastRng::from_u64(20261013);
         let invoice = arbitrary::gen_value(&mut rng, any::<Invoice>());
 
-        // The spec's `pay_invoice` example. We ignore `metadata`.
+        // The spec's `pay_invoice` example, with NWC-06 `metadata`.
         let params = json!({
             "invoice": invoice.to_string(),
             "amount": 123,
-            "metadata": {},
+            "metadata": { "comment": "thanks!" },
         });
         let params = serde_json::from_value::<PayInvoiceRequest>(params);
         let expected = PayInvoiceRequest {
             invoice: invoice.clone(),
             amount_msat: Some(123),
+            metadata: Some(metadata(r#"{"comment":"thanks!"}"#)),
         };
         assert_eq!(params.unwrap(), expected);
         let result = PayInvoiceResponse {
@@ -893,6 +920,7 @@ mod test {
             created_at_secs: 1_700_000_000,
             expires_at_secs: Some(1_700_003_600),
             settled_at_secs: Some(1_700_000_060),
+            metadata: Some(metadata(r#"{"comment":"thanks!"}"#)),
         };
         let expected = json!({
             "type": "incoming",
@@ -907,6 +935,7 @@ mod test {
             "created_at": 1_700_000_000,
             "expires_at": 1_700_003_600,
             "settled_at": 1_700_000_060,
+            "metadata": { "comment": "thanks!" },
         });
         assert_eq!(serde_json::to_value(&result).unwrap(), expected);
         let result = ListTransactionsResponse {

@@ -72,8 +72,11 @@ use crate::{
 const NODE_COLOR: &str = "14b87d";
 
 /// The max transactions per `list_transactions` page. NWC-05 recommends small
-/// pages, and each must fit in [`NwcClient::MAX_RESPONSE_LEN`].
-const LIST_TRANSACTIONS_MAX_LIMIT: u16 = 20;
+/// pages, and each must fit in [`NwcClient::MAX_RESPONSE_LEN`], even with
+/// [`OpaqueMetadata::MAX_LEN`] metadata per transaction.
+///
+/// [`OpaqueMetadata::MAX_LEN`]: lexe_api::types::payments::OpaqueMetadata::MAX_LEN
+const LIST_TRANSACTIONS_MAX_LIMIT: u16 = 10;
 
 /// How long `pay_invoice` waits for its payment to finish, leaving time to
 /// respond within the handler timeout.
@@ -365,7 +368,7 @@ async fn pay_invoice(
         partner_pk: None,
         partner_prop_fee: None,
         partner_base_fee: None,
-        metadata: None,
+        metadata: req.metadata,
     };
     let user_exists_fn = state.user_cache.user_exists_fn();
     let caller = PayInvoiceCaller::UserNode {
@@ -459,7 +462,7 @@ async fn make_invoice(
         partner_pk: None,
         partner_prop_fee: None,
         partner_base_fee: None,
-        metadata: None,
+        metadata: req.metadata.clone(),
     };
 
     let user_exists_fn = state.user_cache.user_exists_fn();
@@ -500,6 +503,7 @@ async fn make_invoice(
         expires_at_secs: Some(invoice.saturating_expires_at().to_secs()),
         settled_at_secs: None,
         invoice: Some(invoice),
+        metadata: req.metadata,
     })
 }
 
@@ -627,5 +631,6 @@ fn nwc_transaction(pwm: PaymentWithMetadata) -> Option<NwcTransaction> {
         expires_at_secs: payment.expires_at().map(TimestampMs::to_secs),
         settled_at_secs: settled_at.map(TimestampMs::to_secs),
         invoice,
+        metadata: pwm.metadata.opaque_metadata,
     })
 }

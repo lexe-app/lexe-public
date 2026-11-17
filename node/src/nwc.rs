@@ -425,9 +425,9 @@ impl NwcClient {
     }
 
     /// The unsigned `13194` info event. Its content lists the granted
-    /// `methods`, its `extensions` tag (if any) their NWC extension specs, and
-    /// its `encryption` tag advertises NIP-44; clients assume NIP-04 if that
-    /// tag is absent.
+    /// `methods`, its `extensions` tag the NWC extension specs they can use,
+    /// and its `encryption` tag advertises NIP-44; clients assume NIP-04 if
+    /// that tag is absent.
     fn info_event_builder(
         methods: &BTreeSet<NwcMethod>,
     ) -> nostr::EventBuilder {
@@ -440,17 +440,14 @@ impl NwcClient {
             nostr::TagKind::custom("encryption"),
             ["nip44_v2"],
         );
-        let extensions = extensions(methods);
-        let extensions = (!extensions.is_empty()).then(|| {
-            let extensions = Vec::from_iter(extensions).join(" ");
-            nostr::Tag::custom(
-                nostr::TagKind::custom("extensions"),
-                [extensions],
-            )
-        });
+        let extensions = Vec::from_iter(extensions(methods)).join(" ");
+        let extensions = nostr::Tag::custom(
+            nostr::TagKind::custom("extensions"),
+            [extensions],
+        );
         nostr::EventBuilder::new(nostr::Kind::WalletConnectInfo, content)
             .tag(encryption)
-            .tags(extensions)
+            .tag(extensions)
     }
 
     pub(crate) fn update_label(
@@ -546,11 +543,17 @@ impl NwcClient {
     }
 }
 
-/// The NWC extension specs defining any of `methods`, e.g. `"05"`.
+/// The NWC extension specs a client granted `methods` can use: those defining
+/// any of `methods`, e.g. `"05"`, and NWC-06 `metadata`, which we always keep.
 pub(crate) fn extensions(
     methods: &BTreeSet<NwcMethod>,
 ) -> BTreeSet<&'static str> {
-    methods.iter().filter_map(NwcMethod::extension).collect()
+    let mut extensions = methods
+        .iter()
+        .filter_map(NwcMethod::extension)
+        .collect::<BTreeSet<_>>();
+    extensions.insert("06");
+    extensions
 }
 
 /// How a Lexe client can grant an NWC method to an NWC client.
@@ -1174,8 +1177,8 @@ mod test {
         assert!(client.refresh_info_event(&mut rng, now).unwrap());
     }
 
-    /// A client's info event advertises just its granted methods, and their
-    /// extension specs, if any.
+    /// A client's info event advertises just its granted methods, and the
+    /// extension specs they can use.
     #[test]
     fn test_info_event_granted_methods() {
         let mut rng = FastRng::from_u64(20261021);
@@ -1206,7 +1209,7 @@ mod test {
         let methods = BTreeSet::from([NwcMethod::MakeInvoice]);
         let event = info_event(&mut rng, methods);
         assert_eq!(event.content, "make_invoice");
-        assert_eq!(extensions(&event), None);
+        assert_eq!(extensions(&event).as_deref(), Some("06"));
 
         let methods = BTreeSet::from([
             NwcMethod::MakeInvoice,
@@ -1215,7 +1218,7 @@ mod test {
         ]);
         let event = info_event(&mut rng, methods);
         assert_eq!(event.content, "make_invoice list_transactions pay_keysend");
-        assert_eq!(extensions(&event).as_deref(), Some("04 05"));
+        assert_eq!(extensions(&event).as_deref(), Some("04 05 06"));
     }
 
     #[test]

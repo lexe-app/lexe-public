@@ -44,6 +44,7 @@ use serde_json::value::RawValue;
 use serde_with::{DeserializeFromStr, SerializeDisplay};
 #[cfg(test)]
 use strum::VariantArray;
+use tracing::warn;
 
 use crate::{
     types::{invoice::Invoice, offer::Offer},
@@ -875,6 +876,24 @@ impl OpaqueMetadata {
         Self::try_from_optional(json)
     }
 
+    /// Deserialize an optional field, dropping empty or invalid metadata rather
+    /// than failing, e.g. as NWC-06 requires.
+    pub(crate) fn deserialize_lossy<'de, D>(
+        deserializer: D,
+    ) -> Result<Option<Self>, D::Error>
+    where
+        D: Deserializer<'de>,
+    {
+        let Some(json) = Option::<Box<RawValue>>::deserialize(deserializer)?
+        else {
+            return Ok(None);
+        };
+        let metadata = Self::try_from_optional(json).unwrap_or_else(|e| {
+            warn!("Dropping invalid metadata: {e:#}");
+            None
+        });
+        Ok(metadata)
+    }
 
     /// Like [`TryFrom`], but `null` and `{}` are [`None`].
     fn try_from_optional(json: Box<RawValue>) -> anyhow::Result<Option<Self>> {
@@ -2033,6 +2052,25 @@ mod test {
         for json in ["null", "{}", "{ }"] {
             strict(json).unwrap_err();
         }
+
+        // Lossy fields drop empty and invalid metadata instead
+        #[derive(Deserialize)]
+        struct Lossy {
+            #[serde(
+                default,
+                deserialize_with = "OpaqueMetadata::deserialize_lossy"
+            )]
+            metadata: Option<OpaqueMetadata>,
+        }
+        let lossy =
+            |json: &str| serde_json::from_str::<Lossy>(json).unwrap().metadata;
+        assert_eq!(lossy("{}"), None);
+        for json in ["null", "{}", "{ }", &too_large] {
+            let json = format!(r#"{{"metadata":{json}}}"#);
+            assert_eq!(lossy(&json), None, "{json}");
+        }
+        let metadata = lossy(r#"{"metadata":[1]}"#).unwrap();
+        assert_eq!(metadata.as_str(), "[1]");
 
         // Optional fields and `parse_optional` treat empty metadata as `None`,
         // but still reject invalid metadata
