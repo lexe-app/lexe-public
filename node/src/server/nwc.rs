@@ -81,11 +81,13 @@ const NODE_COLOR: &str = "14b87d";
 /// [`OpaqueMetadata::MAX_LEN`]: lexe_api::types::payments::OpaqueMetadata::MAX_LEN
 const LIST_TRANSACTIONS_MAX_LIMIT: u16 = 10;
 
-/// How long `pay_invoice` waits for its payment to finish, leaving time to
-/// respond within the handler timeout.
-const PAY_INVOICE_TIMEOUT: Duration = Duration::from_secs(55);
+/// How long after receiving the request `pay_invoice` waits for its payment
+/// to finalize.
+const PAY_INVOICE_WAIT: Duration = Duration::from_secs(45);
+/// How long after its wait `pay_invoice` may take to read its payment.
+const PAYMENT_READ_TIMEOUT: Duration = Duration::from_secs(10);
 const_assert!(
-    PAY_INVOICE_TIMEOUT.as_secs()
+    PAY_INVOICE_WAIT.as_secs() + PAYMENT_READ_TIMEOUT.as_secs()
         < timeout::lexe_node_run_api::SERVER_HANDLER_TIMEOUT.as_secs()
 );
 
@@ -96,6 +98,8 @@ pub(super) async fn handle_nwc_request(
     user_pk: UserPk,
     req: &[u8],
 ) -> Result<Bytes, NodeApiError> {
+    let received = Instant::now();
+
     // Reject accidental nostr events for other users.
     //
     // This may happen if the intended usernode is evicted and another takes its
@@ -146,7 +150,7 @@ pub(super) async fn handle_nwc_request(
             error_json(&req_payload.method, error)
         }
         NwcEncryption::Nip44 =>
-            dispatch(state, &nwc_client, &req_payload, now).await,
+            dispatch(state, &nwc_client, &req_payload, now, received).await,
     };
 
     let mut rng = SysRng::new();
@@ -172,6 +176,7 @@ async fn dispatch(
     client: &NwcClient,
     req: &NwcRequestPayload<'_>,
     now: TimestampMs,
+    received: Instant,
 ) -> String {
     let method = &req.method;
     let not_implemented = || {
@@ -205,7 +210,7 @@ async fn dispatch(
         NwcMethod::GetBalance =>
             call(req, |p| get_balance(state, client, p)).await,
         NwcMethod::PayInvoice =>
-            call(req, |p| pay_invoice(state, client, p)).await,
+            call(req, |p| pay_invoice(state, client, p, received)).await,
         NwcMethod::MakeInvoice =>
             call(req, |p| make_invoice(state, client, p)).await,
         NwcMethod::LookupInvoice =>
@@ -337,14 +342,16 @@ async fn get_balance(
     })
 }
 
-/// Pay an invoice, then wait for the payment to finish, since the response
-/// needs its preimage.
+/// Pay an invoice, waiting for the payment to finish, since the response
+/// needs its preimage. Waits until [`PAY_INVOICE_WAIT`] after the request was
+/// `received`, so we respond within the handler timeout.
 async fn pay_invoice(
     state: &RouterState,
     client: &NwcClient,
     req: PayInvoiceRequest,
+    received: Instant,
 ) -> Result<PayInvoiceResponse, NwcError> {
-    let deadline = Instant::now() + PAY_INVOICE_TIMEOUT;
+    let wait_deadline = received + PAY_INVOICE_WAIT;
     let invoice = req.invoice;
     let id = PaymentId::Lightning(invoice.payment_hash());
 
@@ -360,8 +367,8 @@ async fn pay_invoice(
             return Err(NwcError::other("Amountless invoice needs an `amount`")),
     };
 
-    // Replays find the existing payment, so they wait for its outcome below
-    // rather than paying again.
+    // Replays find the existing payment, so they wait for its outcome rather
+    // than paying again.
     let pay_req = PayInvoiceRequestInner {
         invoice,
         fallback_amount,
@@ -372,6 +379,9 @@ async fn pay_invoice(
         partner_prop_fee: None,
         partner_base_fee: None,
         metadata: req.metadata,
+        wait_timeout: Some(
+            wait_deadline.saturating_duration_since(Instant::now()),
+        ),
     };
     let user_exists_fn = state.user_cache.user_exists_fn();
     let caller = PayInvoiceCaller::UserNode {
@@ -404,14 +414,16 @@ async fn pay_invoice(
         }
     })?;
 
-    // Bound the payment reads too, so we respond before the handler times out
+    // Bound the read too, so we respond before the handler times out
     let still_pending =
         || NwcError::other("Payment still pending; check `lookup_invoice`");
-    let wait = state.payments_manager.wait_for_finalized(&id, deadline);
-    let pwm = tokio::time::timeout_at(deadline, wait)
-        .await
-        .map_err(|_| still_pending())?
-        .map_err(NwcError::internal)?;
+    let read = state.payments_manager.get_payment(&id);
+    let pwm =
+        tokio::time::timeout_at(wait_deadline + PAYMENT_READ_TIMEOUT, read)
+            .await
+            .map_err(|_| still_pending())?
+            .map_err(NwcError::internal)?
+            .ok_or_else(|| NwcError::internal("Payment not found"))?;
     match pwm.payment.status() {
         PaymentStatus::Pending => return Err(still_pending()),
         PaymentStatus::Completed => (),

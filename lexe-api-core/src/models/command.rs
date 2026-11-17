@@ -1,4 +1,4 @@
-use std::collections::BTreeSet;
+use std::{collections::BTreeSet, time::Duration};
 
 use anyhow::{bail, ensure};
 use bitcoin::{NetworkKind, address::NetworkUnchecked, base58, bip32::Xpub};
@@ -650,6 +650,15 @@ pub struct PayInvoiceRequest {
     // compat: Added in node-v0.10.10
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub metadata: Option<OpaqueMetadata>,
+    /// If set, the node waits up to this long for the payment to finalize
+    /// before responding, so the caller can then read the final payment
+    /// without polling. The node caps the wait at [`MAX_PAYMENT_WAIT`] after
+    /// receiving the request.
+    ///
+    /// [`MAX_PAYMENT_WAIT`]: lexe_common::constants::timeout::user_node_run_api::MAX_PAYMENT_WAIT
+    // compat: Added in node-v0.10.10
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub wait_timeout: Option<Duration>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -851,6 +860,15 @@ pub struct PayOfferRequest {
     // compat: Added in node-v0.10.10
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub metadata: Option<OpaqueMetadata>,
+    /// If set, the node waits up to this long for the payment to finalize
+    /// before responding, so the caller can then read the final payment
+    /// without polling. The node caps the wait at [`MAX_PAYMENT_WAIT`] after
+    /// receiving the request.
+    ///
+    /// [`MAX_PAYMENT_WAIT`]: lexe_common::constants::timeout::user_node_run_api::MAX_PAYMENT_WAIT
+    // compat: Added in node-v0.10.10
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub wait_timeout: Option<Duration>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -1535,5 +1553,6 @@ mod test {
 }"#;
         let req = serde_json::from_str::<PayInvoiceRequest>(json).unwrap();
         assert!(req.ldk_route.is_none());
+        assert!(req.wait_timeout.is_none());
     }
 }

@@ -632,6 +632,8 @@ impl TryFrom<PayInvoiceRequest> for PayInvoiceRequestRs {
             partner_prop_fee: None,
             partner_base_fee: None,
             metadata: None,
+            // The app shows the pending payment right away
+            wait_timeout: None,
         })
     }
 }
@@ -835,6 +837,8 @@ impl TryFrom<PayOfferRequest> for PayOfferRequestRs {
                 .transpose()?,
             kind: PaymentKindRs::from(value.kind),
             metadata: None,
+            // The app shows the pending payment right away
+            wait_timeout: None,
         })
     }
 }

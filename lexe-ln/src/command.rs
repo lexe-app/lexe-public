@@ -63,7 +63,7 @@ use lexe_common::{
         fiat_rates::IsoCurrencyCode,
         user::{NodePk, Scid, UserPk},
     },
-    constants::timeout,
+    constants::timeout::{self, user_node_run_api::MAX_PAYMENT_WAIT},
     ln::{
         amount::Amount,
         channel::{ChannelId, LxChannelDetails, UserChannelId},
@@ -100,7 +100,10 @@ use lightning::{
     util::config::UserConfig,
 };
 use lightning_invoice::{Bolt11Invoice, Currency, InvoiceBuilder};
-use tokio::sync::{mpsc, oneshot};
+use tokio::{
+    sync::{mpsc, oneshot},
+    time::Instant,
+};
 use tracing::{debug, error, info, instrument, warn};
 
 use crate::{
@@ -970,6 +973,7 @@ pub struct PayInvoiceRequestInner {
     pub partner_prop_fee: Option<Ppm>,
     pub partner_base_fee: Option<Amount>,
     pub metadata: Option<OpaqueMetadata>,
+    pub wait_timeout: Option<Duration>,
 }
 
 impl From<PayInvoiceRequest> for PayInvoiceRequestInner {
@@ -985,6 +989,7 @@ impl From<PayInvoiceRequest> for PayInvoiceRequestInner {
             partner_prop_fee,
             partner_base_fee,
             metadata,
+            wait_timeout,
         } = req;
         Self {
             invoice,
@@ -996,12 +1001,53 @@ impl From<PayInvoiceRequest> for PayInvoiceRequestInner {
             partner_prop_fee,
             partner_base_fee,
             metadata,
+            wait_timeout,
         }
     }
 }
 
+/// Pay an invoice. If `req.wait_timeout` is set, wait up to that long, capped
+/// at [`MAX_PAYMENT_WAIT`] after starting, for the payment to finalize.
 #[instrument(skip_all, name = "(pay-invoice)")]
 pub async fn pay_invoice<CM, PS, FRA>(
+    req: PayInvoiceRequestInner,
+    caller: PayInvoiceCaller<'_>,
+    ldk_route: Option<LdkRouteValues>,
+    router: &RouterType,
+    channel_manager: &CM,
+    payments_manager: &PaymentsManager<CM, PS, FRA>,
+    network_graph: &NetworkGraphType,
+    chain_monitor: &LexeChainMonitorType<PS>,
+    lsp_fees: LspFees,
+    client_pk: Option<ClientPk>,
+) -> anyhow::Result<PayInvoiceResponse>
+where
+    CM: LexeChannelManager<PS>,
+    PS: LexePaymentsPersister,
+    FRA: LexeFiatRatesApi,
+{
+    let start = Instant::now();
+    let id = PaymentId::Lightning(req.invoice.payment_hash());
+    let wait_timeout = req.wait_timeout;
+    let resp = pay_invoice_start(
+        req,
+        caller,
+        ldk_route,
+        router,
+        channel_manager,
+        payments_manager,
+        network_graph,
+        chain_monitor,
+        lsp_fees,
+        client_pk,
+    )
+    .await?;
+    wait_for_payment(payments_manager, &id, start, wait_timeout).await;
+    Ok(resp)
+}
+
+/// Register and send an invoice payment, or find the existing one.
+async fn pay_invoice_start<CM, PS, FRA>(
     req: PayInvoiceRequestInner,
     caller: PayInvoiceCaller<'_>,
     ldk_route: Option<LdkRouteValues>,
@@ -1207,6 +1253,7 @@ where
         partner_prop_fee: req.partner_prop_fee,
         partner_base_fee: req.partner_base_fee,
         metadata: None,
+        wait_timeout: None,
     };
     let ldk_route = None;
     let preflighted = pay_invoice_preflight_inner(
@@ -1345,8 +1392,48 @@ where
     Ok(CreateOfferResponse { offer })
 }
 
+/// Pay an offer. If `req.wait_timeout` is set, wait up to that long, capped at
+/// [`MAX_PAYMENT_WAIT`] after starting, for the payment to finalize.
 #[instrument(skip_all, name = "(pay-offer)")]
 pub async fn pay_offer<CM, PS, FRA>(
+    req: PayOfferRequest,
+    router: &RouterType,
+    channel_manager: &CM,
+    payments_manager: &PaymentsManager<CM, PS, FRA>,
+    chain_monitor: &LexeChainMonitorType<PS>,
+    network_graph: &NetworkGraphType,
+    lsp_fees: LspFees,
+    lsp_node_pk: &NodePk,
+    client_pk: Option<ClientPk>,
+    caller_is_lsp: bool,
+) -> anyhow::Result<PayOfferResponse>
+where
+    CM: LexeChannelManager<PS>,
+    PS: LexePaymentsPersister,
+    FRA: LexeFiatRatesApi,
+{
+    let start = Instant::now();
+    let id = PaymentId::OfferSend(req.client_payment_id);
+    let wait_timeout = req.wait_timeout;
+    let resp = pay_offer_start(
+        req,
+        router,
+        channel_manager,
+        payments_manager,
+        chain_monitor,
+        network_graph,
+        lsp_fees,
+        lsp_node_pk,
+        client_pk,
+        caller_is_lsp,
+    )
+    .await?;
+    wait_for_payment(payments_manager, &id, start, wait_timeout).await;
+    Ok(resp)
+}
+
+/// Register and send an offer payment, or find the existing one.
+async fn pay_offer_start<CM, PS, FRA>(
     req: PayOfferRequest,
     router: &RouterType,
     channel_manager: &CM,
@@ -1465,7 +1552,32 @@ where
     }
 
     info!("Success: outbound offer payment initiated");
-    return Ok(PayOfferResponse { created_at });
+    Ok(PayOfferResponse { created_at })
+}
+
+/// If `wait_timeout` is set, wait for a just-paid payment to finalize, up to
+/// [`MAX_PAYMENT_WAIT`] after `start`. A payment still pending at the deadline
+/// doesn't fail the request: it was initiated, and callers can read its
+/// current state.
+async fn wait_for_payment<CM, PS, FRA>(
+    payments_manager: &PaymentsManager<CM, PS, FRA>,
+    id: &PaymentId,
+    start: Instant,
+    wait_timeout: Option<Duration>,
+) where
+    CM: LexeChannelManager<PS>,
+    PS: LexePaymentsPersister,
+    FRA: LexeFiatRatesApi,
+{
+    let Some(wait_timeout) = wait_timeout else {
+        return;
+    };
+    let deadline = start + wait_timeout.min(MAX_PAYMENT_WAIT);
+    // Bound the payment reads too, so we respond before the handler times out.
+    let wait = payments_manager.wait_for_finalized(id, deadline);
+    if let Ok(Err(err)) = tokio::time::timeout_at(deadline, wait).await {
+        warn!(%id, "Failed to wait for payment: {err:#}");
+    }
 }
 
 #[instrument(skip_all, name = "(pay-offer-preflight)")]
@@ -1492,10 +1604,11 @@ where
         amount: req.amount,
         payer_note: None,
 
-        // User note, kind, and metadata not relevant for pre-flight.
+        // User note, kind, metadata, and wait not relevant for pre-flight.
         personal_note: None,
         kind: PaymentKind::Offer,
         metadata: None,
+        wait_timeout: None,
     };
 
     let preflighted = pay_offer_preflight_inner(

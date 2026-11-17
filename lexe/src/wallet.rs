@@ -1663,6 +1663,7 @@ impl LexeWallet {
             partner_prop_fee: req.partner_prop_fee,
             partner_base_fee: req.partner_base_fee,
             metadata: req.metadata,
+            wait_timeout: None,
         };
         let invoice_resp = self
             .node_client

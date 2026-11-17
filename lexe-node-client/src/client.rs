@@ -687,7 +687,7 @@ impl UserNodeRunApi for NodeClient {
         let url = format!("{run_url}/user/v1/pay_invoice");
         let req = run_rest
             .post(url, &req)
-            .timeout(timeout::user_node_run_api::max_flow::CLIENT_TIMEOUT);
+            .timeout(timeout::user_node_run_api::pay::CLIENT_TIMEOUT);
         run_rest.send(req).await
     }
 
@@ -744,7 +744,9 @@ impl UserNodeRunApi for NodeClient {
         let run_rest = &self.authed_run_rest().await?.client;
         let run_url = &self.inner.run_url;
         let url = format!("{run_url}/user/v1/pay_offer");
-        let req = run_rest.post(url, &req);
+        let req = run_rest
+            .post(url, &req)
+            .timeout(timeout::user_node_run_api::pay::CLIENT_TIMEOUT);
         run_rest.send(req).await
     }
 

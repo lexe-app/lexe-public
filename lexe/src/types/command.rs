@@ -501,6 +501,7 @@ impl TryFrom<PayInvoiceRequest> for command::PayInvoiceRequest {
             partner_prop_fee: req.partner_prop_fee,
             partner_base_fee: req.partner_base_fee,
             metadata: req.metadata,
+            wait_timeout: None,
         })
     }
 }
@@ -618,6 +619,7 @@ impl PayOfferRequest {
             // We intentionally do not expose the payment kind in the Lexe SDK.
             kind: PaymentKind::Offer,
             metadata,
+            wait_timeout: None,
         })
     }
 }
