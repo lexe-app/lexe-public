@@ -341,6 +341,7 @@ impl PaymentV1 {
             payer_name: self.payer_name().map(|s| s.to_owned()),
             message: self.payer_note().map(|s| s.to_owned()),
             personal_note: self.personal_note().map(|s| s.to_owned()),
+            metadata: None,
             priority: self.priority(),
             quantity: self.quantity(),
             replacement_txid: self.replacement(),

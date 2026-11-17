@@ -176,6 +176,7 @@ async fn sync_and_sweep<
             "Sweep to BIP39-compatible on-chain wallet".to_owned(),
         )
         .ok(),
+        metadata: None,
     };
     let client_pk = None;
     let oswm =

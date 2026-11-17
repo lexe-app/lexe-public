@@ -254,6 +254,11 @@ pub struct BasicPaymentV2 {
     #[serde(rename = "note", alias = "personal_note")]
     pub personal_note: Option<String>,
 
+    /// Opaque JSON the payment's creator attached, returned as-is.
+    // compat: Added in node-v0.10.10
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub metadata: Option<OpaqueMetadata>,
+
     // --- Other --- //
     ///
     /// (Onchain send only) The confirmation priority used for this payment.
@@ -290,7 +295,7 @@ pub struct BasicPaymentV2 {
 }
 
 // Debug the size_of `BasicPaymentV2`
-const_assert_mem_size!(BasicPaymentV2, 592);
+const_assert_mem_size!(BasicPaymentV2, 608);
 
 /// An upgradeable version of [`Option<BasicPaymentV2>`].
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -945,6 +950,7 @@ impl BasicPaymentV2 {
             payer_name: None,
             message: None,
             personal_note: v1.note,
+            metadata: None,
             priority: None,
             quantity: None,
             replacement_txid: v1.replacement,

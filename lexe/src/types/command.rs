@@ -407,6 +407,7 @@ impl TryFrom<CreateInvoiceRequest> for command::CreateInvoiceRequest {
             partner_pk: req.partner_pk.map(|pk| pk.unstable()),
             partner_prop_fee: req.partner_prop_fee,
             partner_base_fee: req.partner_base_fee,
+            metadata: None,
         })
     }
 }
@@ -477,6 +478,7 @@ impl TryFrom<PayInvoiceRequest> for command::PayInvoiceRequest {
             partner_pk: req.partner_pk.map(|pk| pk.unstable()),
             partner_prop_fee: req.partner_prop_fee,
             partner_base_fee: req.partner_base_fee,
+            metadata: None,
         })
     }
 }
@@ -585,6 +587,7 @@ impl PayOfferRequest {
                 .context("Invalid personal note")?,
             // We intentionally do not expose the payment kind in the Lexe SDK.
             kind: PaymentKind::Offer,
+            metadata: None,
         })
     }
 }
@@ -649,6 +652,7 @@ impl TryFrom<PayOnchainRequest> for command::PayOnchainRequest {
                 .map(BoundedString::new)
                 .transpose()
                 .context("Invalid personal note")?,
+            metadata: None,
         })
     }
 }

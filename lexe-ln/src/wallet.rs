@@ -2505,6 +2505,7 @@ mod test {
                 amount,
                 priority: ConfirmationPriority::Normal,
                 personal_note: None,
+                metadata: None,
             };
             let client_pk = None;
             let oswm = self
@@ -3023,6 +3024,7 @@ mod test {
             amount: sat!(9_000),
             priority: ConfirmationPriority::Normal,
             personal_note: None,
+            metadata: None,
         };
         let client_pk = None;
         let oswm = h
@@ -3666,6 +3668,7 @@ mod test {
             amount,
             priority: ConfirmationPriority::Normal,
             personal_note: None,
+            metadata: None,
         }
     }
 

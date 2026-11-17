@@ -447,6 +447,7 @@ impl TryFrom<PayOnchainRequest> for PayOnchainRequestRs {
             amount,
             priority: req.priority.into(),
             personal_note: req.personal_note.map(validate_note).transpose()?,
+            metadata: None,
         })
     }
 }
@@ -565,6 +566,7 @@ impl TryFrom<CreateInvoiceRequest> for CreateInvoiceRequestRs {
             partner_pk: None,
             partner_prop_fee: None,
             partner_base_fee: None,
+            metadata: None,
         })
     }
 }
@@ -629,6 +631,7 @@ impl TryFrom<PayInvoiceRequest> for PayInvoiceRequestRs {
             partner_pk: None,
             partner_prop_fee: None,
             partner_base_fee: None,
+            metadata: None,
         })
     }
 }
@@ -831,6 +834,7 @@ impl TryFrom<PayOfferRequest> for PayOfferRequestRs {
                 .map(validate_note)
                 .transpose()?,
             kind: PaymentKindRs::from(value.kind),
+            metadata: None,
         })
     }
 }

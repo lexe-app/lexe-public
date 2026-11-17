@@ -403,6 +403,7 @@ impl PaymentWithMetadata<PaymentV2> {
         let payer_name = self.metadata.payer_name;
         let message = self.metadata.message;
         let personal_note = self.metadata.personal_note;
+        let metadata = self.metadata.opaque_metadata;
 
         let priority = self.metadata.priority;
         let quantity = self.metadata.quantity;
@@ -433,6 +434,7 @@ impl PaymentWithMetadata<PaymentV2> {
             payer_name,
             message,
             personal_note,
+            metadata,
             priority,
             quantity,
             replacement_txid,

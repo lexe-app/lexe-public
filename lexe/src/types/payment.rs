@@ -224,6 +224,7 @@ impl From<BasicPaymentV2> for Payment {
             finalized_at,
             created_at,
             updated_at,
+            metadata: _,
         } = p;
 
         let index = PaymentCreatedIndex { created_at, id };

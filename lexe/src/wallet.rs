@@ -1648,6 +1648,7 @@ impl LexeWallet {
             partner_pk: req.partner_pk.map(|pk| pk.unstable()),
             partner_prop_fee: req.partner_prop_fee,
             partner_base_fee: req.partner_base_fee,
+            metadata: None,
         };
         let invoice_resp = self
             .node_client
@@ -1799,6 +1800,7 @@ impl LexeWallet {
             partner_pk: None,
             partner_prop_fee: None,
             partner_base_fee: None,
+            metadata: None,
         };
         let resp = self
             .node_client

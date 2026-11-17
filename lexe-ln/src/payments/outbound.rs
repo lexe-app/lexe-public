@@ -521,6 +521,7 @@ impl OutboundOfferPaymentV2 {
         payer_note: Option<BoundedString>,
         personal_note: Option<BoundedString>,
         client_pk: Option<ed25519::PublicKey>,
+        opaque_metadata: Option<OpaqueMetadata>,
     ) -> anyhow::Result<PaymentWithMetadata<Self>> {
         kind.expect_rail(PaymentRail::Offer)?;
 
@@ -555,7 +556,7 @@ impl OutboundOfferPaymentV2 {
             payer_name,
             message,
             personal_note,
-            opaque_metadata: None,
+            opaque_metadata,
             priority: None,
             quantity,
             replacement_txid: None,

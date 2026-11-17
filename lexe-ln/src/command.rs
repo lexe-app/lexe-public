@@ -742,7 +742,6 @@ pub async fn create_invoice<CM, PS, FRA>(
     caller: CreateInvoiceCaller<'_>,
     network: Network,
     client_pk: Option<ed25519::PublicKey>,
-    opaque_metadata: Option<OpaqueMetadata>,
 ) -> anyhow::Result<CreateInvoiceResponse>
 where
     CM: LexeChannelManager<PS>,
@@ -937,7 +936,7 @@ where
         req.personal_note,
         partner_fee,
         client_pk,
-        opaque_metadata,
+        req.metadata,
     )
     .context("Failed to create payment")?;
     let pwm = iipwm.into_enum();
@@ -970,7 +969,7 @@ pub struct PayInvoiceRequestInner {
     pub partner_pk: Option<UserPk>,
     pub partner_prop_fee: Option<Ppm>,
     pub partner_base_fee: Option<Amount>,
-    pub opaque_metadata: Option<OpaqueMetadata>,
+    pub metadata: Option<OpaqueMetadata>,
 }
 
 impl From<PayInvoiceRequest> for PayInvoiceRequestInner {
@@ -985,6 +984,7 @@ impl From<PayInvoiceRequest> for PayInvoiceRequestInner {
             partner_pk,
             partner_prop_fee,
             partner_base_fee,
+            metadata,
         } = req;
         Self {
             invoice,
@@ -995,7 +995,7 @@ impl From<PayInvoiceRequest> for PayInvoiceRequestInner {
             partner_pk,
             partner_prop_fee,
             partner_base_fee,
-            opaque_metadata: None,
+            metadata,
         }
     }
 }
@@ -1206,7 +1206,7 @@ where
         partner_pk: req.partner_pk,
         partner_prop_fee: req.partner_prop_fee,
         partner_base_fee: req.partner_base_fee,
-        opaque_metadata: None,
+        metadata: None,
     };
     let ldk_route = None;
     let preflighted = pay_invoice_preflight_inner(
@@ -1492,9 +1492,10 @@ where
         amount: req.amount,
         payer_note: None,
 
-        // User note and kind not relevant for pre-flight.
+        // User note, kind, and metadata not relevant for pre-flight.
         personal_note: None,
         kind: PaymentKind::Offer,
+        metadata: None,
     };
 
     let preflighted = pay_offer_preflight_inner(
@@ -1780,7 +1781,7 @@ where
             req.lud12_comment,
             req.personal_note,
             client_pk,
-            req.opaque_metadata,
+            req.metadata,
         )
         .context("Failed to create payment")?;
         return Ok(PreflightedPayInvoice::Ready {
@@ -1866,7 +1867,7 @@ where
         req.lud12_comment,
         req.personal_note,
         client_pk,
-        req.opaque_metadata,
+        req.metadata,
     )
     .context("Failed to create payment")?;
 
@@ -2054,6 +2055,7 @@ where
         req.payer_note,
         req.personal_note,
         client_pk,
+        req.metadata,
     )
     .context("Failed to create payment")?;
 

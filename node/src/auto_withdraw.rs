@@ -275,6 +275,7 @@ impl AutoWithdrawCtx {
             priority,
             personal_note: BoundedString::new("Auto-withdrawal".to_owned())
                 .ok(),
+            metadata: None,
         };
         let client_pk = None;
         let kind = PaymentKind::AutoWithdrawOnchain;

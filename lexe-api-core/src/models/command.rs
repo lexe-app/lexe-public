@@ -42,8 +42,8 @@ use crate::{
         offer::{MaxQuantity, Offer},
         payer_proof::PayerProof,
         payments::{
-            ClientPaymentId, PaymentCreatedIndex, PaymentId, PaymentKind,
-            PaymentUpdatedIndex,
+            ClientPaymentId, OpaqueMetadata, PaymentCreatedIndex, PaymentId,
+            PaymentKind, PaymentUpdatedIndex,
         },
         username::Username,
     },
@@ -552,6 +552,10 @@ pub struct CreateInvoiceRequest {
     // Added in `node-v0.9.6`
     #[serde(skip_serializing_if = "Option::is_none")]
     pub partner_base_fee: Option<Amount>,
+    /// Opaque JSON to store with the payment, returned as its `metadata`.
+    // compat: Added in node-v0.10.10
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub metadata: Option<OpaqueMetadata>,
 }
 
 impl CreateInvoiceRequest {
@@ -573,6 +577,7 @@ impl Default for CreateInvoiceRequest {
             partner_pk: None,
             partner_prop_fee: None,
             partner_base_fee: None,
+            metadata: None,
         }
     }
 }
@@ -641,6 +646,10 @@ pub struct PayInvoiceRequest {
     // Added in `node-v0.10.6`
     #[serde(skip_serializing_if = "Option::is_none")]
     pub partner_base_fee: Option<Amount>,
+    /// Opaque JSON to store with the payment, returned as its `metadata`.
+    // compat: Added in node-v0.10.10
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub metadata: Option<OpaqueMetadata>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -838,6 +847,10 @@ pub struct PayOfferRequest {
     // Added in `node-v0.9.11`
     #[serde(default = "default_offer_kind")]
     pub kind: PaymentKind,
+    /// Opaque JSON to store with the payment, returned as its `metadata`.
+    // compat: Added in node-v0.10.10
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub metadata: Option<OpaqueMetadata>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -1035,6 +1048,10 @@ pub struct PayOnchainRequest {
     // compat: Alias added in node-v0.9.7
     #[serde(rename = "note", alias = "personal_note")]
     pub personal_note: Option<BoundedString>,
+    /// Opaque JSON to store with the payment, returned as its `metadata`.
+    // compat: Added in node-v0.10.10
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub metadata: Option<OpaqueMetadata>,
 }
 
 #[derive(Serialize, Deserialize)]

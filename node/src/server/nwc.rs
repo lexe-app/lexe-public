@@ -301,6 +301,7 @@ async fn make_invoice(
         partner_pk: None,
         partner_prop_fee: None,
         partner_base_fee: None,
+        metadata: None,
     };
 
     let user_exists_fn = state.user_cache.user_exists_fn();
@@ -323,7 +324,6 @@ async fn make_invoice(
         caller,
         state.network,
         client_pk,
-        None,
     )
     .await
     .map_err(NwcError::internal)?;

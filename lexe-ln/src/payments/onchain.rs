@@ -140,6 +140,7 @@ impl OnchainSendV2 {
             amount,
             priority,
             personal_note,
+            metadata,
         } = req;
         let personal_note = personal_note.map(BoundedString::into_inner);
 
@@ -167,7 +168,7 @@ impl OnchainSendV2 {
             payer_name: None,
             message: None,
             personal_note,
-            opaque_metadata: None,
+            opaque_metadata: metadata,
             priority: Some(priority),
             quantity: None,
             replacement_txid: None,
