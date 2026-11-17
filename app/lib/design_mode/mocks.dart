@@ -1854,6 +1854,7 @@ const Payment dummyInvoiceOutboundCompleted01 = Payment(
   status: PaymentStatus.completed,
   statusStr: "completed",
   personalNote: "stacker.news",
+  metadata: '{"comment":"Great post!"}',
   createdAt: 1739487454000,
   updatedAt: 1739487458000,
   finalizedAt: 1739487458000,

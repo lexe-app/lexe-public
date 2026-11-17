@@ -4,7 +4,8 @@ import 'package:app_rs_dart/ffi/types.dart' show Payment;
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:lexeapp/design_mode/mocks.dart' as mocks;
-import 'package:lexeapp/route/payment_detail.dart' show PaymentDetailPageInner;
+import 'package:lexeapp/route/payment_detail.dart'
+    show PaymentDetailBottomSheet, PaymentDetailPageInner;
 import 'package:lexeapp/settings.dart' show LxSettings;
 
 Widget buildPaymentDetail(Payment payment) {
@@ -28,6 +29,15 @@ Widget buildPaymentDetail(Payment payment) {
     ),
   );
 }
+
+Widget buildPaymentDetailBottomSheet(Payment payment) => MaterialApp(
+  home: Scaffold(
+    body: PaymentDetailBottomSheet(
+      payment: ValueNotifier(payment),
+      fiatRate: ValueNotifier(const FiatRate(fiat: "USD", rate: 100000.0)),
+    ),
+  ),
+);
 
 Payment _paymentWithPayerFields(
   Payment base, {
@@ -53,6 +63,7 @@ Payment _paymentWithPayerFields(
     payerName: payerName ?? base.payerName,
     message: message ?? base.message,
     personalNote: base.personalNote,
+    metadata: base.metadata,
     createdAt: base.createdAt,
     updatedAt: base.updatedAt,
     finalizedAt: base.finalizedAt,
@@ -104,8 +115,8 @@ void main() {
     expect(find.text("Thanks for the lunch!"), findsOneWidget);
   });
 
-  /// Scroll to the bottom buttons, which start out below the fold.
-  Future<void> scrollToBottomButtons(WidgetTester tester) async {
+  /// Scroll to the end of the page, which starts out below the fold.
+  Future<void> scrollToEnd(WidgetTester tester) async {
     final scrollable = tester.state<ScrollableState>(
       find
           .descendant(
@@ -116,6 +127,11 @@ void main() {
     );
     scrollable.position.jumpTo(scrollable.position.maxScrollExtent);
     await tester.pump();
+  }
+
+  /// Scroll to the bottom buttons, which start out below the fold.
+  Future<void> scrollToBottomButtons(WidgetTester tester) async {
+    await scrollToEnd(tester);
     expect(find.text("Payment details"), findsOneWidget);
   }
 
@@ -157,5 +173,23 @@ void main() {
     expect(find.text("Message to recipient"), findsNothing);
     expect(find.text("satoshi@bitcoin.org"), findsOneWidget);
     expect(find.text("Thanks for the coffee!"), findsOneWidget);
+  });
+
+  testWidgets("payment details show metadata", (tester) async {
+    const payment = mocks.dummyInvoiceOutboundCompleted01;
+    await tester.pumpWidget(buildPaymentDetailBottomSheet(payment));
+    await scrollToEnd(tester);
+
+    expect(find.text("Metadata"), findsOneWidget);
+    expect(find.text('{"comment":"Great post!"}'), findsOneWidget);
+  });
+
+  testWidgets("payment details hide missing metadata", (tester) async {
+    const payment = mocks.dummyInvoiceInboundCompleted01;
+    await tester.pumpWidget(buildPaymentDetailBottomSheet(payment));
+    await scrollToEnd(tester);
+
+    expect(find.text("Invoice"), findsOneWidget);
+    expect(find.text("Metadata"), findsNothing);
   });
 }

@@ -692,6 +692,8 @@ class PaymentDetailBottomSheet extends StatelessWidget {
                   final txid = payment.txid;
                   final replacement = payment.replacement;
 
+                  final metadata = payment.metadata;
+
                   final amountMsats = payment.amountMsats;
                   final feesMsats = payment.feesMsats;
                   final totalMsats = payment.totalMsats;
@@ -934,6 +936,10 @@ class PaymentDetailBottomSheet extends StatelessWidget {
                             ),
                           if (offer != null)
                             InfoRow(label: "Offer", value: offer.string),
+
+                          // Client-attached payment metadata
+                          if (metadata != null)
+                            InfoRow(label: "Metadata", value: metadata),
                         ],
                       ),
 
