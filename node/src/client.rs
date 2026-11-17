@@ -6,9 +6,9 @@ use bytes::Bytes;
 use lexe_api::{
     def::{
         BearerAuthBackendApi, FiatRatesBackendApi, MegaRunnerApi,
-        NodeBackendApi, NodeLspApi, NodeRunnerApi,
+        NodeBackendApi, NodeLspApi, NodeRelayApi, NodeRunnerApi,
     },
-    error::{BackendApiError, LspApiError, RunnerApiError},
+    error::{BackendApiError, LspApiError, RelayApiError, RunnerApiError},
     models::{
         command::{
             GetFiatRatesRequest, GetGeneratedUsernameResponse,
@@ -206,6 +206,40 @@ impl NodeLspApi for NodeLspClient {
         let lsp = &self.lsp_url;
         let url = format!("{lsp}/node/v2/payment_path");
         let req = self.rest.serialize_ldk_writeable(POST, url, event);
+        self.rest.send(req).await
+    }
+}
+
+pub(crate) struct NodeRelayClient {
+    rest: RestClient,
+    relay_url: String,
+}
+
+impl NodeRelayClient {
+    pub(crate) fn new(
+        rng: &mut impl Crng,
+        deploy_env: DeployEnv,
+        node_mode: tls_attest::NodeMode,
+        relay_url: String,
+    ) -> anyhow::Result<Self> {
+        let tls_config =
+            tls_attest::node_lexe_client_config(rng, deploy_env, node_mode)
+                .context("Failed to build Node->Lexe client TLS config")?;
+        let rest = RestClient::new("node", "nostr-relay", tls_config);
+        Ok(Self { rest, relay_url })
+    }
+}
+
+impl NodeRelayApi for NodeRelayClient {
+    async fn nwc_notification(
+        &self,
+        event: Bytes,
+    ) -> Result<Empty, RelayApiError> {
+        let relay = &self.relay_url;
+        let req = self
+            .rest
+            .builder(POST, format!("{relay}/node/v1/nwc_notification"))
+            .body(event);
         self.rest.send(req).await
     }
 }

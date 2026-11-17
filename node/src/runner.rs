@@ -968,6 +968,7 @@ mod helpers {
             mega_inactivity_secs: _,
             mega_max_lifetime_secs: _,
             memory_overhead: _,
+            nostr_relay_url: _,
             oauth: _,
             runner_url,
             rust_backtrace: _,

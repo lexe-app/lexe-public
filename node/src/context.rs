@@ -32,7 +32,7 @@ use tracing::info;
 
 use crate::{
     channel_manager,
-    client::{NodeBackendClient, NodeLspClient, RunnerClient},
+    client::{NodeBackendClient, NodeLspClient, NodeRelayClient, RunnerClient},
     lsp_liquidity::LspLiquidityUpdater,
     runner::UserRunnerCommand,
     user_cache::UserCache,
@@ -78,6 +78,9 @@ pub(crate) struct MegaContext {
     /// Policy information for Lexe partners that user nodes need to know.
     /// Includes data like the revshare schedules.
     pub partners: Arc<PartnersInfo>,
+    /// The nostr relay's API client for user nodes, if the relay is running.
+    /// NOTE: This uses NodeMode::Run so should not be used for provisioning.
+    pub relay_api: Option<Arc<NodeRelayClient>>,
     /// The runner API client for user nodes.
     /// NOTE: This uses NodeMode::Run so should not be used for provisioning.
     pub runner_api: Arc<RunnerClient>,
@@ -111,6 +114,7 @@ impl MegaContext {
         backend_url: String,
         lsp_url: String,
         lsp_node_pk: NodePk,
+        nostr_relay_url: Option<String>,
         runner_url: String,
         blockstream_token: Option<BlockstreamToken>,
         gdrive_oauth_config: Option<OAuthConfig>,
@@ -160,6 +164,19 @@ impl MegaContext {
         )
         .map(Arc::new)
         .context("Failed to init LspClient")?;
+
+        let relay_api = nostr_relay_url
+            .map(|relay_url| {
+                NodeRelayClient::new(
+                    rng,
+                    untrusted_deploy_env,
+                    Self::NODE_MODE,
+                    relay_url,
+                )
+                .map(Arc::new)
+            })
+            .transpose()
+            .context("Failed to init NodeRelayClient")?;
 
         let vss_providers = vss_providers
             .into_iter()
@@ -273,6 +290,7 @@ impl MegaContext {
             measurement,
             network_graph,
             partners,
+            relay_api,
             runner_api,
             runner_tx,
             scorer,
@@ -385,6 +403,7 @@ impl MegaContext {
             measurement,
             network_graph,
             partners,
+            relay_api: None,
             runner_api,
             runner_tx,
             scorer,

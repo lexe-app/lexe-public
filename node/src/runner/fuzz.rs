@@ -258,6 +258,7 @@ mod helpers {
             mega_max_lifetime_secs: Some(12 * 60 * 60), // 12 hours (from dummy)
             // DEFAULT_MEGANODE_MEMORY_OVERHEAD
             memory_overhead: 125 * (1 << 20),
+            nostr_relay_url: None,
             oauth: None,
             partners: PartnersInfo::current(),
             runner_url: String::new(),

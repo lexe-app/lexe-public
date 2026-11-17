@@ -231,6 +231,7 @@ impl UserNode {
             machine_id,
             measurement,
             network_graph,
+            relay_api,
             runner_api,
             runner_tx,
             scorer,
@@ -242,6 +243,8 @@ impl UserNode {
             vss_providers,
             partners,
         } = mega_ctxt.clone();
+        // TODO(ai): Remove once the NWC notifier pushes with it.
+        let _ = relay_api;
 
         // Get user_pk
         let user_pk = args.user_pk;

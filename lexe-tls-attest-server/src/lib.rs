@@ -105,6 +105,7 @@ pub fn user_node_provision_server_config(
 /// Client-side TLS config for node->Lexe APIs. This TLS config covers:
 /// - `NodeBackendApi`
 /// - `NodeLspApi`
+/// - `NodeRelayApi`
 /// - `NodeRunnerApi`
 /// - `BearerAuthBackendApi` for the node
 pub fn node_lexe_client_config(

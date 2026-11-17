@@ -61,6 +61,17 @@ pub struct MegaArgs {
     /// components such as the network graph, Tokio, connection pools, etc.
     pub memory_overhead: u64,
 
+    /// protocol://host:port of the nostr relay's node API, which nodes push
+    /// NWC notifications to. Not the public `wss://` relay URL that NWC
+    /// clients connect to. [`None`] disables notifications.
+    // compat: Added in node-v0.10.10.
+    #[serde(default)]
+    #[cfg_attr(
+        test,
+        proptest(strategy = "arbitrary::any_option_simple_string()")
+    )]
+    pub nostr_relay_url: Option<String>,
+
     /// configuration info for Google OAuth2.
     /// Required only if running in staging / prod.
     pub oauth: Option<OAuthConfig>,

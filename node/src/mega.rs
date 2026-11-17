@@ -29,6 +29,7 @@ pub async fn run(rng: &mut impl Crng, args: MegaArgs) -> anyhow::Result<()> {
         args.backend_url.clone(),
         args.lsp_url.clone(),
         args.lsp.node_pk,
+        args.nostr_relay_url.clone(),
         args.runner_url.clone(),
         args.blockstream_token.clone(),
         args.oauth.clone(),
