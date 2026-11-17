@@ -13,7 +13,7 @@ use bitcoin::hashes::{Hash as _, sha256};
 use either::Either;
 use futures::Future;
 use lexe_api::{
-    budget::{Budget, ClientPk, models::BudgetCurrency},
+    budget::ClientPk,
     cli::{LspFees, LspInfo},
     error::CommonApiError,
     models::command::{
@@ -2640,24 +2640,9 @@ where
 
     // Create the budget before adding the client, so that an invalid budget
     // leaves the clients untouched.
-    let fiat_currency = match req.budget.currency {
-        Some(BudgetCurrency::Fiat(currency)) => currency,
-        _ => default_fiat_currency,
-    };
-    let current_policy = None;
-    let policy = req
-        .budget
-        .policy(current_policy, now)
-        .map_err(CommonApiError::general)?;
-    let budget =
-        Budget::new(policy, fiat_currency).map_err(CommonApiError::general)?;
-    // Reject a fiat currency we publish no BTC rate for.
-    // TODO(nicole): Hardcode the supported currencies client-side (and in CLI
-    // flags), so an unsupported currency is rejected before reaching the node.
-    payments_manager
-        .fetch_fiat_rate(budget.fiat_currency())
+    let budget = payments_manager
+        .new_budget(&req.budget, default_fiat_currency, now)
         .await
-        .context("Failed to create the new client's budget")
         .map_err(CommonApiError::general)?;
 
     let (clients_file, evicted) = {

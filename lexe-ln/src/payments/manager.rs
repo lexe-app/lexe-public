@@ -12,7 +12,9 @@ use lexe_api::{
     budget::{
         Budget, BudgetPaymentStatus, BudgetPolicy, ClientBudgets, ClientPk,
         GetClientBudgetPolicy, PersistedBudget,
-        models::{BudgetInfo, UpdateBudgetParams},
+        models::{
+            BudgetCurrency, BudgetInfo, BudgetParams, UpdateBudgetParams,
+        },
     },
     def::FiatRatesBackendApi,
     models::command::{GetFiatRatesRequest, UpdatePersonalNote},
@@ -946,6 +948,33 @@ where
             .budgets
             .commit(PersistedBudget { budget, client_pk });
         Ok(info)
+    }
+
+    /// Create a new client's budget from `params`, using
+    /// `default_fiat_currency` unless `params` sets a fiat currency.
+    pub async fn new_budget(
+        &self,
+        params: &BudgetParams,
+        default_fiat_currency: IsoCurrencyCode,
+        now: TimestampMs,
+    ) -> anyhow::Result<Budget> {
+        let fiat_currency = match params.currency {
+            Some(BudgetCurrency::Fiat(currency)) => currency,
+            _ => default_fiat_currency,
+        };
+        let current_policy = None;
+        let policy = params.policy(current_policy, now)?;
+        let budget = Budget::new(policy, fiat_currency)?;
+
+        // Reject a fiat currency we publish no BTC rate for.
+        // TODO(nicole): Hardcode the supported currencies client-side (and in
+        // CLI flags), so an unsupported currency is rejected before reaching
+        // the node.
+        self.fetch_fiat_rate(budget.fiat_currency())
+            .await
+            .context("Failed to create the new client's budget")?;
+
+        Ok(budget)
     }
 
     /// Persist a new client's budget and delete the budgets of the clients in
