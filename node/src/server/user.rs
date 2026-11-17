@@ -1018,28 +1018,15 @@ async fn build_upsert_custom_hba_request(
 pub(super) async fn list_nwc_clients(
     State(state): State<Arc<RouterState>>,
 ) -> Result<LxJson<ListNwcClientResponse>, NodeApiError> {
-    let db_clients = state
-        .persister
-        .read_db_nwc_clients()
-        .await
-        .map_err(NodeApiError::command)?;
-
-    // Decrypt each client and pair it with its budget. Skip clients we can't
-    // decrypt or which somehow have no budget, rather than failing the list.
-    let nwc_master_key = state.persister.nwc_master_key();
+    // Pair each client with its budget. Skip clients which somehow have no
+    // budget, rather than failing the list.
     let mut budget_infos = state.payments_manager.budget_infos().await;
-    let clients = db_clients
-        .into_iter()
+    let mut clients = state
+        .nwc_clients
+        .lock()
+        .await
+        .iter()
         .filter_map(|client| {
-            let keys =
-                nwc_master_key.derive_keys(client.fields.client_nostr_pk);
-            let client = NwcClient::decrypt(
-                state.persister.vfs_master_key(),
-                keys,
-                client,
-            )
-            .inspect_err(|e| warn!("Failed to decrypt NWC client: {e:#}"))
-            .ok()?;
             let client_pk = client.client_pk();
             let Some(budget) = budget_infos.remove(&client_pk) else {
                 error!("Skipping client {client_pk}, which has no budget");
@@ -1047,7 +1034,8 @@ pub(super) async fn list_nwc_clients(
             };
             Some(client.to_nwc_client_info(budget))
         })
-        .collect();
+        .collect::<Vec<_>>();
+    clients.sort_by_key(|client| client.created_at);
 
     Ok(LxJson(ListNwcClientResponse { clients }))
 }
@@ -1076,13 +1064,10 @@ pub(super) async fn create_nwc_client(
     )
     .map_err(NodeApiError::from)?;
 
-    let num_clients = state
-        .persister
-        .read_db_nwc_clients()
-        .await
-        .map_err(NodeApiError::command)?
-        .len();
-    if num_clients >= NwcClient::MAX_CLIENTS {
+    // Hold the lock through the persist, so that concurrent creates can't
+    // exceed the limit.
+    let mut nwc_clients = state.nwc_clients.lock().await;
+    if nwc_clients.len() >= NwcClient::MAX_CLIENTS {
         let max = NwcClient::MAX_CLIENTS;
         return Err(NodeApiError::command(format!(
             "Reached the max of {max} NWC clients; delete one to add another"
@@ -1111,7 +1096,7 @@ pub(super) async fn create_nwc_client(
     let mut rng = SysRng::new();
     let (nwc_client, connection_string) = NwcClient::new(
         &mut rng,
-        state.persister.nwc_master_key(),
+        state.nwc_clients.master_key(),
         state.deploy_env,
         &username,
         NwcClientData {
@@ -1133,10 +1118,8 @@ pub(super) async fn create_nwc_client(
         .context("Failed to persist the client's budget")
         .map_err(NodeApiError::command)?;
 
-    let fields = nwc_client.encrypt(&mut rng, state.persister.vfs_master_key());
-    state
-        .persister
-        .persist_nwc_client(fields)
+    let nwc_client = nwc_clients
+        .insert(&mut rng, nwc_client)
         .await
         .map_err(NodeApiError::command)?;
 
@@ -1155,35 +1138,19 @@ pub(super) async fn update_nwc_client(
     State(state): State<Arc<RouterState>>,
     LxJson(req): LxJson<UpdateNwcClientRequest>,
 ) -> Result<LxJson<UpdateNwcClientResponse>, NodeApiError> {
-    // Fetch the client from the DB, decrypt, update label, re-encrypt, persist.
-    //
-    // NOTE: This read-modify-write races other NwcClient writers, e.g. a
-    // concurrent `nwc_request` re-signing a stale info event could overwrite
-    // the new label.
-    let keys = state
-        .persister
-        .nwc_master_key()
-        .derive_keys(req.client_nostr_pk);
-    let mut nwc_client = state
-        .persister
-        .read_nwc_client(keys)
-        .await
-        .map_err(NodeApiError::command)?;
-
+    let mut nwc_clients = state.nwc_clients.lock().await;
+    let mut nwc_client = nwc_clients
+        .get(&req.client_nostr_pk)
+        .context("NWC client not found")
+        .map_err(NodeApiError::command)?
+        .clone();
     nwc_client
         .update_label(req.label)
         .map_err(NodeApiError::command)?;
 
     let mut rng = SysRng::new();
-    let now = TimestampMs::now();
-    nwc_client
-        .refresh_info_event(&mut rng, now)
-        .map_err(NodeApiError::command)?;
-
-    let fields = nwc_client.encrypt(&mut rng, state.persister.vfs_master_key());
-    let db_nwc_client = state
-        .persister
-        .persist_nwc_client(fields)
+    let nwc_client = nwc_clients
+        .update(&mut rng, nwc_client)
         .await
         .map_err(NodeApiError::command)?;
 
@@ -1192,12 +1159,7 @@ pub(super) async fn update_nwc_client(
         .budget_info(&nwc_client.client_pk())
         .await
         .map_err(NodeApiError::command)?;
-
-    // We build the client info from the plaintext and update the timestamps
-    // from the backend response.
-    let mut client_info = nwc_client.to_nwc_client_info(budget);
-    client_info.updated_at = db_nwc_client.updated_at;
-    client_info.created_at = db_nwc_client.created_at;
+    let client_info = nwc_client.to_nwc_client_info(budget);
 
     Ok(LxJson(UpdateNwcClientResponse { client_info }))
 }
@@ -1209,15 +1171,11 @@ pub(super) async fn delete_nwc_client(
     State(state): State<Arc<RouterState>>,
     LxJson(req): LxJson<NostrPkStruct>,
 ) -> Result<LxJson<Empty>, NodeApiError> {
-    let token = state
-        .persister
-        .get_token()
-        .await
-        .map_err(NodeApiError::command)?;
     state
-        .persister
-        .backend_api()
-        .delete_nwc_client(req, token)
+        .nwc_clients
+        .lock()
+        .await
+        .remove(&req.nostr_pk)
         .await
         .map_err(NodeApiError::command)?;
     Ok(LxJson(Empty {}))

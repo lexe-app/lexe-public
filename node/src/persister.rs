@@ -58,8 +58,8 @@ use lexe_api::{
             VecPaymentId,
         },
         nwc::{
-            DbNwcClient, DbNwcClientFields, GetNwcClients, NwcListPayments,
-            NwcListPaymentsResponse,
+            DbNwcClient, DbNwcClientFields, GetNwcClients, NostrPk,
+            NostrPkStruct, NwcListPayments, NwcListPaymentsResponse,
         },
     },
     types::{
@@ -120,11 +120,7 @@ use serde::Serialize;
 use tokio::sync::mpsc;
 use tracing::{debug, error, info, info_span, warn};
 
-use crate::{
-    approved_versions::ApprovedVersions,
-    client::NodeBackendClient,
-    nwc::{NwcClient, NwcKeys, NwcMasterKey},
-};
+use crate::{approved_versions::ApprovedVersions, client::NodeBackendClient};
 
 // Singleton objects use SINGLETON_DIRECTORY with a fixed filename
 const GDRIVE_CREDENTIALS_FILENAME: &str = "gdrive_credentials";
@@ -137,7 +133,6 @@ pub struct NodePersister {
     backend_api: Arc<NodeBackendClient>,
     authenticator: Arc<BearerAuthenticator>,
     vfs_master_key: Arc<AesMasterKey>,
-    nwc_master_key: NwcMasterKey,
     channel_monitor_persister_tx: mpsc::Sender<ChannelMonitorPersisterCommand>,
     backup_txs: Vec<mpsc::Sender<BackupCommand>>,
     eph_tasks_tx: mpsc::Sender<LxTask<()>>,
@@ -363,7 +358,6 @@ impl NodePersister {
         backend_api: Arc<NodeBackendClient>,
         authenticator: Arc<BearerAuthenticator>,
         vfs_master_key: Arc<AesMasterKey>,
-        nwc_master_key: NwcMasterKey,
         channel_monitor_persister_tx: mpsc::Sender<
             ChannelMonitorPersisterCommand,
         >,
@@ -375,7 +369,6 @@ impl NodePersister {
             backend_api,
             authenticator,
             vfs_master_key,
-            nwc_master_key,
             channel_monitor_persister_tx,
             backup_txs,
             eph_tasks_tx,
@@ -418,11 +411,6 @@ impl NodePersister {
         self.vfs_master_key.as_ref()
     }
 
-    /// Get a reference to the underlying [`NwcMasterKey`].
-    pub(crate) fn nwc_master_key(&self) -> &NwcMasterKey {
-        &self.nwc_master_key
-    }
-
     pub(crate) async fn read_scids(&self) -> anyhow::Result<Vec<Scid>> {
         debug!("Fetching scids");
         let token = self.get_token().await?;
@@ -459,30 +447,6 @@ impl NodePersister {
             .context("Failed to fetch NWC clients")
     }
 
-    /// Read an NWC client from the DB and decrypt it.
-    pub(crate) async fn read_nwc_client(
-        &self,
-        keys: NwcKeys,
-    ) -> anyhow::Result<NwcClient> {
-        let token = self.get_token().await?;
-        let params = GetNwcClients {
-            client_nostr_pk: Some(*keys.client_nostr_pk()),
-        };
-
-        let mut clients = self
-            .backend_api
-            .get_nwc_clients(params, token)
-            .await
-            .context("Failed to fetch NWC clients")?
-            .nwc_clients;
-
-        let db_nwc_client = clients
-            .pop()
-            .ok_or_else(|| anyhow!("NWC client not found"))?;
-
-        NwcClient::decrypt(&self.vfs_master_key, keys, db_nwc_client)
-    }
-
     /// Upsert an encrypted NWC client into the DB.
     pub(crate) async fn persist_nwc_client(
         &self,
@@ -493,6 +457,26 @@ impl NodePersister {
             .upsert_nwc_client(fields, token)
             .await
             .context("Failed to upsert NWC client")
+    }
+
+    /// Delete an NWC client from the DB. Deleting a missing client succeeds,
+    /// so retrying a delete whose response was lost succeeds too.
+    pub(crate) async fn delete_nwc_client(
+        &self,
+        client_nostr_pk: NostrPk,
+    ) -> anyhow::Result<()> {
+        let token = self.get_token().await?;
+        let req = NostrPkStruct {
+            nostr_pk: client_nostr_pk,
+        };
+        match self.backend_api.delete_nwc_client(req, token).await {
+            Ok(Empty {})
+            | Err(BackendApiError {
+                kind: BackendErrorKind::NotFound,
+                ..
+            }) => Ok(()),
+            Err(e) => Err(e).context("Failed to delete NWC client"),
+        }
     }
 
     /// Read the wallet changeset, if it exists.

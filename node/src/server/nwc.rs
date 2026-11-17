@@ -30,7 +30,7 @@ use lexe_api::{
     models::{
         command::CreateInvoiceRequest,
         nwc::{
-            NwcListPayments,
+            NostrPk, NwcListPayments,
             nip47::{
                 GetBalanceResponse, GetInfoResponse, ListTransactionsRequest,
                 ListTransactionsResponse, LookupInvoiceRequest,
@@ -110,35 +110,21 @@ pub(super) async fn handle_nwc_request(
         .context("Failed to decode NWC request event")
         .map_err(NodeApiError::command)?;
 
-    // Verify the event and derive the client's keys. Rejects old replays,
-    // expired events, and events not addressed to the client's wallet pk,
-    // before we touch the DB.
+    // Look up the client the event claims to be from, then verify the event.
+    // Rejects old replays, expired events, and events not addressed to the
+    // client's wallet pk.
+    let client_nostr_pk = NostrPk::from_array(req_event.pubkey.to_bytes());
+    let nwc_client = state
+        .nwc_clients
+        .get(&client_nostr_pk)
+        .await
+        .context("NWC client not found")
+        .map_err(NodeApiError::command)?;
     let now = TimestampMs::now();
-    let nwc_master_key = state.persister.nwc_master_key();
-    let keys = nwc::verify_request_event(&req_event, now, nwc_master_key)
+    nwc_client
+        .verify_request_event(&req_event, now)
         .context("Invalid NWC request event")
         .map_err(NodeApiError::command)?;
-
-    // Fetch the NWC client info
-    let mut nwc_client = state
-        .persister
-        .read_nwc_client(keys)
-        .await
-        .map_err(NodeApiError::command)?;
-
-    // The stored info event may predate a change to the supported methods,
-    // so try to re-sign it here if stale.
-    let mut rng = SysRng::new();
-    if nwc_client
-        .refresh_info_event(&mut rng, now)
-        .map_err(NodeApiError::command)?
-    {
-        let db_fields =
-            nwc_client.encrypt(&mut rng, state.persister.vfs_master_key());
-        if let Err(e) = state.persister.persist_nwc_client(db_fields).await {
-            warn!("Failed to persist refreshed NWC info event: {e:#}");
-        }
-    }
 
     // Decrypt+deserialize the inner NWC request
     let encryption =
@@ -163,6 +149,7 @@ pub(super) async fn handle_nwc_request(
             dispatch(state, &nwc_client, &req_payload, now).await,
     };
 
+    let mut rng = SysRng::new();
     let resp_content = nwc_client
         .encrypt_response(&mut rng, encryption, &resp_json)
         .map_err(NodeApiError::command)?;

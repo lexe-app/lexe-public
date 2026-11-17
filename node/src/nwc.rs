@@ -1,11 +1,13 @@
 use std::{
     borrow::Cow,
-    collections::BTreeSet,
+    collections::{BTreeSet, HashMap},
+    sync::Arc,
     time::{Duration, Instant, SystemTime},
 };
 
 use anyhow::{Context, anyhow, bail, ensure};
 use bitcoin::secp256k1;
+use futures::future;
 use lexe_api::{
     budget::{ClientPk, models::BudgetInfo},
     models::nwc::{
@@ -23,13 +25,20 @@ use lexe_common::{
     constants, env::DeployEnv, root_seed::RootSeed, secp256k1_ctx::SECP256K1,
     time::TimestampMs,
 };
-use lexe_crypto::{aes::AesMasterKey, hkdf, rng::Crng};
+use lexe_crypto::{
+    aes::AesMasterKey,
+    hkdf,
+    rng::{Crng, SysRng},
+};
 use lexe_hex::hex;
 use lexe_std::array;
 use lexe_uri::Uri;
 use nostr::nips::{nip04, nip44};
 use secrecy::{ExposeSecret, Zeroize};
 use serde::{Deserialize, Serialize};
+use tracing::{error, warn};
+
+use crate::persister::NodePersister;
 
 const NWC_AAD_PREFIX: &[u8] = b"NWC client";
 
@@ -135,6 +144,7 @@ impl NwcMasterKey {
 }
 
 /// NWC client's pubkey and the node's wallet keypair derived from it.
+#[derive(Clone)]
 pub(crate) struct NwcKeys {
     /// The NWC client app's Nostr pubkey.
     client_nostr_pk: NostrPk,
@@ -152,10 +162,163 @@ impl NwcKeys {
     }
 }
 
+/// This user's NWC clients, read from the backend at startup. All NWC client
+/// reads and writes go through here. The node is the clients' only writer, so
+/// this cache is authoritative while the node runs.
+pub(crate) struct NwcClients {
+    persister: Arc<NodePersister>,
+    master_key: NwcMasterKey,
+    clients: tokio::sync::Mutex<HashMap<NostrPk, NwcClient>>,
+}
+
+impl NwcClients {
+    /// Read and decrypt all clients, re-signing any stale info events.
+    pub(crate) async fn load(
+        persister: Arc<NodePersister>,
+        master_key: NwcMasterKey,
+    ) -> anyhow::Result<Self> {
+        let db_clients = persister.read_db_nwc_clients().await?;
+
+        // Skip clients we can't decrypt, rather than failing to start
+        let vfs_master_key = persister.vfs_master_key();
+        let mut clients = db_clients
+            .into_iter()
+            .filter_map(|db_client| {
+                let client_nostr_pk = db_client.fields.client_nostr_pk;
+                let keys = master_key.derive_keys(client_nostr_pk);
+                NwcClient::decrypt(vfs_master_key, keys, db_client)
+                    .inspect_err(|e| error!("Skipping NWC client: {e:#}"))
+                    .ok()
+                    .map(|client| (client_nostr_pk, client))
+            })
+            .collect::<HashMap<_, _>>();
+
+        // The stored info events may predate a change to the supported
+        // methods, so re-sign any stale ones.
+        let mut rng = SysRng::new();
+        let now = TimestampMs::now();
+        let mut refreshed = Vec::new();
+        for client in clients.values_mut() {
+            if client.refresh_info_event(&mut rng, now) {
+                refreshed.push(client.encrypt(&mut rng, vfs_master_key));
+            }
+        }
+        let persists = refreshed
+            .into_iter()
+            .map(|fields| persister.persist_nwc_client(fields));
+        for result in future::join_all(persists).await {
+            match result {
+                Ok(db_client) => {
+                    let client_nostr_pk = &db_client.fields.client_nostr_pk;
+                    if let Some(client) = clients.get_mut(client_nostr_pk) {
+                        client.set_db_timestamps(&db_client);
+                    }
+                }
+                Err(e) =>
+                    warn!("Failed to persist refreshed info event: {e:#}"),
+            }
+        }
+
+        Ok(Self {
+            persister,
+            master_key,
+            clients: tokio::sync::Mutex::new(clients),
+        })
+    }
+
+    /// Derives each client's keys from its pk.
+    pub(crate) fn master_key(&self) -> &NwcMasterKey {
+        &self.master_key
+    }
+
+    /// A copy of a client, e.g. to serve its request.
+    pub(crate) async fn get(
+        &self,
+        client_nostr_pk: &NostrPk,
+    ) -> Option<NwcClient> {
+        self.clients.lock().await.get(client_nostr_pk).cloned()
+    }
+
+    /// Lock the clients to read, then write through to the backend.
+    pub(crate) async fn lock(&self) -> LockedNwcClients<'_> {
+        LockedNwcClients {
+            persister: &self.persister,
+            clients: self.clients.lock().await,
+        }
+    }
+}
+
+/// Locked [`NwcClients`]. Hold it from the reads a write depends on through
+/// the write, so that concurrent writes can't clobber each other.
+pub(crate) struct LockedNwcClients<'a> {
+    persister: &'a NodePersister,
+    clients: tokio::sync::MutexGuard<'a, HashMap<NostrPk, NwcClient>>,
+}
+
+impl LockedNwcClients<'_> {
+    pub(crate) fn get(&self, client_nostr_pk: &NostrPk) -> Option<&NwcClient> {
+        self.clients.get(client_nostr_pk)
+    }
+
+    pub(crate) fn iter(&self) -> impl Iterator<Item = &NwcClient> {
+        self.clients.values()
+    }
+
+    pub(crate) fn len(&self) -> usize {
+        self.clients.len()
+    }
+
+    /// Persist a new `client` to the backend, then cache it.
+    pub(crate) async fn insert(
+        &mut self,
+        rng: &mut impl Crng,
+        mut client: NwcClient,
+    ) -> anyhow::Result<&NwcClient> {
+        let fields = client.encrypt(rng, self.persister.vfs_master_key());
+        let db_client = self.persister.persist_nwc_client(fields).await?;
+        client.set_db_timestamps(&db_client);
+        let client_nostr_pk = *client.keys.client_nostr_pk();
+        let entry = self.clients.entry(client_nostr_pk).insert_entry(client);
+        Ok(entry.into_mut())
+    }
+
+    /// Cache an updated `client`, then persist it to the backend.
+    ///
+    /// Like revocable clients, the cache holds the user's intent even if the
+    /// persist fails or is cancelled, e.g. after the backend commits but its
+    /// response is lost, so restrictions always take effect. The backend
+    /// catches up on the next successful persist; until then, a restart
+    /// reverts to its state.
+    pub(crate) async fn update(
+        &mut self,
+        rng: &mut impl Crng,
+        client: NwcClient,
+    ) -> anyhow::Result<&NwcClient> {
+        let fields = client.encrypt(rng, self.persister.vfs_master_key());
+        let client_nostr_pk = *client.keys.client_nostr_pk();
+        let entry = self.clients.entry(client_nostr_pk).insert_entry(client);
+        let client = entry.into_mut();
+        let db_client = self.persister.persist_nwc_client(fields).await?;
+        client.set_db_timestamps(&db_client);
+        Ok(client)
+    }
+
+    /// Remove a client from the cache, then delete it from the backend. Like
+    /// [`Self::update`], the removal takes effect even if the delete fails.
+    pub(crate) async fn remove(
+        &mut self,
+        client_nostr_pk: &NostrPk,
+    ) -> anyhow::Result<()> {
+        self.clients.remove(client_nostr_pk);
+        self.persister.delete_nwc_client(*client_nostr_pk).await
+    }
+}
+
 /// NWC (Nostr Wallet Connect) client connection.
 ///
 /// Represents a connection between an external NWC client app and this wallet.
 /// The wallet acts as the "wallet service" in NIP-47 terminology.
+#[derive(Clone)]
 pub(crate) struct NwcClient {
     keys: NwcKeys,
     /// Sensitive data that gets encrypted when stored in the DB.
@@ -387,6 +550,12 @@ impl NwcClient {
         }
     }
 
+    /// Adopt the timestamps the backend set when persisting this client.
+    fn set_db_timestamps(&mut self, db_client: &DbNwcClient) {
+        self.created_at = db_client.created_at;
+        self.updated_at = db_client.updated_at;
+    }
+
     /// Re-sign the `13194` info event if it no longer matches what we would
     /// sign today, e.g. because its format changed. Returns whether it changed,
     /// so callers can skip a needless persist.
@@ -394,9 +563,9 @@ impl NwcClient {
         &mut self,
         rng: &mut impl Crng,
         now: TimestampMs,
-    ) -> anyhow::Result<bool> {
+    ) -> bool {
         if !self.info_event_is_stale() {
-            return Ok(false);
+            return false;
         }
 
         self.info_event = Self::build_info_event_json(
@@ -406,7 +575,7 @@ impl NwcClient {
             now,
         );
 
-        Ok(true)
+        true
     }
 
     /// Whether the stored info event is undecodable, isn't validly signed by
@@ -474,6 +643,60 @@ impl NwcClient {
             Self::check_label(&label)?;
             self.data.label = label;
         }
+        Ok(())
+    }
+
+    /// Verify a signed NWC request from this client, rejecting requests not
+    /// addressed to its wallet service key.
+    ///
+    /// Doesn't deduplicate requests for idempotency; the `server::nwc` module
+    /// docs explain why that's safe.
+    pub(crate) fn verify_request_event(
+        &self,
+        event: &nostr::Event,
+        now: TimestampMs,
+    ) -> anyhow::Result<()> {
+        // Only accept NWC requests
+        ensure!(
+            event.kind == nostr::Kind::WalletConnectRequest,
+            "Expected NWC request (kind 23194)"
+        );
+
+        // Prevent replays of old requests
+        let created_at = convert::try_from_nostr_ts(event.created_at)?;
+        ensure!(
+            now.has_within(created_at, constants::NWC_REQUEST_MAX_CLOCK_SKEW),
+            "NWC request is too old or too far in the future",
+        );
+
+        // Reject expired requests
+        if let Some(expiration) = event.tags.expiration() {
+            let expiration = convert::try_from_nostr_ts(*expiration)?;
+            ensure!(expiration >= now, "NWC request has expired");
+        }
+
+        // NWC requests must have a target wallet pk
+        let wallet_nostr_pk = event
+            .tags
+            .public_keys()
+            .next()
+            .context("Missing wallet pk")?;
+
+        // Verify event integrity (id + client signature)
+        ensure!(
+            event.pubkey.as_bytes() == self.keys.client_nostr_pk().as_array(),
+            "NWC request isn't from this client"
+        );
+        event
+            .verify_with_ctx(&SECP256K1)
+            .context("Invalid NWC event id or signature")?;
+
+        // Check the request is addressed to the client's wallet key
+        ensure!(
+            &self.keys.wallet_keys.public_key == wallet_nostr_pk,
+            "NWC request isn't addressed to the client's wallet pk"
+        );
+
         Ok(())
     }
 
@@ -643,58 +866,6 @@ pub(crate) fn required_permissions(
     }
 }
 
-/// Verify a signed NWC request and derive its client's keys, rejecting
-/// requests not addressed to the client's derived wallet service key.
-///
-/// Doesn't deduplicate requests for idempotency; the `server::nwc` module
-/// docs explain why that's safe.
-pub(crate) fn verify_request_event(
-    event: &nostr::Event,
-    now: TimestampMs,
-    nwc_master_key: &NwcMasterKey,
-) -> anyhow::Result<NwcKeys> {
-    // Only accept NWC requests
-    ensure!(
-        event.kind == nostr::Kind::WalletConnectRequest,
-        "Expected NWC request (kind 23194)"
-    );
-
-    // Prevent replays of old requests
-    let created_at = convert::try_from_nostr_ts(event.created_at)?;
-    ensure!(
-        now.has_within(created_at, constants::NWC_REQUEST_MAX_CLOCK_SKEW),
-        "NWC request is too old or too far in the future",
-    );
-
-    // Reject expired requests
-    if let Some(expiration) = event.tags.expiration() {
-        let expiration = convert::try_from_nostr_ts(*expiration)?;
-        ensure!(expiration >= now, "NWC request has expired");
-    }
-
-    // NWC requests must have a target wallet pk
-    let wallet_nostr_pk = event
-        .tags
-        .public_keys()
-        .next()
-        .context("Missing wallet pk")?;
-
-    // Verify event integrity (id + client signature)
-    event
-        .verify_with_ctx(&SECP256K1)
-        .context("Invalid NWC event id or signature")?;
-
-    // Check the request is addressed to the client's wallet key
-    let client_nostr_pk = NostrPk::from_array(event.pubkey.to_bytes());
-    let keys = nwc_master_key.derive_keys(client_nostr_pk);
-    ensure!(
-        &keys.wallet_keys.public_key == wallet_nostr_pk,
-        "NWC request isn't addressed to the client's wallet pk"
-    );
-
-    Ok(keys)
-}
-
 #[derive(Copy, Clone)]
 struct FixedTimestampMsSupplier(pub TimestampMs);
 
@@ -827,20 +998,8 @@ mod test {
         let request =
             sign(builder.clone().tag(nostr::Tag::public_key(wallet_pk)));
 
-        let do_verify = |event, now| {
-            verify_request_event(event, now, &nwc_master_key).map(|_| ())
-        };
-
-        let verified_keys =
-            verify_request_event(&request, now, &nwc_master_key).unwrap();
-        assert_eq!(
-            verified_keys.client_nostr_pk(),
-            client.keys.client_nostr_pk()
-        );
-        assert_eq!(
-            verified_keys.wallet_nostr_pk(),
-            client.keys.wallet_nostr_pk()
-        );
+        let do_verify = |event, now| client.verify_request_event(event, now);
+        do_verify(&request, now).unwrap();
 
         // Each field is bound to the signature, including the timestamp.
         let mut tampered = request.clone();
@@ -913,9 +1072,8 @@ mod test {
         let now = 1_000_000;
         let skew = constants::NWC_REQUEST_MAX_CLOCK_SKEW.as_secs();
 
-        let do_verify = |event: &nostr::Event, now| {
-            verify_request_event(event, now, &nwc_master_key).map(|_| ())
-        };
+        let do_verify =
+            |event: &nostr::Event, now| client.verify_request_event(event, now);
 
         for (created_at, accepted) in [
             (0, false),
@@ -1191,7 +1349,7 @@ mod test {
         );
 
         // A fresh client has an info event, no refresh required.
-        assert!(!client.refresh_info_event(&mut rng, now).unwrap());
+        assert!(!client.refresh_info_event(&mut rng, now));
 
         let event: nostr::Event =
             serde_json::from_slice(&client.info_event).unwrap();
@@ -1205,7 +1363,7 @@ mod test {
         assert_eq!(encryption.content(), Some("nip44_v2"));
 
         // Refreshing again is a no-op...
-        assert!(!client.refresh_info_event(&mut rng, now).unwrap());
+        assert!(!client.refresh_info_event(&mut rng, now));
 
         // ...until the stored event advertises something else.
         let keys = client.keys.wallet_keys.clone();
@@ -1216,11 +1374,11 @@ mod test {
         .sign_with_ctx(&SECP256K1, &mut rng, &Instant::now(), &keys)
         .unwrap();
         client.info_event = serde_json::to_vec(&stale).unwrap();
-        assert!(client.refresh_info_event(&mut rng, now).unwrap());
+        assert!(client.refresh_info_event(&mut rng, now));
 
         // Undecodable stored events are also stale.
         client.info_event = b"garbage".to_vec();
-        assert!(client.refresh_info_event(&mut rng, now).unwrap());
+        assert!(client.refresh_info_event(&mut rng, now));
 
         // As are current events signed by another key or with a bad signature.
         let fresh =
@@ -1230,12 +1388,12 @@ mod test {
             .sign_with_ctx(&SECP256K1, &mut rng, &Instant::now(), &stranger)
             .unwrap();
         client.info_event = serde_json::to_vec(&foreign).unwrap();
-        assert!(client.refresh_info_event(&mut rng, now).unwrap());
+        assert!(client.refresh_info_event(&mut rng, now));
 
         let mut forged = fresh;
         forged.sig = foreign.sig;
         client.info_event = serde_json::to_vec(&forged).unwrap();
-        assert!(client.refresh_info_event(&mut rng, now).unwrap());
+        assert!(client.refresh_info_event(&mut rng, now));
     }
 
     /// A client's info event advertises just its granted methods, and the

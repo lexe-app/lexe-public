@@ -101,7 +101,7 @@ use crate::{
     context::{MegaContext, UserContext},
     event_handler::{self, NodeEventHandler},
     gdrive_setup::{self, GoogleVfsInitError},
-    nwc::NwcMasterKey,
+    nwc::{NwcClients, NwcMasterKey},
     p2p,
     peer_manager::NodePeerManager,
     persister::{self, NodePersister},
@@ -359,7 +359,6 @@ impl UserNode {
             backend_api.clone(),
             authenticator.clone(),
             vfs_master_key.clone(),
-            nwc_master_key,
             channel_monitor_persister_tx.clone(),
             backup_txs,
             eph_tasks_tx.clone(),
@@ -401,6 +400,7 @@ impl UserNode {
             try_pending_payments,
             try_maybe_settings,
             try_maybe_revocable_clients,
+            try_nwc_clients,
             try_client_budgets,
             try_maybe_node_state,
             try_channel_monitor_bytes,
@@ -412,6 +412,7 @@ impl UserNode {
             pending_payments_fut,
             persister.read_json::<UserSettings>(UserSettings::VFS_FILE_ID),
             persister.read_json::<RevocableClients>(RevocableClients::VFS_FILE_ID),
+            NwcClients::load(persister.clone(), nwc_master_key),
             ClientBudgets::read(persister.as_ref()),
             persister.read_json::<NodeState>(NodeState::VFS_FILE_ID),
             lexe_ln::persister::read_channel_monitor_bytes(&persister),
@@ -474,6 +475,8 @@ impl UserNode {
             .context("Could not read revocable clients")?
             .unwrap_or_default()
             .apply(|rcs| Arc::new(RevocableClientsHandle(RwLock::new(rcs))));
+        let nwc_clients =
+            try_nwc_clients.context("Could not read NWC clients")?;
         let mut client_budgets =
             try_client_budgets.context("Could not read client budgets")?;
         let fiat_currency = settings.read().await.fiat_currency();
@@ -871,6 +874,7 @@ impl UserNode {
             eph_ca_cert_der: eph_ca_cert_der.clone(),
             rev_ca_cert: rev_ca_cert.clone(),
             revocable_clients: revocable_clients.clone(),
+            nwc_clients,
             continuation_mac_key: root_seed.derive_continuation_mac_key(),
             intercept_scids,
             gdrive_status: Arc::new(tokio::sync::Mutex::new(gdrive_status)),
