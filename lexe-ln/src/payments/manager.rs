@@ -765,6 +765,28 @@ where
         self.finalized_bus.subscribe()
     }
 
+    /// Wait until a payment finalizes or the `deadline` passes, then return
+    /// its latest state, which is still pending if the deadline passed first.
+    pub async fn wait_for_finalized(
+        &self,
+        id: &PaymentId,
+        deadline: Instant,
+    ) -> anyhow::Result<PaymentWithMetadata> {
+        // Subscribe before reading, so we can't miss the event.
+        let mut finalized_rx = self.subscribe_finalized();
+        let pwm = self.get_payment(id).await?.context("Payment not found")?;
+        if pwm.payment.status().is_finalized() {
+            return Ok(pwm);
+        }
+
+        // A lagging receiver may miss the event and wait out the deadline, but
+        // the read below still returns the latest state.
+        let finalized = finalized_rx.recv_filtered(|event| event.id == *id);
+        let _ = tokio::time::timeout_at(deadline, finalized).await;
+
+        self.get_payment(id).await?.context("Payment not found")
+    }
+
     /// Given a locked [`PaymentsData`], get either a reference to an in-memory
     /// payment or an owned payment fetched from the DB, if it exists.
     async fn get_cow_payment<'param>(
