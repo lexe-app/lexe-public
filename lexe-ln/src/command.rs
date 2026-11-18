@@ -2,6 +2,7 @@ use std::{
     borrow::Cow,
     collections::HashMap,
     convert::Infallible,
+    fmt,
     num::NonZeroU64,
     pin::Pin,
     sync::{Arc, RwLock},
@@ -1935,20 +1936,31 @@ where
     let routing_context =
         RoutingContext::from_payment_params(channel_manager, payment_params);
 
-    // `max_sendable` assumes the default User->LSP->X first-hop fee, but the
-    // User->LSP case doesn't pay first-hop fees.
-    let bypass_max_sendable = matches!(
+    // `max_sendable` assumes User->LSP->X fees, but paying the LSP directly
+    // costs no fees, so only our HTLC limits bound the amount.
+    let pays_lsp = matches!(
         caller,
         PayInvoiceCaller::UserNode { lsp_node_pk, .. }
             if invoice.payee_node_pk() == *lsp_node_pk
     );
+    let max_sendable = if pays_lsp {
+        channels
+            .iter()
+            .filter(|channel| channel.is_usable)
+            .map(|channel| {
+                Amount::from_msat(channel.next_outbound_htlc_limit_msat)
+            })
+            .sum()
+    } else {
+        lightning_balance.max_sendable
+    };
     validate::outbound_lightning_amount(
         router,
         &routing_context,
         intended_amount,
         first_hop_fee_policy,
-        &lightning_balance,
-        bypass_max_sendable,
+        lightning_balance.usable,
+        max_sendable,
     )
     .await?;
 
@@ -2124,14 +2136,13 @@ where
     let first_hop_fee_policy = FirstHopFeePolicy::ZERO;
 
     // Check that the amount is OK wrt `max_sendable`.
-    let bypass_max_sendable = false;
     validate::outbound_lightning_amount(
         router,
         &routing_context,
         amount,
         first_hop_fee_policy,
-        &lightning_balance,
-        bypass_max_sendable,
+        lightning_balance.usable,
+        lightning_balance.max_sendable,
     )
     .await?;
 
@@ -2262,10 +2273,86 @@ where
     Ok(CreatePayerProofResponse { proof })
 }
 
+/// The Lightning balance can't cover a payment.
+#[derive(Debug)]
+pub enum InsufficientBalance {
+    NoChannels,
+    NoUsableChannels,
+    NoUsableBalance,
+    InChannelReserve {
+        amount: Amount,
+    },
+    AboveMaxSendable {
+        amount: Amount,
+        max_sendable: Amount,
+        /// The most we could route to this recipient, if we found a route.
+        max_flow: Option<Amount>,
+    },
+}
+
+impl fmt::Display for InsufficientBalance {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            // Noob error: Take the opportunity to teach the user about LN
+            // channels.
+            Self::NoChannels => write!(
+                f,
+                "You don't have any Lightning channels, which are required \
+                 to send funds. Consider opening a new channel using on-chain \
+                 funds, or receiving funds to your wallet via Lightning."
+            ),
+            // Maybe their channel is being closed or something.
+            Self::NoUsableChannels => write!(
+                f,
+                "You don't have any usable Lightning channels. Consider \
+                 opening a new channel using on-chain funds, or receiving \
+                 funds to your wallet directly via Lightning."
+            ),
+            Self::NoUsableBalance => write!(
+                f,
+                "Insufficient balance: You have no usable Lightning balance. \
+                 Add to your Lightning balance in order to send payments.",
+            ),
+            Self::InChannelReserve { amount } => write!(
+                f,
+                "Insufficient balance: Tried to pay {amount} sats, but all of \
+                 your Lightning balance is tied up in the channel reserve. \
+                 Consider adding to your Lightning balance in order to send \
+                 this amount.",
+            ),
+            Self::AboveMaxSendable {
+                amount,
+                max_sendable,
+                max_flow,
+            } => {
+                write!(
+                    f,
+                    "Insufficient balance: Tried to pay {amount} sats, but \
+                     the maximum amount you can send is {max_sendable} sats, \
+                     after accounting for the channel reserve. ",
+                )?;
+                if let Some(max_flow) = max_flow {
+                    write!(
+                        f,
+                        "The maximum amount that you can route to this \
+                         recipient is {max_flow} sats. ",
+                    )?;
+                }
+                write!(
+                    f,
+                    "Consider adding to your Lightning balance or sending a \
+                     smaller amount.",
+                )
+            }
+        }
+    }
+}
+
+impl std::error::Error for InsufficientBalance {}
+
 /// Payments validation helpers.
 mod validate {
     use lexe_api::types::partners::RevshareSchedule;
-    use lexe_common::ln::balance::LightningBalance;
 
     use super::*;
 
@@ -2275,22 +2362,10 @@ mod validate {
         num_usable_channels: usize,
     ) -> anyhow::Result<()> {
         if num_channels == 0 {
-            // Noob error: Take the opportunity to teach the user about LN
-            // channels.
-            return Err(anyhow!(
-                "You don't have any Lightning channels, which are required \
-                 to send funds. Consider opening a new channel using on-chain \
-                 funds, or receiving funds to your wallet via Lightning."
-            ));
+            return Err(InsufficientBalance::NoChannels.into());
         }
         if num_usable_channels == 0 {
-            // The user has at least one channel, but none of them are usable.
-            // Maybe their channel is being closed or something.
-            return Err(anyhow!(
-                "You don't have any usable Lightning channels. Consider \
-                 opening a new channel using on-chain funds, or receiving \
-                 funds to your wallet directly via Lightning."
-            ));
+            return Err(InsufficientBalance::NoUsableChannels.into());
         }
         Ok(())
     }
@@ -2308,22 +2383,14 @@ mod validate {
         routing_context: &RoutingContext,
         amount: Amount,
         first_hop_fee_policy: FirstHopFeePolicy,
-        lightning_balance: &LightningBalance,
-        // Set `true` to skip checking `amount` against `max_sendable`, which
-        // sometimes underestimates the true maximum.
-        bypass_max_sendable: bool,
+        usable_lightning_balance: Amount,
+        max_sendable: Amount,
     ) -> anyhow::Result<()> {
-        let max_sendable = lightning_balance.max_sendable;
-        let usable_lightning_balance = lightning_balance.usable;
-
         // If the user has no usable Lightning balance, they can't send
         // anything. Not sure how the user can even get here tbh.
         if usable_lightning_balance == Amount::ZERO {
             warn!("User has usable channels but zero usable balance?");
-            return Err(anyhow!(
-                "Insufficient balance: You have no usable Lightning balance. \
-                 Add to your Lightning balance in order to send payments.",
-            ));
+            return Err(InsufficientBalance::NoUsableBalance.into());
         }
 
         // If they have a balance but not enough to exceed the channel reserve,
@@ -2331,15 +2398,10 @@ mod validate {
         if usable_lightning_balance > Amount::ZERO
             && max_sendable == Amount::ZERO
         {
-            return Err(anyhow!(
-                "Insufficient balance: Tried to pay {amount} sats, but all of \
-                 your Lightning balance is tied up in the channel reserve. \
-                 Consider adding to your Lightning balance in order to send \
-                 this amount.",
-            ));
+            return Err(InsufficientBalance::InChannelReserve { amount }.into());
         }
 
-        if bypass_max_sendable || amount <= max_sendable {
+        if amount <= max_sendable {
             return Ok(());
         }
 
@@ -2350,26 +2412,22 @@ mod validate {
         // TODO(max): We should also calculate the max flow from the *LSP*, so
         // we can tell whether (1) `max_flow` is limited by the user's balance
         // or (2) there simply isn't enough liquidity from LSP to recipient.
-        let max_flow_result = route::compute_max_flow_to_recipient(
+        let max_flow = route::compute_max_flow_to_recipient(
             router,
             routing_context,
             amount,
             first_hop_fee_policy,
         )
-        .await;
+        .await
+        .inspect_err(|e| warn!("Couldn't compute max flow: {e:#}"))
+        .ok();
 
-        match max_flow_result {
-            Ok(max_flow) => Err(anyhow!(
-                "Insufficient balance: Tried to pay {amount} sats, but the \
-                 maximum amount you can send is {max_sendable} sats, after 
-                 accounting for the channel reserve. The maximum amount that \
-                 you can route to this recipient is {max_flow} sats. Consider \
-                 adding to your Lightning balance or sending a smaller amount.",
-            )),
-            Err(e) => Err(anyhow!(
-                "Couldn't route to this recipient with any amount: {e:#}"
-            )),
+        Err(InsufficientBalance::AboveMaxSendable {
+            amount,
+            max_sendable,
+            max_flow,
         }
+        .into())
     }
 
     /// A [`Route`] that we validated and are ready to pay.
