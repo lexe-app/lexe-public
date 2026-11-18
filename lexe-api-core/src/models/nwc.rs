@@ -419,6 +419,78 @@ pub mod nip47 {
         }
     }
 
+    /// NWC notification type, e.g. `"payment_received"` ([NWC-02]).
+    ///
+    /// [NWC-02]: https://github.com/nostr-wallet-connect/nwc/blob/main/02.md
+    #[derive(Clone, Debug, Eq, PartialEq, Ord, PartialOrd)]
+    #[derive(SerializeDisplay, DeserializeFromStr)]
+    #[cfg_attr(any(test, feature = "test-utils"), derive(Arbitrary))]
+    pub enum NwcNotificationType {
+        PaymentReceived,
+        PaymentSent,
+        /// Unknown variant, so we can properly handle requests for unsupported
+        /// or unrecognized NWC notification types.
+        Unknown(
+            #[cfg_attr(
+                any(test, feature = "test-utils"),
+                proptest(
+                    strategy = "arbitrary::any_string().prop_map(Box::from)"
+                )
+            )]
+            Box<str>,
+        ),
+    }
+
+    impl NwcNotificationType {
+        /// All non-unknown variants.
+        pub const KNOWN_VARIANTS: &'static [Self] = const {
+            // Trigger a compilation failure if a new variant is added.
+            // If you added a new variant, add it to the array below.
+            match Self::PaymentReceived {
+                Self::PaymentReceived
+                | Self::PaymentSent
+                | Self::Unknown(_) => (),
+            }
+
+            &[Self::PaymentReceived, Self::PaymentSent]
+        };
+
+        pub fn as_str(&self) -> &str {
+            match self {
+                Self::PaymentReceived => "payment_received",
+                Self::PaymentSent => "payment_sent",
+                Self::Unknown(notification_type) => notification_type,
+            }
+        }
+
+        /// The NWC extension spec defining this notification type, if any,
+        /// e.g. `"02"` for NWC-02.
+        pub fn extension(&self) -> Option<&'static str> {
+            match self {
+                Self::PaymentReceived | Self::PaymentSent => Some("02"),
+                Self::Unknown(_) => None,
+            }
+        }
+    }
+
+    impl FromStr for NwcNotificationType {
+        type Err = Infallible;
+        fn from_str(s: &str) -> Result<Self, Self::Err> {
+            let notification_type = match s {
+                "payment_received" => Self::PaymentReceived,
+                "payment_sent" => Self::PaymentSent,
+                _ => Self::Unknown(Box::from(s)),
+            };
+            Ok(notification_type)
+        }
+    }
+
+    impl fmt::Display for NwcNotificationType {
+        fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+            f.write_str(self.as_str())
+        }
+    }
+
     /// Decrypted NWC request payload. `params` are unparsed.
     #[derive(Deserialize)]
     pub struct NwcRequestPayload<'a> {
@@ -1044,6 +1116,18 @@ mod test {
         );
         roundtrip::fromstr_display_roundtrip_proptest::<NwcMethod>();
         roundtrip::json_string_roundtrip_proptest::<NwcMethod>();
+    }
+
+    #[test]
+    fn nwc_notification_type_roundtrips() {
+        use nip47::NwcNotificationType;
+        let expected_ser = r#"["payment_received","payment_sent"]"#;
+        roundtrip::json_unit_enum_backwards_compat_with_unknown(
+            NwcNotificationType::KNOWN_VARIANTS,
+            expected_ser,
+        );
+        roundtrip::fromstr_display_roundtrip_proptest::<NwcNotificationType>();
+        roundtrip::json_string_roundtrip_proptest::<NwcNotificationType>();
     }
 
     #[test]
