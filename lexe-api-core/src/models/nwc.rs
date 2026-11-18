@@ -386,12 +386,12 @@ pub mod nip47 {
             }
         }
 
-        /// The NWC extension spec defining this method, if any, e.g. `"05"`
-        /// for NWC-05.
-        pub fn extension(&self) -> Option<&'static str> {
+        /// The NWC extension spec defining this method, if any.
+        pub fn extension(&self) -> Option<NwcExtension> {
             match self {
-                Self::PayKeysend => Some("04"),
-                Self::ListTransactions => Some("05"),
+                Self::PayKeysend => Some(NwcExtension::Keysend),
+                Self::ListTransactions =>
+                    Some(NwcExtension::TransactionHistory),
                 Self::GetInfo
                 | Self::MakeInvoice
                 | Self::LookupInvoice
@@ -424,6 +424,60 @@ pub mod nip47 {
     }
 
     impl fmt::Display for NwcMethod {
+        fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+            f.write_str(self.as_str())
+        }
+    }
+
+    /// A known [NWC extension spec], advertised by its number, e.g. `"05"`
+    /// for NWC-05. Ordered by number.
+    ///
+    /// [NWC extension spec]: https://github.com/nostr-wallet-connect/nwc
+    #[derive(Copy, Clone, Debug, Eq, PartialEq, Ord, PartialOrd)]
+    pub enum NwcExtension {
+        /// NWC-02: notifications.
+        Notifications,
+        /// NWC-03: hold invoices. Unsupported.
+        HoldInvoices,
+        /// NWC-04: keysend payments. Unsupported.
+        Keysend,
+        /// NWC-05: transaction history, i.e. `list_transactions`.
+        TransactionHistory,
+        /// NWC-06: payment `metadata` conventions.
+        Metadata,
+        /// NWC-07: deep links. Unsupported.
+        DeepLinks,
+        /// NWC-08: client-initiated connection creation. Unsupported.
+        ClientInitiatedConnections,
+        /// NWC-09: payment lookup, i.e. `lookup_payment`. Unsupported.
+        PaymentLookup,
+        /// NWC-12: BOLT 12 offers. Unsupported.
+        Bolt12Offers,
+        /// NWC-13: connection budgets, i.e. `get_budget`. Unsupported.
+        ConnectionBudgets,
+        /// NWC-321: BIP-321 Lightning payments. Unsupported.
+        Bip321Payments,
+    }
+
+    impl NwcExtension {
+        pub fn as_str(&self) -> &'static str {
+            match self {
+                Self::Notifications => "02",
+                Self::HoldInvoices => "03",
+                Self::Keysend => "04",
+                Self::TransactionHistory => "05",
+                Self::Metadata => "06",
+                Self::DeepLinks => "07",
+                Self::ClientInitiatedConnections => "08",
+                Self::PaymentLookup => "09",
+                Self::Bolt12Offers => "12",
+                Self::ConnectionBudgets => "13",
+                Self::Bip321Payments => "321",
+            }
+        }
+    }
+
+    impl fmt::Display for NwcExtension {
         fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
             f.write_str(self.as_str())
         }
@@ -473,11 +527,11 @@ pub mod nip47 {
             }
         }
 
-        /// The NWC extension spec defining this notification type, if any,
-        /// e.g. `"02"` for NWC-02.
-        pub fn extension(&self) -> Option<&'static str> {
+        /// The NWC extension spec defining this notification type, if any.
+        pub fn extension(&self) -> Option<NwcExtension> {
             match self {
-                Self::PaymentReceived | Self::PaymentSent => Some("02"),
+                Self::PaymentReceived | Self::PaymentSent =>
+                    Some(NwcExtension::Notifications),
                 Self::Unknown(_) => None,
             }
         }
@@ -1138,6 +1192,28 @@ mod test {
         );
         roundtrip::fromstr_display_roundtrip_proptest::<NwcMethod>();
         roundtrip::json_string_roundtrip_proptest::<NwcMethod>();
+    }
+
+    /// `NwcExtension`s sort by number, so advertised lists are sorted too.
+    #[test]
+    fn nwc_extension_order() {
+        use nip47::NwcExtension::*;
+        let extensions = [
+            Notifications,
+            HoldInvoices,
+            Keysend,
+            TransactionHistory,
+            Metadata,
+            DeepLinks,
+            ClientInitiatedConnections,
+            PaymentLookup,
+            Bolt12Offers,
+            ConnectionBudgets,
+            Bip321Payments,
+        ];
+        assert!(extensions.is_sorted());
+        let numbers = extensions.map(|e| e.as_str().parse::<u16>().unwrap());
+        assert!(numbers.is_sorted());
     }
 
     #[test]

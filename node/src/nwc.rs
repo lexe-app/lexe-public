@@ -14,7 +14,7 @@ use lexe_api::{
         DbNwcClient, DbNwcClientFields, NostrPk, NwcClientInfo,
         UpdateNwcClientRequest,
         nip47::{
-            NwcMethod, NwcNotificationType, NwcTransaction,
+            NwcExtension, NwcMethod, NwcNotificationType, NwcTransaction,
             NwcTransactionState, NwcTransactionType,
         },
     },
@@ -708,10 +708,14 @@ impl NwcClient {
             nostr::TagKind::custom("encryption"),
             ["nip44_v2"],
         );
-        let extensions = extensions(methods, notification_types);
+        let extensions = extensions(methods, notification_types)
+            .iter()
+            .map(NwcExtension::as_str)
+            .collect::<Vec<_>>()
+            .join(" ");
         let extensions = nostr::Tag::custom(
             nostr::TagKind::custom("extensions"),
-            [Vec::from_iter(extensions).join(" ")],
+            [extensions],
         );
         let builder =
             nostr::EventBuilder::new(nostr::Kind::WalletConnectInfo, content)
@@ -957,12 +961,12 @@ impl NwcClient {
 }
 
 /// The NWC extension specs a client granted `methods` and
-/// `notification_types` can use: those defining any of them, e.g. `"05"`, and
-/// NWC-06 `metadata`, which we always keep.
+/// `notification_types` can use: those defining any of them, and
+/// [`NwcExtension::Metadata`], since we always keep payment metadata.
 pub(crate) fn extensions(
     methods: &BTreeSet<NwcMethod>,
     notification_types: &BTreeSet<NwcNotificationType>,
-) -> BTreeSet<&'static str> {
+) -> BTreeSet<NwcExtension> {
     let method_extensions = methods.iter().filter_map(NwcMethod::extension);
     let notification_extensions = notification_types
         .iter()
@@ -970,7 +974,7 @@ pub(crate) fn extensions(
     let mut extensions = method_extensions
         .chain(notification_extensions)
         .collect::<BTreeSet<_>>();
-    extensions.insert("06");
+    extensions.insert(NwcExtension::Metadata);
     extensions
 }
 

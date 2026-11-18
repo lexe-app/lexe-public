@@ -34,10 +34,10 @@ use lexe_api::{
             nip47::{
                 GetBalanceResponse, GetInfoResponse, ListTransactionsRequest,
                 ListTransactionsResponse, LookupInvoiceRequest,
-                MakeInvoiceRequest, NwcError, NwcErrorCode, NwcMethod,
-                NwcRequestPayload, NwcResponsePayload, NwcTransaction,
-                NwcTransactionState, NwcTransactionType, PayInvoiceRequest,
-                PayInvoiceResponse,
+                MakeInvoiceRequest, NwcError, NwcErrorCode, NwcExtension,
+                NwcMethod, NwcRequestPayload, NwcResponsePayload,
+                NwcTransaction, NwcTransactionState, NwcTransactionType,
+                PayInvoiceRequest, PayInvoiceResponse,
             },
         },
     },
@@ -306,8 +306,8 @@ async fn get_info(
             client.methods(),
             client.notification_types(),
         )
-        .into_iter()
-        .map(str::to_owned)
+        .iter()
+        .map(NwcExtension::to_string)
         .collect(),
         notifications: client.notification_types().iter().cloned().collect(),
     })
