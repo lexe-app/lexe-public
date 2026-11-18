@@ -952,16 +952,13 @@ pub mod nip47 {
         }
     }
 
-    /// NWC response payload (to be encrypted).
+    /// NWC response payload (to be encrypted). NIP-47 requires the absent
+    /// `result` or `error` to be null, so they're never omitted.
     #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
     #[cfg_attr(any(test, feature = "test-utils"), derive(Arbitrary))]
     pub struct NwcResponsePayload<T> {
         pub result_type: NwcMethod,
-
-        #[serde(skip_serializing_if = "Option::is_none")]
         pub result: Option<T>,
-
-        #[serde(skip_serializing_if = "Option::is_none")]
         pub error: Option<NwcError>,
     }
 
@@ -1131,7 +1128,31 @@ mod test {
             fees_paid_msat: 123,
         };
         let expected = json!({ "preimage": "13".repeat(32), "fees_paid": 123 });
-        assert_eq!(serde_json::to_value(result).unwrap(), expected);
+        assert_eq!(serde_json::to_value(&result).unwrap(), expected);
+
+        // `error` is null on success, and `result` is null on error.
+        let resp = NwcResponsePayload {
+            result_type: NwcMethod::PayInvoice,
+            result: Some(result),
+            error: None,
+        };
+        let expected = json!({
+            "result_type": "pay_invoice",
+            "result": { "preimage": "13".repeat(32), "fees_paid": 123 },
+            "error": null,
+        });
+        assert_eq!(serde_json::to_value(resp).unwrap(), expected);
+        let resp = NwcResponsePayload::<PayInvoiceResponse> {
+            result_type: NwcMethod::PayInvoice,
+            result: None,
+            error: Some(NwcError::payment_failed("No route")),
+        };
+        let expected = json!({
+            "result_type": "pay_invoice",
+            "result": null,
+            "error": { "code": "PAYMENT_FAILED", "message": "No route" },
+        });
+        assert_eq!(serde_json::to_value(resp).unwrap(), expected);
 
         // The spec's `lookup_invoice` params: either field.
         let params = json!({ "payment_hash": "69".repeat(32) });
