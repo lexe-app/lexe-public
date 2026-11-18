@@ -331,13 +331,13 @@ async fn get_balance(
         );
     let max_sendable = lightning_balance.max_sendable;
 
-    let spendable_budget = state
+    let budget = state
         .payments_manager
-        .spendable_budget(&client.client_pk())
+        .bitcoin_budget_info(&client.client_pk())
         .await
         .map_err(NwcError::internal)?;
-    let balance = spendable_budget
-        .map_or(max_sendable, |budget| max_sendable.min(budget));
+    let balance = budget
+        .map_or(max_sendable, |budget| max_sendable.min(budget.spendable));
 
     Ok(GetBalanceResponse {
         balance_msat: balance.msat(),

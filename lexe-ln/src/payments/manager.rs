@@ -10,7 +10,7 @@ use anyhow::{Context, anyhow, bail, ensure};
 use either::Either;
 use lexe_api::{
     budget::{
-        Budget, BudgetAmount, BudgetExceeded, BudgetPaymentStatus,
+        BitcoinBudgetInfo, Budget, BudgetExceeded, BudgetPaymentStatus,
         BudgetPolicy, ClientBudgets, ClientPk, GetClientBudgetPolicy,
         PersistedBudget,
         models::{
@@ -947,30 +947,26 @@ where
         Ok(budget.info(TimestampMs::now()))
     }
 
-    /// How much a client can still spend, as of now, pricing a fiat budget at
-    /// the current rate. [`None`] if the client has no budget or no spending
-    /// limit.
-    pub async fn spendable_budget(
+    /// A client's budget as of now, priced in bitcoin at the current rate.
+    /// [`None`] if the client has no budget or no spending limit.
+    pub async fn bitcoin_budget_info(
         &self,
         client_pk: &ClientPk,
-    ) -> anyhow::Result<Option<Amount>> {
+    ) -> anyhow::Result<Option<BitcoinBudgetInfo>> {
         let maybe_budget =
             self.data.lock().await.budgets.get(client_pk).cloned();
         let Some(budget) = maybe_budget else {
             return Ok(None);
         };
 
-        let spendable = match budget.spendable(TimestampMs::now()) {
-            None => return Ok(None),
-            Some(BudgetAmount::Bitcoin(spendable)) => spendable,
-            Some(BudgetAmount::Fiat(spendable)) => {
-                let fiat_rates =
-                    self.fetch_fiat_rate(budget.fiat_currency()).await?;
-                let btc_price = budget.btc_price(&fiat_rates)?;
-                Budget::fiat_to_btc(spendable, btc_price)?
-            }
+        let btc_price = if budget.has_fiat_limit() {
+            let fiat_rates =
+                self.fetch_fiat_rate(budget.fiat_currency()).await?;
+            Some(budget.btc_price(&fiat_rates)?)
+        } else {
+            None
         };
-        Ok(Some(spendable))
+        budget.bitcoin_info(TimestampMs::now(), btc_price)
     }
 
     /// Check that [`Self::reconfigure_budget`] would accept `update`, without

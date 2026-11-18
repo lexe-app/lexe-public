@@ -19,8 +19,8 @@ use std::{
 
 use anyhow::{Context, anyhow, ensure};
 use chrono::{
-    Datelike, FixedOffset, Months, NaiveDate, NaiveTime, TimeDelta, TimeZone,
-    Utc,
+    Datelike, FixedOffset, Months, NaiveDate, NaiveTime, SecondsFormat,
+    TimeDelta, TimeZone, Utc,
 };
 #[cfg(any(test, feature = "test-utils"))]
 use lexe_common::test_utils::arbitrary;
@@ -124,12 +124,36 @@ pub enum BudgetExceeded {
     Bitcoin {
         total: Amount,
         spendable: Amount,
+        next_reset: Option<TimestampMs>,
     },
     Fiat {
         total: Decimal,
         spendable: Decimal,
         currency: IsoCurrencyCode,
+        next_reset: Option<TimestampMs>,
     },
+}
+
+/// A snapshot of a [`Budget`] priced in bitcoin.
+#[derive(Copy, Clone, Debug, Eq, PartialEq)]
+pub struct BitcoinBudgetInfo {
+    /// The spending limit, including fees.
+    pub limit: Amount,
+    /// How much can still be spent, as of the snapshot.
+    pub spendable: Amount,
+    /// The limit's next reset, as of the snapshot. [`None`] if it never
+    /// resets.
+    pub next_reset: Option<NextBudgetReset>,
+}
+
+/// When a [`BudgetPolicy::Windowed`] limit next resets.
+#[derive(Copy, Clone, Debug, Eq, PartialEq)]
+pub struct NextBudgetReset {
+    pub at: TimestampMs,
+    /// The calendar unit in which the time between resets is measured.
+    pub unit: CalendarUnit,
+    /// The number of `unit`s between resets.
+    pub n: NonZeroU8,
 }
 
 /// The types of budgets that can be configured for a client.
@@ -357,6 +381,55 @@ impl Budget {
         })
     }
 
+    /// A snapshot of this budget as of `at`, priced in bitcoin. [`None`]
+    /// means no spending limit.
+    ///
+    /// `btc_price` is the Bitcoin price quoted in the budget's fiat currency,
+    /// required only if [`Self::has_fiat_limit`].
+    pub fn bitcoin_info(
+        &self,
+        at: TimestampMs,
+        btc_price: Option<Decimal>,
+    ) -> anyhow::Result<Option<BitcoinBudgetInfo>> {
+        let (Some(policy), Some(spendable)) = (self.policy, self.spendable(at))
+        else {
+            return Ok(None);
+        };
+        let to_btc = |amount| match amount {
+            BudgetAmount::Bitcoin(amount) => Ok(amount),
+            BudgetAmount::Fiat(fiat) => {
+                let btc_price =
+                    btc_price.context("Pricing a fiat budget needs a price")?;
+                Self::fiat_to_btc(fiat, btc_price)
+            }
+        };
+
+        let limit = match policy {
+            BudgetPolicy::Total { limit }
+            | BudgetPolicy::Windowed { limit, .. } => limit,
+        };
+        Ok(Some(BitcoinBudgetInfo {
+            limit: to_btc(limit)?,
+            spendable: to_btc(spendable)?,
+            next_reset: self.next_reset(at),
+        }))
+    }
+
+    /// The next reset after `at`. [`None`] if the limit never resets.
+    pub fn next_reset(&self, at: TimestampMs) -> Option<NextBudgetReset> {
+        let Some(BudgetPolicy::Windowed {
+            unit,
+            n,
+            reset_anchor,
+            ..
+        }) = self.policy
+        else {
+            return None;
+        };
+        let (_, end) = helpers::window_containing(at, unit, n, reset_anchor);
+        end.map(|at| NextBudgetReset { at, unit, n })
+    }
+
     /// The amount spendable as of `at`, in the policy's denomination.
     ///
     /// [`None`] if the budget has no policy, i.e. no spending limit.
@@ -411,6 +484,19 @@ impl Budget {
         self.fiat_currency
     }
 
+    /// Whether the limit is a [`BudgetAmount::Fiat`] amount.
+    pub fn has_fiat_limit(&self) -> bool {
+        let limit = match self.policy {
+            None => return false,
+            Some(BudgetPolicy::Total { limit }) => limit,
+            Some(BudgetPolicy::Windowed { limit, .. }) => limit,
+        };
+        match limit {
+            BudgetAmount::Bitcoin(_) => false,
+            BudgetAmount::Fiat(_) => true,
+        }
+    }
+
     /// The Bitcoin price quoted in this budget's fiat currency, e.g. `80000`
     /// for 80,000 EUR per BTC, looked up in `fiat_rates`.
     pub fn btc_price(&self, fiat_rates: &FiatRates) -> anyhow::Result<Decimal> {
@@ -452,9 +538,14 @@ impl Budget {
             return Ok(());
         };
 
+        let next_reset = self.next_reset(at).map(|reset| reset.at);
         let exceeded = match spendable {
-            BudgetAmount::Bitcoin(spendable) => (total > spendable)
-                .then_some(BudgetExceeded::Bitcoin { total, spendable }),
+            BudgetAmount::Bitcoin(spendable) =>
+                (total > spendable).then_some(BudgetExceeded::Bitcoin {
+                    total,
+                    spendable,
+                    next_reset,
+                }),
             BudgetAmount::Fiat(spendable) => {
                 let total = total.btc() * btc_price;
                 let currency = self.fiat_currency;
@@ -462,6 +553,7 @@ impl Budget {
                     total,
                     spendable,
                     currency,
+                    next_reset,
                 })
             }
         };
@@ -735,22 +827,41 @@ impl CalendarUnit {
 
 impl Display for BudgetExceeded {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::Bitcoin { total, spendable } => write!(
-                f,
-                "Payment amount with fees ({total} sats) exceeds \
-                 the remaining budget of {spendable} sats"
-            ),
+        let next_reset = match self {
+            Self::Bitcoin {
+                total,
+                spendable,
+                next_reset,
+            } => {
+                write!(
+                    f,
+                    "Payment amount with fees ({total} sats) exceeds \
+                     the remaining budget of {spendable} sats"
+                )?;
+                next_reset
+            }
             Self::Fiat {
                 total,
                 spendable,
                 currency,
-            } => write!(
-                f,
-                "Payment amount with fees ({total} {currency}) \
-                 exceeds the remaining budget of {spendable} {currency}"
-            ),
-        }
+                next_reset,
+            } => {
+                write!(
+                    f,
+                    "Payment amount with fees ({total} {currency}) \
+                     exceeds the remaining budget of {spendable} {currency}"
+                )?;
+                next_reset
+            }
+        };
+        let next_reset = next_reset.and_then(|at| {
+            chrono::DateTime::from_timestamp_millis(at.to_i64())
+        });
+        let Some(next_reset) = next_reset else {
+            return Ok(());
+        };
+        let next_reset = next_reset.to_rfc3339_opts(SecondsFormat::Secs, true);
+        write!(f, "; it resets at {next_reset}")
     }
 }
 
@@ -907,7 +1018,7 @@ mod helpers {
 mod test {
     use lexe_common::{
         api::fiat_rates::FiatBtcPrice,
-        sat,
+        dec, sat,
         test_utils::{roundtrip, snapshot},
     };
     use proptest::{prop_assert, prop_assert_eq, proptest};
@@ -979,6 +1090,70 @@ mod test {
             &rates,
         );
         assert!(result.is_err());
+    }
+
+    /// [`Budget::bitcoin_info`] prices a fiat limit and what's still spendable
+    /// at the given BTC price, regardless of the prices payments were
+    /// registered at. A bitcoin limit needs no price.
+    #[test]
+    fn bitcoin_info_prices_fiat_at_given_price() {
+        let ts = |rfc3339: &str| {
+            let dt = chrono::DateTime::parse_from_rfc3339(rfc3339).unwrap();
+            TimestampMs::try_from(dt.timestamp_millis()).unwrap()
+        };
+        let usd = IsoCurrencyCode::USD;
+        let policy = BudgetPolicy::Windowed {
+            limit: BudgetAmount::Fiat(dec!(20)),
+            unit: CalendarUnit::Month,
+            n: NonZeroU8::MIN,
+            reset_anchor: chrono::DateTime::parse_from_rfc3339(
+                "2026-01-01T00:00:00Z",
+            )
+            .unwrap(),
+        };
+        let mut budget = Budget::new(Some(policy), usd).unwrap();
+
+        // 5,000 sats at $100k/BTC is $5.
+        let rates = FiatRates {
+            timestamp_ms: ts("2026-01-10T00:00:00Z"),
+            rates: BTreeMap::from([(usd, FiatBtcPrice(100_000.0))]),
+        };
+        let payment = PaymentCreatedIndex {
+            created_at: ts("2026-01-10T00:00:00Z"),
+            id: PaymentId::OnchainSend(ClientPaymentId([1; 32])),
+        };
+        budget
+            .register_new_payment(payment, sat!(5_000), &rates)
+            .unwrap();
+
+        // At $200k/BTC, the $20 limit is 10,000 sats, and the $15 left is
+        // 7,500 sats.
+        let now = ts("2026-01-15T00:00:00Z");
+        let info = budget.bitcoin_info(now, Some(dec!(200_000))).unwrap();
+        let next_reset = NextBudgetReset {
+            at: ts("2026-02-01T00:00:00Z"),
+            unit: CalendarUnit::Month,
+            n: NonZeroU8::MIN,
+        };
+        let expected = BitcoinBudgetInfo {
+            limit: sat!(10_000),
+            spendable: sat!(7_500),
+            next_reset: Some(next_reset),
+        };
+        assert_eq!(info, Some(expected));
+        budget.bitcoin_info(now, None).unwrap_err();
+
+        let policy = BudgetPolicy::Total {
+            limit: BudgetAmount::Bitcoin(sat!(1_000)),
+        };
+        let budget = Budget::new(Some(policy), usd).unwrap();
+        let info = budget.bitcoin_info(now, None).unwrap();
+        let expected = BitcoinBudgetInfo {
+            limit: sat!(1_000),
+            spendable: sat!(1_000),
+            next_reset: None,
+        };
+        assert_eq!(info, Some(expected));
     }
 
     /// Converting fiat to bitcoin saturates rather than failing or panicking
@@ -1133,6 +1308,25 @@ mod test {
         let anchor = "2028-02-29T12:05:00Z";
         let window = ["2029-02-28T12:05:00Z", "2030-02-28T12:05:00Z"];
         assert_window("2029-06-01T00:00:00Z", Year, 1, anchor, window);
+    }
+
+    #[test]
+    fn budget_exceeded_display_includes_next_reset() {
+        let exceeded = |next_reset| BudgetExceeded::Bitcoin {
+            total: sat!(1_200),
+            spendable: sat!(1_000),
+            next_reset,
+        };
+        let msg = "Payment amount with fees (1200 sats) exceeds the remaining \
+                   budget of 1000 sats";
+        assert_eq!(exceeded(None).to_string(), msg);
+
+        // 2025-12-01T00:00:00Z
+        let next_reset = TimestampMs::from_secs_u32(1_764_547_200);
+        assert_eq!(
+            exceeded(Some(next_reset)).to_string(),
+            format!("{msg}; it resets at 2025-12-01T00:00:00Z"),
+        );
     }
 
     /// Tests [`Budget::update_pending_payment`]:
