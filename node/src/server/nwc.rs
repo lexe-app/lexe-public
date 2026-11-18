@@ -32,12 +32,12 @@ use lexe_api::{
         nwc::{
             NostrPk, NwcListPayments,
             nip47::{
-                GetBalanceResponse, GetInfoResponse, ListTransactionsRequest,
-                ListTransactionsResponse, LookupInvoiceRequest,
-                MakeInvoiceRequest, NwcError, NwcErrorCode, NwcExtension,
-                NwcMethod, NwcRequestPayload, NwcResponsePayload,
-                NwcTransaction, NwcTransactionState, NwcTransactionType,
-                PayInvoiceRequest, PayInvoiceResponse,
+                GetBalanceResponse, GetBudgetResponse, GetInfoResponse,
+                ListTransactionsRequest, ListTransactionsResponse,
+                LookupInvoiceRequest, MakeInvoiceRequest, NwcError,
+                NwcErrorCode, NwcExtension, NwcMethod, NwcRequestPayload,
+                NwcResponsePayload, NwcTransaction, NwcTransactionState,
+                NwcTransactionType, PayInvoiceRequest, PayInvoiceResponse,
             },
         },
     },
@@ -207,6 +207,8 @@ async fn dispatch(
         NwcMethod::GetInfo => call(req, |p| get_info(state, client, p)).await,
         NwcMethod::GetBalance =>
             call(req, |p| get_balance(state, client, p)).await,
+        NwcMethod::GetBudget =>
+            call(req, |p| get_budget(state, client, p)).await,
         NwcMethod::PayInvoice =>
             call(req, |p| pay_invoice(state, client, p, received)).await,
         NwcMethod::MakeInvoice =>
@@ -314,7 +316,7 @@ async fn get_info(
 }
 
 /// The client's Lightning balance: what it could send if it paid an invoice,
-/// capped at its remaining budget, which NWC clients can't otherwise query.
+/// capped at its remaining budget, so it's what the client can actually spend.
 async fn get_balance(
     state: &RouterState,
     client: &NwcClient,
@@ -342,6 +344,22 @@ async fn get_balance(
     Ok(GetBalanceResponse {
         balance_msat: balance.msat(),
     })
+}
+
+/// The client's budget, with a fiat budget priced in bitcoin at the current
+/// rate.
+async fn get_budget(
+    state: &RouterState,
+    client: &NwcClient,
+    _: Empty,
+) -> Result<GetBudgetResponse, NwcError> {
+    let budget = state
+        .payments_manager
+        .bitcoin_budget_info(&client.client_pk())
+        .await
+        .map_err(NwcError::internal)?
+        .map(nwc::nwc_budget);
+    Ok(GetBudgetResponse { budget })
 }
 
 /// Pay an invoice, waiting for the payment to finish, since the response

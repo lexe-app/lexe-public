@@ -1,6 +1,7 @@
 use std::{
     borrow::Cow,
     collections::{BTreeSet, HashMap},
+    num::NonZeroU8,
     sync::Arc,
     time::{Duration, Instant, SystemTime},
 };
@@ -9,13 +10,14 @@ use anyhow::{Context, anyhow, bail, ensure};
 use bitcoin::secp256k1;
 use futures::future;
 use lexe_api::{
-    budget::{ClientPk, models::BudgetInfo},
+    budget::{BitcoinBudgetInfo, CalendarUnit, ClientPk, models::BudgetInfo},
     models::nwc::{
         DbNwcClient, DbNwcClientFields, NostrPk, NwcClientInfo,
         UpdateNwcClientRequest,
         nip47::{
-            NwcExtension, NwcMethod, NwcNotificationType, NwcTransaction,
-            NwcTransactionState, NwcTransactionType,
+            NwcBudget, NwcBudgetRenewalPeriod, NwcExtension, NwcMethod,
+            NwcNotificationType, NwcTransaction, NwcTransactionState,
+            NwcTransactionType,
         },
     },
     revocable_clients::{
@@ -1026,6 +1028,48 @@ pub(crate) fn nwc_transaction(
     })
 }
 
+/// A client's budget as an NWC-13 budget.
+pub(crate) fn nwc_budget(info: BitcoinBudgetInfo) -> NwcBudget {
+    let (renews_at_secs, renewal_period) = match info.next_reset {
+        Some(reset) => {
+            let period = nearest_renewal_period(reset.unit, reset.n);
+            (Some(reset.at.to_secs()), period)
+        }
+        None => (None, NwcBudgetRenewalPeriod::Never),
+    };
+    NwcBudget {
+        used_budget_msat: info.limit.saturating_sub(info.spendable).msat(),
+        total_budget_msat: info.limit.msat(),
+        renews_at_secs,
+        renewal_period,
+    }
+}
+
+/// The NWC renewal period nearest by ratio to `n` `unit`s, e.g. every 2 weeks
+/// is `weekly`, and every 4 months is `yearly`. NWC only has these coarse
+/// periods, so we map our finer-grained resets onto the nearest one.
+fn nearest_renewal_period(
+    unit: CalendarUnit,
+    n: NonZeroU8,
+) -> NwcBudgetRenewalPeriod {
+    let unit_days = match unit {
+        CalendarUnit::Day => 1,
+        CalendarUnit::Week => 7,
+        CalendarUnit::Month => 30,
+        CalendarUnit::Year => 365,
+    };
+    let days = unit_days * u64::from(n.get());
+
+    // Nearest by ratio is nearest on a log scale, so each boundary is the
+    // geometric mean of the adjacent periods' lengths, e.g. √(1 × 7) days.
+    match days * days {
+        0..=7 => NwcBudgetRenewalPeriod::Daily,
+        8..=210 => NwcBudgetRenewalPeriod::Weekly,
+        211..=10_950 => NwcBudgetRenewalPeriod::Monthly,
+        _ => NwcBudgetRenewalPeriod::Yearly,
+    }
+}
+
 /// How a Lexe client can grant an NWC method to an NWC client.
 pub(crate) enum MethodGrant {
     /// Every NWC client is granted the method.
@@ -1041,6 +1085,8 @@ pub(crate) fn method_grant(method: &NwcMethod) -> MethodGrant {
     match method {
         // Clients may call it to check their connection
         NwcMethod::GetInfo => MethodGrant::Always,
+        // It reveals only the client's own budget
+        NwcMethod::GetBudget => MethodGrant::Always,
         NwcMethod::MakeInvoice =>
             MethodGrant::Requires(Permission::CreateInvoice),
         NwcMethod::LookupInvoice =>
@@ -1049,7 +1095,6 @@ pub(crate) fn method_grant(method: &NwcMethod) -> MethodGrant {
             MethodGrant::Requires(Permission::GetUpdatedPayments),
         NwcMethod::GetBalance => MethodGrant::Requires(Permission::NodeInfo),
         NwcMethod::PayInvoice => MethodGrant::Requires(Permission::PayInvoice),
-        // TODO(phlip9): NWC-13 `get_budget`
         NwcMethod::MultiPayKeysend
         | NwcMethod::PayKeysend
         | NwcMethod::MultiPayInvoice
@@ -1071,12 +1116,19 @@ pub(crate) fn grant_methods(
                 bail!("Unsupported NWC method: {method}"),
         }
     }
-    // A client granted only `get_info` is useless
+    // A client granted only what every client is granted is useless
     ensure!(
         grants_any,
-        "Must grant at least one NWC method besides `get_info`"
+        "Must grant at least one NWC method besides `get_info` and \
+         `get_budget`"
     );
-    methods.insert(NwcMethod::GetInfo);
+    let always = NwcMethod::KNOWN_VARIANTS.iter().filter(|method| {
+        match method_grant(method) {
+            MethodGrant::Always => true,
+            MethodGrant::Requires(_) | MethodGrant::Unsupported => false,
+        }
+    });
+    methods.extend(always.cloned());
     Ok(methods)
 }
 
@@ -1173,7 +1225,8 @@ impl std::ops::Sub for FixedTimestampMsSupplier {
 
 #[cfg(test)]
 mod test {
-    use lexe_common::time::TimestampMs;
+    use lexe_api::budget::NextBudgetReset;
+    use lexe_common::{sat, time::TimestampMs};
     use lexe_crypto::{aes::AesMasterKey, rng::FastRng};
 
     use super::*;
@@ -1605,8 +1658,11 @@ mod test {
         let methods = BTreeSet::from([NwcMethod::GetBalance]);
         let req = update(None, Some(methods), None);
         client.update(&mut rng, &req, now).unwrap();
-        let granted =
-            BTreeSet::from([NwcMethod::GetInfo, NwcMethod::GetBalance]);
+        let granted = BTreeSet::from([
+            NwcMethod::GetInfo,
+            NwcMethod::GetBalance,
+            NwcMethod::GetBudget,
+        ]);
         assert_eq!(client.data.methods, granted);
         assert!(!client.info_event_is_stale());
 
@@ -2025,6 +2081,47 @@ mod test {
                         .unwrap(),
             };
             assert_eq!(decrypted_response, response_payload);
+        }
+    }
+
+    /// [`nwc_budget`] reports how much of the limit is used, and the nearest
+    /// NWC renewal period by ratio to the time between resets.
+    #[test]
+    fn test_nwc_budget() {
+        use CalendarUnit::*;
+        use NwcBudgetRenewalPeriod::*;
+
+        let info = |next_reset| BitcoinBudgetInfo {
+            limit: sat!(1_000),
+            spendable: sat!(400),
+            next_reset,
+        };
+        let expected = NwcBudget {
+            used_budget_msat: 600_000,
+            total_budget_msat: 1_000_000,
+            renews_at_secs: None,
+            renewal_period: Never,
+        };
+        assert_eq!(nwc_budget(info(None)), expected);
+
+        // (unit, n, nearest period)
+        #[rustfmt::skip]
+        let cases = [
+            (Day, 1, Daily), (Day, 2, Daily), (Day, 3, Weekly),
+            (Day, 14, Weekly), (Day, 15, Monthly),
+            (Day, 104, Monthly), (Day, 105, Yearly),
+            (Week, 1, Weekly), (Week, 2, Weekly), (Week, 3, Monthly),
+            (Week, 14, Monthly), (Week, 15, Yearly),
+            (Month, 1, Monthly), (Month, 3, Monthly), (Month, 4, Yearly),
+            (Year, 1, Yearly), (Year, 255, Yearly),
+        ];
+        let at = TimestampMs::from_secs_u32(1_700_000_000);
+        for (unit, n, period) in cases {
+            let n = NonZeroU8::new(n).unwrap();
+            let reset = NextBudgetReset { at, unit, n };
+            let budget = nwc_budget(info(Some(reset)));
+            assert_eq!(budget.renews_at_secs, Some(1_700_000_000));
+            assert_eq!(budget.renewal_period, period, "{n} {unit:?}");
         }
     }
 }

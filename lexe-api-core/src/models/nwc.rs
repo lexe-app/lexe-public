@@ -323,6 +323,7 @@ pub mod nip47 {
         LookupInvoice,
         ListTransactions,
         GetBalance,
+        GetBudget,
         MultiPayKeysend,
         PayKeysend,
         MultiPayInvoice,
@@ -351,6 +352,7 @@ pub mod nip47 {
                 | Self::LookupInvoice
                 | Self::ListTransactions
                 | Self::GetBalance
+                | Self::GetBudget
                 | Self::MultiPayKeysend
                 | Self::PayKeysend
                 | Self::MultiPayInvoice
@@ -364,6 +366,7 @@ pub mod nip47 {
                 Self::LookupInvoice,
                 Self::ListTransactions,
                 Self::GetBalance,
+                Self::GetBudget,
                 Self::MultiPayKeysend,
                 Self::PayKeysend,
                 Self::MultiPayInvoice,
@@ -378,6 +381,7 @@ pub mod nip47 {
                 Self::LookupInvoice => "lookup_invoice",
                 Self::ListTransactions => "list_transactions",
                 Self::GetBalance => "get_balance",
+                Self::GetBudget => "get_budget",
                 Self::MultiPayKeysend => "multi_pay_keysend",
                 Self::PayKeysend => "pay_keysend",
                 Self::MultiPayInvoice => "multi_pay_invoice",
@@ -392,6 +396,7 @@ pub mod nip47 {
                 Self::PayKeysend => Some(NwcExtension::Keysend),
                 Self::ListTransactions =>
                     Some(NwcExtension::TransactionHistory),
+                Self::GetBudget => Some(NwcExtension::ConnectionBudgets),
                 Self::GetInfo
                 | Self::MakeInvoice
                 | Self::LookupInvoice
@@ -413,6 +418,7 @@ pub mod nip47 {
                 "lookup_invoice" => Self::LookupInvoice,
                 "list_transactions" => Self::ListTransactions,
                 "get_balance" => Self::GetBalance,
+                "get_budget" => Self::GetBudget,
                 "multi_pay_keysend" => Self::MultiPayKeysend,
                 "pay_keysend" => Self::PayKeysend,
                 "multi_pay_invoice" => Self::MultiPayInvoice,
@@ -453,7 +459,7 @@ pub mod nip47 {
         PaymentLookup,
         /// NWC-12: BOLT 12 offers. Unsupported.
         Bolt12Offers,
-        /// NWC-13: connection budgets, i.e. `get_budget`. Unsupported.
+        /// NWC-13: connection budgets, i.e. `get_budget`.
         ConnectionBudgets,
         /// NWC-321: BIP-321 Lightning payments. Unsupported.
         Bip321Payments,
@@ -632,6 +638,47 @@ pub mod nip47 {
         /// Balance in millisats.
         #[serde(rename = "balance")]
         pub balance_msat: u64,
+    }
+
+    /// Response for the `get_budget` method ([NWC-13]).
+    ///
+    /// [NWC-13]: https://github.com/nostr-wallet-connect/nwc/blob/main/13.md
+    #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+    #[cfg_attr(any(test, feature = "test-utils"), derive(Arbitrary))]
+    pub struct GetBudgetResponse {
+        /// The connection's budget. [`None`], serialized as `{}`, means no
+        /// spending limit.
+        #[serde(flatten)]
+        pub budget: Option<NwcBudget>,
+    }
+
+    /// A connection's budget for its current period.
+    #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+    #[cfg_attr(any(test, feature = "test-utils"), derive(Arbitrary))]
+    pub struct NwcBudget {
+        /// The amount spent this period, including fees, in millisats.
+        #[serde(rename = "used_budget")]
+        pub used_budget_msat: u64,
+        /// The spending limit for this period, including fees, in millisats.
+        #[serde(rename = "total_budget")]
+        pub total_budget_msat: u64,
+        /// When the budget next renews, in seconds since the Unix epoch.
+        /// [`None`] iff `renewal_period` is `never`.
+        #[serde(rename = "renews_at", skip_serializing_if = "Option::is_none")]
+        pub renews_at_secs: Option<u64>,
+        pub renewal_period: NwcBudgetRenewalPeriod,
+    }
+
+    /// How often a connection's budget renews.
+    #[derive(Copy, Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+    #[serde(rename_all = "snake_case")]
+    #[cfg_attr(any(test, feature = "test-utils"), derive(Arbitrary))]
+    pub enum NwcBudgetRenewalPeriod {
+        Daily,
+        Weekly,
+        Monthly,
+        Yearly,
+        Never,
     }
 
     /// Request for the `pay_invoice` method.
@@ -998,6 +1045,7 @@ mod test {
         use nip47::*;
         roundtrip::json_value_roundtrip_proptest::<GetInfoResponse>();
         roundtrip::json_value_roundtrip_proptest::<GetBalanceResponse>();
+        roundtrip::json_value_roundtrip_proptest::<GetBudgetResponse>();
         roundtrip::json_value_roundtrip_proptest::<PayInvoiceRequest>();
         roundtrip::json_value_roundtrip_proptest::<PayInvoiceResponse>();
         roundtrip::json_value_roundtrip_proptest::<MakeInvoiceRequest>();
@@ -1163,6 +1211,40 @@ mod test {
         let expected = json!({ "transactions": [expected], "total_count": 42 });
         assert_eq!(serde_json::to_value(result).unwrap(), expected);
 
+        // The spec's `get_budget` example. A budget that never renews omits
+        // `renews_at`, and no budget is `{}`, unlike a zero budget.
+        let result = GetBudgetResponse {
+            budget: Some(NwcBudget {
+                used_budget_msat: 10000,
+                total_budget_msat: 100000,
+                renews_at_secs: Some(1693876973),
+                renewal_period: NwcBudgetRenewalPeriod::Monthly,
+            }),
+        };
+        let expected = json!({
+            "used_budget": 10000,
+            "total_budget": 100000,
+            "renews_at": 1693876973,
+            "renewal_period": "monthly",
+        });
+        assert_eq!(serde_json::to_value(result).unwrap(), expected);
+        let result = GetBudgetResponse {
+            budget: Some(NwcBudget {
+                used_budget_msat: 0,
+                total_budget_msat: 0,
+                renews_at_secs: None,
+                renewal_period: NwcBudgetRenewalPeriod::Never,
+            }),
+        };
+        let expected = json!({
+            "used_budget": 0,
+            "total_budget": 0,
+            "renewal_period": "never",
+        });
+        assert_eq!(serde_json::to_value(result).unwrap(), expected);
+        let result = GetBudgetResponse { budget: None };
+        assert_eq!(serde_json::to_value(result).unwrap(), json!({}));
+
         // Block hashes are in display order.
         let info = GetInfoResponse {
             alias: "lexe".to_owned(),
@@ -1185,7 +1267,7 @@ mod test {
     #[test]
     fn nwc_method_roundtrips() {
         use nip47::NwcMethod;
-        let expected_ser = r#"["get_info","make_invoice","lookup_invoice","list_transactions","get_balance","multi_pay_keysend","pay_keysend","multi_pay_invoice","pay_invoice"]"#;
+        let expected_ser = r#"["get_info","make_invoice","lookup_invoice","list_transactions","get_balance","get_budget","multi_pay_keysend","pay_keysend","multi_pay_invoice","pay_invoice"]"#;
         roundtrip::json_unit_enum_backwards_compat_with_unknown(
             NwcMethod::KNOWN_VARIANTS,
             expected_ser,
