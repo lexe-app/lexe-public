@@ -29,7 +29,7 @@ use lexe_api::{
 };
 use lexe_common::{
     api::fiat_rates::IsoCurrencyCode,
-    constants,
+    constants::{self, timeout::user_node_run_api::pay},
     ln::{amount::Amount, channel::LxChannelDetails},
     ppm::Ppm,
     time::TimestampMs,
@@ -501,7 +501,8 @@ impl TryFrom<PayInvoiceRequest> for command::PayInvoiceRequest {
             partner_prop_fee: req.partner_prop_fee,
             partner_base_fee: req.partner_base_fee,
             metadata: req.metadata,
-            wait_timeout: None,
+            // The SDK returns the finalized payment, so let the node wait
+            wait_timeout: Some(pay::CLIENT_WAIT),
         })
     }
 }
@@ -619,7 +620,8 @@ impl PayOfferRequest {
             // We intentionally do not expose the payment kind in the Lexe SDK.
             kind: PaymentKind::Offer,
             metadata,
-            wait_timeout: None,
+            // The SDK returns the finalized payment, so let the node wait
+            wait_timeout: Some(pay::CLIENT_WAIT),
         })
     }
 }

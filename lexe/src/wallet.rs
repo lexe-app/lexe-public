@@ -26,7 +26,7 @@ use lexe_common::{
         },
         user::NodePkProof,
     },
-    constants,
+    constants::{self, timeout::user_node_run_api::pay},
     ln::{amount::Amount, channel::UserChannelId, network::Network},
 };
 use lexe_crypto::rng::SysRng;
@@ -1663,7 +1663,7 @@ impl LexeWallet {
             partner_prop_fee: req.partner_prop_fee,
             partner_base_fee: req.partner_base_fee,
             metadata: req.metadata,
-            wait_timeout: None,
+            wait_timeout: Some(pay::CLIENT_WAIT),
         };
         let invoice_resp = self
             .node_client
