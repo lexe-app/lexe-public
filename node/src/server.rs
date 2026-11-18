@@ -83,7 +83,7 @@ pub(crate) struct RouterState {
     pub eph_ca_cert_der: Arc<LxCertificateDer>,
     pub rev_ca_cert: Arc<RevocableIssuingCaCert>,
     pub revocable_clients: Arc<RevocableClientsHandle>,
-    pub nwc_clients: NwcClients,
+    pub nwc_clients: Arc<NwcClients>,
     pub continuation_mac_key: hmac::Key,
     pub intercept_scids: Vec<Scid>,
     pub gdrive_status: Arc<tokio::sync::Mutex<GDriveStatus>>,

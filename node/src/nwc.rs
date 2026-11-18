@@ -65,6 +65,8 @@ pub fn relay_url(deploy_env: DeployEnv) -> &'static str {
     }
 }
 
+pub(crate) mod notifier;
+
 /// Helpers to convert between our Nostr types and the `nostr` crate's types.
 /// Lives here because `lexe-api-core` doesn't depend on the `nostr` crate.
 pub(crate) mod convert {
@@ -566,6 +568,11 @@ impl NwcClient {
         }
     }
 
+    /// The client public key identifying this client.
+    pub(crate) fn client_nostr_pk(&self) -> &NostrPk {
+        self.keys.client_nostr_pk()
+    }
+
     /// The key of this client's spending budget.
     pub(crate) fn client_pk(&self) -> ClientPk {
         ClientPk::Nwc(*self.keys.client_nostr_pk())
@@ -899,6 +906,53 @@ impl NwcClient {
             .tag(nostr::Tag::event(event_id))
             .sign_with_ctx(&SECP256K1, rng, &now, &self.keys.wallet_keys)?;
         Ok(event)
+    }
+
+    /// NIP-44 NWC notifications. `nostr`'s
+    /// [`Kind::WalletConnectNotification`] is the legacy NIP-04 kind (23196).
+    ///
+    /// [`Kind::WalletConnectNotification`]: nostr::Kind::WalletConnectNotification
+    const NOTIFICATION_KIND: nostr::Kind = nostr::Kind::Custom(23197);
+
+    /// Build a signed NWC-02 notification event for this client: the
+    /// notification, NIP-44 encrypted, tagged with the client's public key,
+    /// and signed with the wallet service's secret key.
+    pub(crate) fn build_notification(
+        &self,
+        rng: &mut impl Crng,
+        notification_json: &str,
+    ) -> anyhow::Result<nostr::Event> {
+        let content = self.encrypt_response(
+            rng,
+            NwcEncryption::Nip44,
+            notification_json,
+        )?;
+        let client_nostr_pk = convert::to_nostr_pk(self.keys.client_nostr_pk());
+        let now = Instant::now();
+
+        let event = nostr::EventBuilder::new(Self::NOTIFICATION_KIND, content)
+            .tag(nostr::Tag::public_key(client_nostr_pk))
+            .sign_with_ctx(&SECP256K1, rng, &now, &self.keys.wallet_keys)?;
+        Ok(event)
+    }
+
+    /// Whether to notify this client of a completed payment: it must be valid,
+    /// granted `notification_type`, and able to read the payment, i.e. granted
+    /// `list_transactions`, or `lookup_invoice` and the client that made it
+    /// (`payer`).
+    pub(crate) fn is_notified_of(
+        &self,
+        notification_type: &NwcNotificationType,
+        payer: Option<&NostrPk>,
+        now: TimestampMs,
+    ) -> bool {
+        let methods = &self.data.methods;
+        let is_payer = payer == Some(self.keys.client_nostr_pk());
+        let sees_payment = methods.contains(&NwcMethod::ListTransactions)
+            || (methods.contains(&NwcMethod::LookupInvoice) && is_payer);
+        self.is_valid_at(now)
+            && self.data.notification_types.contains(notification_type)
+            && sees_payment
     }
 }
 
@@ -1595,6 +1649,58 @@ mod test {
         client.update(&mut rng, &revoke(false), now).unwrap_err();
         client.update(&mut rng, &revoke(true), now).unwrap();
         assert!(client.is_revoked());
+    }
+
+    /// Clients are notified of a payment only if they're valid, granted its
+    /// notification type, and can read it.
+    #[test]
+    fn test_is_notified_of() {
+        let mut rng = FastRng::from_u64(20261118);
+        let now = TimestampMs::from_secs_u32(20261118);
+        let received = NwcNotificationType::PaymentReceived;
+        let sent = NwcNotificationType::PaymentSent;
+        let mut client = |methods: &[NwcMethod], expires_at| {
+            let data = NwcClientData {
+                methods: BTreeSet::from_iter(methods.iter().cloned()),
+                notification_types: BTreeSet::from([received.clone()]),
+                expires_at,
+                ..test_data("test")
+            };
+            NwcClient::new(
+                &mut rng,
+                &test_nwc_master_key(),
+                DeployEnv::Prod,
+                &test_username(),
+                data,
+                now,
+            )
+            .0
+        };
+
+        // A client with `lookup_invoice` sees its own payments, but not
+        // others'
+        let methods = [NwcMethod::MakeInvoice, NwcMethod::LookupInvoice];
+        let own = client(&methods, None);
+        let payer = *own.client_nostr_pk();
+        assert!(own.is_notified_of(&received, Some(&payer), now));
+        assert!(!own.is_notified_of(&received, None, now));
+        // ... and only those of its granted types
+        assert!(!own.is_notified_of(&sent, Some(&payer), now));
+
+        // A client that can't read payments sees none
+        let blind = client(&[NwcMethod::MakeInvoice], None);
+        let payer = *blind.client_nostr_pk();
+        assert!(!blind.is_notified_of(&received, Some(&payer), now));
+
+        // `list_transactions` sees every payment
+        let lister = client(&[NwcMethod::ListTransactions], None);
+        assert!(lister.is_notified_of(&received, None, now));
+        assert!(lister.is_notified_of(&received, Some(&payer), now));
+
+        // Expired clients aren't notified
+        let expired = client(&[NwcMethod::ListTransactions], Some(now));
+        let later = now.saturating_add(Duration::from_secs(1));
+        assert!(!expired.is_notified_of(&received, None, later));
     }
 
     /// Evict the oldest invalid clients, just enough to fit another.

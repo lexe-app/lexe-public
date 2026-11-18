@@ -101,7 +101,7 @@ use crate::{
     context::{MegaContext, UserContext},
     event_handler::{self, NodeEventHandler},
     gdrive_setup::{self, GoogleVfsInitError},
-    nwc::{NwcClients, NwcMasterKey},
+    nwc::{self, NwcClients, NwcMasterKey},
     p2p,
     peer_manager::NodePeerManager,
     persister::{self, NodePersister},
@@ -243,8 +243,6 @@ impl UserNode {
             vss_providers,
             partners,
         } = mega_ctxt.clone();
-        // TODO(ai): Remove once the NWC notifier pushes with it.
-        let _ = relay_api;
 
         // Get user_pk
         let user_pk = args.user_pk;
@@ -478,8 +476,9 @@ impl UserNode {
             .context("Could not read revocable clients")?
             .unwrap_or_default()
             .apply(|rcs| Arc::new(RevocableClientsHandle(RwLock::new(rcs))));
-        let nwc_clients =
-            try_nwc_clients.context("Could not read NWC clients")?;
+        let nwc_clients = try_nwc_clients
+            .context("Could not read NWC clients")?
+            .apply(Arc::new);
         let mut client_budgets =
             try_client_budgets.context("Could not read client budgets")?;
         let fiat_currency = settings.read().await.fiat_currency();
@@ -780,6 +779,18 @@ impl UserNode {
             shutdown.clone(),
         );
         static_tasks.extend(payments_tasks);
+
+        // Notify NWC clients of completed payments, if we can reach the relay.
+        // Subscribe now, before any payments finalize.
+        if let Some(relay_api) = relay_api {
+            static_tasks.push(nwc::notifier::spawn_nwc_notifier_task(
+                payments_manager.subscribe_finalized(),
+                payments_manager.clone(),
+                nwc_clients.clone(),
+                relay_api,
+                shutdown.clone(),
+            ));
+        }
 
         // Initialize the event handler
         let channel_events_bus = EventsBus::new();

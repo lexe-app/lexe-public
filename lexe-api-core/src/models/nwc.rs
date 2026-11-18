@@ -856,6 +856,14 @@ pub mod nip47 {
         #[serde(skip_serializing_if = "Option::is_none")]
         pub error: Option<NwcError>,
     }
+
+    /// NWC-02 notification payload (to be encrypted).
+    #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+    #[cfg_attr(any(test, feature = "test-utils"), derive(Arbitrary))]
+    pub struct NwcNotificationPayload {
+        pub notification_type: NwcNotificationType,
+        pub notification: NwcTransaction,
+    }
 }
 
 #[cfg(test)]
