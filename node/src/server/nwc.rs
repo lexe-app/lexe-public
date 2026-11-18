@@ -304,10 +304,14 @@ async fn get_info(
         block_height: best_block.height,
         block_hash: best_block.block_hash,
         methods: client.methods().iter().cloned().collect(),
-        extensions: nwc::extensions(client.methods())
-            .into_iter()
-            .map(str::to_owned)
-            .collect(),
+        extensions: nwc::extensions(
+            client.methods(),
+            client.notification_types(),
+        )
+        .into_iter()
+        .map(str::to_owned)
+        .collect(),
+        notifications: client.notification_types().iter().cloned().collect(),
     })
 }
 

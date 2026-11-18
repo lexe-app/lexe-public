@@ -12,7 +12,8 @@ use lexe_api::{
     budget::{ClientPk, models::BudgetInfo},
     models::nwc::{
         DbNwcClient, DbNwcClientFields, NostrPk, NwcClientInfo,
-        UpdateNwcClientRequest, nip47::NwcMethod,
+        UpdateNwcClientRequest,
+        nip47::{NwcMethod, NwcNotificationType},
     },
     revocable_clients::{
         RevocableClient, RevocableClients,
@@ -378,6 +379,8 @@ pub struct NwcClientData {
     pub label: String,
     /// The NWC methods granted to this connection.
     pub methods: BTreeSet<NwcMethod>,
+    /// The NWC notification types granted to this connection.
+    pub notification_types: BTreeSet<NwcNotificationType>,
     /// The time after which we reject this connection's requests.
     /// [`None`] means it never expires.
     pub expires_at: Option<TimestampMs>,
@@ -471,12 +474,8 @@ impl NwcClient {
             username,
         );
 
-        let info_event = Self::build_info_event_json(
-            rng,
-            &keys.wallet_keys,
-            &data.methods,
-            now,
-        );
+        let info_event =
+            Self::build_info_event_json(rng, &keys.wallet_keys, &data, now);
 
         let client = Self {
             keys,
@@ -550,6 +549,7 @@ impl NwcClient {
             wallet_nostr_pk: *self.keys.wallet_nostr_pk(),
             label: self.data.label.clone(),
             methods: self.data.methods.clone(),
+            notification_types: self.data.notification_types.clone(),
             budget,
             created_at: self.created_at,
             expires_at: self.data.expires_at,
@@ -567,6 +567,12 @@ impl NwcClient {
     /// event and in `get_info` responses.
     pub(crate) fn methods(&self) -> &BTreeSet<NwcMethod> {
         &self.data.methods
+    }
+
+    /// The NWC notification types granted to this client, advertised in its
+    /// `13194` info event and in `get_info` responses.
+    pub(crate) fn notification_types(&self) -> &BTreeSet<NwcNotificationType> {
+        &self.data.notification_types
     }
 
     /// When this client expires. [`None`] means it never expires.
@@ -629,7 +635,7 @@ impl NwcClient {
         self.info_event = Self::build_info_event_json(
             rng,
             &self.keys.wallet_keys,
-            &self.data.methods,
+            &self.data,
             now,
         );
 
@@ -645,7 +651,7 @@ impl NwcClient {
         else {
             return true;
         };
-        let expected = Self::info_event_builder(&self.data.methods)
+        let expected = Self::info_event_builder(&self.data)
             .build(self.keys.wallet_keys.public_key);
         stored.pubkey != expected.pubkey
             || stored.content != expected.content
@@ -657,23 +663,27 @@ impl NwcClient {
     fn build_info_event_json(
         rng: &mut impl Crng,
         wallet_nostr_keypair: &nostr::Keys,
-        methods: &BTreeSet<NwcMethod>,
+        data: &NwcClientData,
         now: TimestampMs,
     ) -> Vec<u8> {
         let now = FixedTimestampMsSupplier(now);
-        let event = Self::info_event_builder(methods)
+        let event = Self::info_event_builder(data)
             .sign_with_ctx(&SECP256K1, rng, &now, wallet_nostr_keypair)
             .expect("Signing an info event should never fail");
         serde_json::to_vec(&event).expect("Failed to serialize info event")
     }
 
     /// The unsigned `13194` info event. Its content lists the granted
-    /// `methods`, its `extensions` tag the NWC extension specs they can use,
-    /// and its `encryption` tag advertises NIP-44; clients assume NIP-04 if
-    /// that tag is absent.
-    fn info_event_builder(
-        methods: &BTreeSet<NwcMethod>,
-    ) -> nostr::EventBuilder {
+    /// methods, its `extensions` tag the NWC extension specs they can use,
+    /// its `notifications` tag any granted notification types, and its
+    /// `encryption` tag advertises NIP-44; clients assume NIP-04 if that tag
+    /// is absent.
+    fn info_event_builder(data: &NwcClientData) -> nostr::EventBuilder {
+        let NwcClientData {
+            methods,
+            notification_types,
+            ..
+        } = data;
         let content = methods
             .iter()
             .map(NwcMethod::as_str)
@@ -683,18 +693,32 @@ impl NwcClient {
             nostr::TagKind::custom("encryption"),
             ["nip44_v2"],
         );
-        let extensions = Vec::from_iter(extensions(methods)).join(" ");
+        let extensions = extensions(methods, notification_types);
         let extensions = nostr::Tag::custom(
             nostr::TagKind::custom("extensions"),
-            [extensions],
+            [Vec::from_iter(extensions).join(" ")],
         );
-        nostr::EventBuilder::new(nostr::Kind::WalletConnectInfo, content)
-            .tag(encryption)
-            .tag(extensions)
+        let builder =
+            nostr::EventBuilder::new(nostr::Kind::WalletConnectInfo, content)
+                .tag(encryption)
+                .tag(extensions);
+        if notification_types.is_empty() {
+            return builder;
+        }
+        let notifications = notification_types
+            .iter()
+            .map(NwcNotificationType::as_str)
+            .collect::<Vec<_>>()
+            .join(" ");
+        builder.tag(nostr::Tag::custom(
+            nostr::TagKind::custom("notifications"),
+            [notifications],
+        ))
     }
 
-    /// Apply an update to this client's label, methods, expiration, and
-    /// revocation, re-signing its info event to advertise any new methods.
+    /// Apply an update to this client's label, methods, notification types,
+    /// expiration, and revocation, re-signing its info event to advertise any
+    /// new methods or notification types.
     pub(crate) fn update(
         &mut self,
         rng: &mut impl Crng,
@@ -705,6 +729,13 @@ impl NwcClient {
             Self::check_label(label)?;
         }
         let methods = req.methods.clone().map(grant_methods).transpose()?;
+        // Check the resulting grant, since either may change
+        let notification_types = grant_notification_types(
+            req.notification_types
+                .clone()
+                .unwrap_or_else(|| self.data.notification_types.clone()),
+            methods.as_ref().unwrap_or(&self.data.methods),
+        )?;
         ensure!(
             !(self.data.is_revoked && req.is_revoked == Some(false)),
             "Cannot unrevoke a client"
@@ -715,8 +746,9 @@ impl NwcClient {
         }
         if let Some(methods) = methods {
             self.data.methods = methods;
-            self.refresh_info_event(rng, now);
         }
+        self.data.notification_types = notification_types;
+        self.refresh_info_event(rng, now);
         if let Some(expires_at) = req.expires_at {
             self.data.expires_at = expires_at;
         }
@@ -862,14 +894,19 @@ impl NwcClient {
     }
 }
 
-/// The NWC extension specs a client granted `methods` can use: those defining
-/// any of `methods`, e.g. `"05"`, and NWC-06 `metadata`, which we always keep.
+/// The NWC extension specs a client granted `methods` and
+/// `notification_types` can use: those defining any of them, e.g. `"05"`, and
+/// NWC-06 `metadata`, which we always keep.
 pub(crate) fn extensions(
     methods: &BTreeSet<NwcMethod>,
+    notification_types: &BTreeSet<NwcNotificationType>,
 ) -> BTreeSet<&'static str> {
-    let mut extensions = methods
+    let method_extensions = methods.iter().filter_map(NwcMethod::extension);
+    let notification_extensions = notification_types
         .iter()
-        .filter_map(NwcMethod::extension)
+        .filter_map(NwcNotificationType::extension);
+    let mut extensions = method_extensions
+        .chain(notification_extensions)
         .collect::<BTreeSet<_>>();
     extensions.insert("06");
     extensions
@@ -927,6 +964,28 @@ pub(crate) fn grant_methods(
     );
     methods.insert(NwcMethod::GetInfo);
     Ok(methods)
+}
+
+/// Validate the NWC notification types a Lexe client requests to grant an NWC
+/// client granted `methods`. A client is only notified of payments it could
+/// already read, so it must be granted a method that reads payments, which in
+/// turn requires the Lexe client to hold a permission to read them.
+pub(crate) fn grant_notification_types(
+    notification_types: BTreeSet<NwcNotificationType>,
+    methods: &BTreeSet<NwcMethod>,
+) -> anyhow::Result<BTreeSet<NwcNotificationType>> {
+    for notification_type in &notification_types {
+        if let NwcNotificationType::Unknown(_) = notification_type {
+            bail!("Unsupported NWC notification type: {notification_type}");
+        }
+    }
+    let reads_payments = methods.contains(&NwcMethod::LookupInvoice)
+        || methods.contains(&NwcMethod::ListTransactions);
+    ensure!(
+        notification_types.is_empty() || reads_payments,
+        "NWC notifications require `lookup_invoice` or `list_transactions`"
+    );
+    Ok(notification_types)
 }
 
 /// The permissions a Lexe client must hold to grant an NWC client `methods`.
@@ -1027,6 +1086,7 @@ mod test {
             ]),
             expires_at: None,
             is_revoked: false,
+            notification_types: BTreeSet::new(),
         }
     }
 
@@ -1408,6 +1468,7 @@ mod test {
             expires_at,
             budget: Default::default(),
             is_revoked: None,
+            notification_types: None,
         };
 
         // Labels are at most `MAX_LABEL_LEN` bytes
@@ -1434,6 +1495,31 @@ mod test {
             BTreeSet::from([NwcMethod::GetInfo, NwcMethod::GetBalance]);
         assert_eq!(client.data.methods, granted);
         assert!(!client.info_event_is_stale());
+
+        // Notification types are granted and advertised, unless unsupported
+        // or the client can't read payments
+        let set_notifications =
+            |notification_types, methods| UpdateNwcClientRequest {
+                notification_types: Some(notification_types),
+                ..update(None, methods, None)
+            };
+        let received = BTreeSet::from([NwcNotificationType::PaymentReceived]);
+        let req = set_notifications(received.clone(), None);
+        client.update(&mut rng, &req, now).unwrap_err();
+        let lookup = BTreeSet::from([NwcMethod::LookupInvoice]);
+        let unknown = NwcNotificationType::Unknown(Box::from("hold_invoice"));
+        let req =
+            set_notifications(BTreeSet::from([unknown]), Some(lookup.clone()));
+        client.update(&mut rng, &req, now).unwrap_err();
+        assert!(client.notification_types().is_empty());
+        let req = set_notifications(received.clone(), Some(lookup));
+        client.update(&mut rng, &req, now).unwrap();
+        assert_eq!(client.notification_types(), &received);
+        assert!(!client.info_event_is_stale());
+        // Nor can it later lose its payment reads while keeping notifications
+        let methods = BTreeSet::from([NwcMethod::GetBalance]);
+        let req = update(None, Some(methods), None);
+        client.update(&mut rng, &req, now).unwrap_err();
 
         // The expiration can be set and cleared
         let req = update(None, None, Some(Some(now)));
@@ -1546,7 +1632,7 @@ mod test {
         let fresh =
             serde_json::from_slice::<nostr::Event>(&client.info_event).unwrap();
         let stranger = nostr::Keys::generate_with_rng(&mut rng);
-        let foreign = NwcClient::info_event_builder(client.methods())
+        let foreign = NwcClient::info_event_builder(&client.data)
             .sign_with_ctx(&SECP256K1, &mut rng, &Instant::now(), &stranger)
             .unwrap();
         client.info_event = serde_json::to_vec(&foreign).unwrap();
@@ -1558,16 +1644,17 @@ mod test {
         assert!(client.refresh_info_event(&mut rng, now));
     }
 
-    /// A client's info event advertises just its granted methods, and the
-    /// extension specs they can use.
+    /// A client's info event advertises just its granted methods and
+    /// notification types, and the extension specs they can use.
     #[test]
     fn test_info_event_granted_methods() {
         let mut rng = FastRng::from_u64(20261021);
         let now = TimestampMs::from_secs_u32(20261021);
-        let info_event = |rng: &mut FastRng, methods| {
+        let info_event = |rng: &mut FastRng, methods, notification_types| {
             let data = NwcClientData {
                 label: "test".to_owned(),
                 methods,
+                notification_types,
                 expires_at: None,
                 is_revoked: false,
             };
@@ -1581,25 +1668,39 @@ mod test {
             );
             serde_json::from_slice::<nostr::Event>(&client.info_event).unwrap()
         };
-        let extensions = |event: &nostr::Event| {
+        let tag = |event: &nostr::Event, kind| {
             event
                 .tags
-                .find(nostr::TagKind::custom("extensions"))
+                .find(nostr::TagKind::custom(kind))
                 .and_then(nostr::Tag::content)
                 .map(str::to_owned)
         };
+        let extensions = |event: &nostr::Event| tag(event, "extensions");
+        let notifications = |event: &nostr::Event| tag(event, "notifications");
 
         let methods = BTreeSet::from([NwcMethod::MakeInvoice]);
-        let event = info_event(&mut rng, methods);
+        let event = info_event(&mut rng, methods.clone(), BTreeSet::new());
         assert_eq!(event.content, "make_invoice");
         assert_eq!(extensions(&event).as_deref(), Some("06"));
+        assert_eq!(notifications(&event), None);
+
+        let notification_types = BTreeSet::from([
+            NwcNotificationType::PaymentReceived,
+            NwcNotificationType::PaymentSent,
+        ]);
+        let event = info_event(&mut rng, methods, notification_types);
+        assert_eq!(extensions(&event).as_deref(), Some("02 06"));
+        assert_eq!(
+            notifications(&event).as_deref(),
+            Some("payment_received payment_sent"),
+        );
 
         let methods = BTreeSet::from([
             NwcMethod::MakeInvoice,
             NwcMethod::ListTransactions,
             NwcMethod::PayKeysend,
         ]);
-        let event = info_event(&mut rng, methods);
+        let event = info_event(&mut rng, methods, BTreeSet::new());
         assert_eq!(event.content, "make_invoice list_transactions pay_keysend");
         assert_eq!(extensions(&event).as_deref(), Some("04 05 06"));
     }

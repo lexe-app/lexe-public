@@ -101,6 +101,8 @@ pub struct NwcClientInfo {
     pub label: String,
     /// The NWC methods granted to this connection.
     pub methods: BTreeSet<nip47::NwcMethod>,
+    /// The NWC notification types granted to this connection.
+    pub notification_types: BTreeSet<nip47::NwcNotificationType>,
     /// The connection's budget. [`None`] means no spending limit.
     pub budget: Option<BudgetInfo>,
     /// When this connection was created.
@@ -144,6 +146,9 @@ pub struct CreateNwcClientRequest {
     /// client is granted. Must include another method. Each must be
     /// supported, and the caller must hold the permission to grant it.
     pub methods: BTreeSet<nip47::NwcMethod>,
+    /// The NWC notification types to grant this client. Each must be
+    /// supported. May be empty.
+    pub notification_types: BTreeSet<nip47::NwcNotificationType>,
     /// The spending budget to enforce for this client.
     pub budget: BudgetParams,
     /// The time after which the node should reject this client.
@@ -167,6 +172,9 @@ pub struct UpdateNwcClientRequest {
     /// Set the NWC methods granted to this client, like
     /// [`CreateNwcClientRequest::methods`].
     pub methods: Option<BTreeSet<nip47::NwcMethod>>,
+    /// Set the NWC notification types granted to this client, like
+    /// [`CreateNwcClientRequest::notification_types`].
+    pub notification_types: Option<BTreeSet<nip47::NwcNotificationType>>,
     /// Set this client's expiration (`Some(None)` means never expire).
     #[serde(default, skip_serializing_if = "none", with = "optopt")]
     pub expires_at: Option<Option<TimestampMs>>,
@@ -180,9 +188,11 @@ pub struct UpdateNwcClientRequest {
 
 impl UpdateNwcClientRequest {
     /// Whether this update changes the client's grant: its methods,
-    /// expiration, or budget. Relabeling and revoking don't change the grant.
+    /// notification types, expiration, or budget. Relabeling and revoking
+    /// don't change the grant.
     pub fn changes_grant(&self) -> bool {
         self.methods.is_some()
+            || self.notification_types.is_some()
             || self.expires_at.is_some()
             || !self.budget.is_noop()
     }
@@ -556,6 +566,9 @@ pub mod nip47 {
             proptest(strategy = "arbitrary::any_vec_simple_string()")
         )]
         pub extensions: Vec<String>,
+        /// The NWC-02 notification types granted to this connection, if any.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        pub notifications: Vec<NwcNotificationType>,
     }
 
     /// Response for the `get_balance` method.
@@ -1098,6 +1111,7 @@ mod test {
             block_hash: Network::Mainnet.genesis_block_hash(),
             methods: vec![NwcMethod::GetInfo],
             extensions: Vec::new(),
+            notifications: Vec::new(),
         };
         let block_hash =
             serde_json::to_value(info).unwrap()["block_hash"].take();

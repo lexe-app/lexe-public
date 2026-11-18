@@ -1061,6 +1061,9 @@ pub(super) async fn create_nwc_client(
     // itself, plus those every client is granted
     let methods =
         nwc::grant_methods(req.methods).map_err(NodeApiError::command)?;
+    let notification_types =
+        nwc::grant_notification_types(req.notification_types, &methods)
+            .map_err(NodeApiError::command)?;
     auth.require_nwc_create_covered(
         &nwc::required_permissions(&methods),
         req.expires_at,
@@ -1106,6 +1109,7 @@ pub(super) async fn create_nwc_client(
         NwcClientData {
             label: req.label,
             methods,
+            notification_types,
             expires_at: req.expires_at,
             is_revoked: false,
         },
