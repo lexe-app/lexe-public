@@ -56,7 +56,10 @@ use lexe_common::{
 };
 use lexe_crypto::rng::SysRng;
 use lexe_ln::{
-    command::{CreateInvoiceCaller, PayInvoiceCaller, PayInvoiceRequestInner},
+    command::{
+        CreateInvoiceCaller, InsufficientBalance, PayInvoiceCaller,
+        PayInvoiceRequestInner,
+    },
     payments::{PaymentV2, outbound::LxOutboundPaymentFailure},
 };
 use lexe_std::const_assert;
@@ -426,9 +429,10 @@ async fn pay_invoice(
     )
     .await
     .map_err(|err| {
-        let over_budget = err.chain().any(|cause| cause.is::<BudgetExceeded>());
-        if over_budget {
+        if err.chain().any(|cause| cause.is::<BudgetExceeded>()) {
             NwcError::quota_exceeded(err)
+        } else if err.chain().any(|cause| cause.is::<InsufficientBalance>()) {
+            NwcError::insufficient_balance(err)
         } else {
             NwcError::payment_failed(err)
         }

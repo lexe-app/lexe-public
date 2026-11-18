@@ -909,6 +909,13 @@ pub mod nip47 {
             }
         }
 
+        pub fn insufficient_balance(message: impl fmt::Display) -> Self {
+            Self {
+                code: NwcErrorCode::InsufficientBalance,
+                message: format!("{message:#}"),
+            }
+        }
+
         pub fn other(message: impl fmt::Display) -> Self {
             Self {
                 code: NwcErrorCode::Other,
