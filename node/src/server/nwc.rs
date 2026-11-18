@@ -57,9 +57,7 @@ use lexe_common::{
 use lexe_crypto::rng::SysRng;
 use lexe_ln::{
     command::{CreateInvoiceCaller, PayInvoiceCaller, PayInvoiceRequestInner},
-    payments::{
-        PaymentV2, PaymentWithMetadata, outbound::LxOutboundPaymentFailure,
-    },
+    payments::{PaymentV2, outbound::LxOutboundPaymentFailure},
 };
 use lexe_std::const_assert;
 use serde::{Deserialize, Serialize};
@@ -547,7 +545,7 @@ async fn lookup_invoice(
         .await
         .map_err(NwcError::internal)?
         .ok_or_else(|| NwcError::not_found("Invoice not found"))?;
-    nwc_transaction(pwm)
+    nwc::nwc_transaction(pwm)
         .ok_or_else(|| NwcError::internal("Not a Lightning payment"))
 }
 
@@ -598,7 +596,7 @@ async fn list_transactions(
         .into_iter()
         .map(|pwm| {
             let id = pwm.payment.id();
-            nwc_transaction(pwm).ok_or_else(|| {
+            nwc::nwc_transaction(pwm).ok_or_else(|| {
                 NwcError::internal(format!("Payment {id} isn't a transaction"))
             })
         })
@@ -607,51 +605,5 @@ async fn list_transactions(
     Ok(ListTransactionsResponse {
         transactions,
         total_count,
-    })
-}
-
-/// The NIP-47 transaction for a payment, or `None` if NWC can't represent it,
-/// e.g. on-chain payments.
-fn nwc_transaction(pwm: PaymentWithMetadata) -> Option<NwcTransaction> {
-    let payment = &pwm.payment;
-    let payment_hash = payment.payment_hash()?;
-
-    let transaction_type = match payment.direction() {
-        PaymentDirection::Inbound => NwcTransactionType::Incoming,
-        PaymentDirection::Outbound => NwcTransactionType::Outgoing,
-        PaymentDirection::Info => return None,
-    };
-    let (tx_state, settled_at) = match (payment.status(), transaction_type) {
-        (PaymentStatus::Pending, _) => (NwcTransactionState::Pending, None),
-        (PaymentStatus::Completed, _) =>
-            (NwcTransactionState::Settled, payment.finalized_at()),
-        // Incoming payments only fail if their invoice expired or was
-        // canceled. Either way, it can't be paid.
-        (PaymentStatus::Failed, NwcTransactionType::Incoming) =>
-            (NwcTransactionState::Expired, None),
-        (PaymentStatus::Failed, NwcTransactionType::Outgoing) =>
-            (NwcTransactionState::Failed, None),
-    };
-    let created_at = payment.created_at().unwrap_or_else(TimestampMs::now);
-
-    let invoice = pwm.metadata.invoice.as_deref().cloned();
-    Some(NwcTransaction {
-        transaction_type,
-        state: tx_state,
-        description: invoice
-            .as_ref()
-            .and_then(Invoice::description_str)
-            .map(str::to_owned),
-        description_hash: invoice.as_ref().and_then(Invoice::description_hash),
-        preimage: payment.preimage(),
-        payment_hash,
-        // Unpaid amountless invoices have no amount
-        amount_msat: payment.amount().map_or(0, |amount| amount.msat()),
-        fees_paid_msat: payment.fee().msat(),
-        created_at_secs: created_at.to_secs(),
-        expires_at_secs: payment.expires_at().map(TimestampMs::to_secs),
-        settled_at_secs: settled_at.map(TimestampMs::to_secs),
-        invoice,
-        metadata: pwm.metadata.opaque_metadata,
     })
 }
