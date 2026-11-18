@@ -506,7 +506,7 @@ where
 /// For JIT channel opens, we specifically wait for `Ready` since the channel
 /// opens quickly. For regular opens, we return on any channel event.
 async fn wait_for_our_channel_open_event(
-    channel_events_rx: &mut EventsRx<'_, ChannelEvent>,
+    channel_events_rx: &mut EventsRx<ChannelEvent>,
     is_jit_channel: bool,
     user_channel_id: &UserChannelId,
 ) -> anyhow::Result<OpenChannelResponse> {

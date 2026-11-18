@@ -761,7 +761,7 @@ where
     }
 
     /// Subscribe to [`PaymentFinalized`] events published from now on.
-    pub fn subscribe_finalized(&self) -> EventsRx<'_, PaymentFinalized> {
+    pub fn subscribe_finalized(&self) -> EventsRx<PaymentFinalized> {
         self.finalized_bus.subscribe()
     }
 

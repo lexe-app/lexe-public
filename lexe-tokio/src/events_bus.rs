@@ -46,22 +46,22 @@ impl<T: Clone> EventsBus<T> {
     ///
     /// Be sure to start tailing events quickly so they don't queue up and you
     /// don't lose events.
-    pub fn subscribe(&self) -> EventsRx<'_, T> {
+    pub fn subscribe(&self) -> EventsRx<T> {
         EventsRx::subscribe(&self.event_tx)
     }
 }
 
-pub struct EventsRx<'a, T> {
-    // Hold on to this sender handle so the channel can't shutdown while we're
+pub struct EventsRx<T> {
+    // Hold on to a sender handle so the channel can't shutdown while we're
     // waiting.
-    _event_tx: &'a broadcast::Sender<T>,
+    _event_tx: broadcast::Sender<T>,
     event_rx: broadcast::Receiver<T>,
 }
 
-impl<'a, T: Clone> EventsRx<'a, T> {
-    fn subscribe(event_tx: &'a broadcast::Sender<T>) -> Self {
+impl<T: Clone> EventsRx<T> {
+    fn subscribe(event_tx: &broadcast::Sender<T>) -> Self {
         Self {
-            _event_tx: event_tx,
+            _event_tx: event_tx.clone(),
             event_rx: event_tx.subscribe(),
         }
     }
