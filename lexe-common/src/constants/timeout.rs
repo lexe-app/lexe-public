@@ -132,8 +132,8 @@ pub mod user_node_run_api {
     use super::*;
 
     /// Handling timeout for the node's user-facing server. Generous because
-    /// `[preflight_]pay_invoice` may compute `max_flow`, which takes ~30s at
-    /// 10 iterations and ~50s at 17 iterations.
+    /// `[preflight_]pay_invoice` may compute `max_flow` (~30s at its 10
+    /// iterations) before failing.
     /// See `compute_max_flow_to_recipient` for more details.
     pub const SERVER_HANDLER_TIMEOUT: Duration = Duration::from_secs(60);
 
