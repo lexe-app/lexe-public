@@ -131,6 +131,15 @@ impl NwcEncryption {
             None => Ok(Self::Nip44),
         }
     }
+
+    /// The kind of our NWC-02 notifications encrypted with this scheme.
+    fn notification_kind(self) -> nostr::Kind {
+        match self {
+            Self::Nip04 => nostr::Kind::WalletConnectNotification, // 23196
+            // `nostr` 0.44 has no name for it
+            Self::Nip44 => nostr::Kind::Custom(23197),
+        }
+    }
 }
 
 /// An NWC request, verified and decrypted by [`NwcClient::open_request`].
@@ -961,32 +970,28 @@ impl NwcClient {
         Ok(event)
     }
 
-    /// NIP-44 NWC notifications. `nostr`'s
-    /// [`Kind::WalletConnectNotification`] is the legacy NIP-04 kind (23196).
-    ///
-    /// [`Kind::WalletConnectNotification`]: nostr::Kind::WalletConnectNotification
-    const NOTIFICATION_KIND: nostr::Kind = nostr::Kind::Custom(23197);
-
-    /// Build a signed NWC-02 notification event for this client: the
-    /// notification, NIP-44 encrypted, tagged with the client's public key,
+    /// Build this client's signed NWC-02 notification events: the
+    /// notification encrypted with each scheme, since NWC-02 asks wallets that
+    /// support both to publish both, each tagged with the client's public key
     /// and signed with the wallet service's secret key.
-    pub(crate) fn build_notification(
+    pub(crate) fn build_notifications(
         &self,
         rng: &mut impl Crng,
         notification_json: &str,
-    ) -> anyhow::Result<nostr::Event> {
-        let content = self.encrypt_response(
-            rng,
-            NwcEncryption::Nip44,
-            notification_json,
-        )?;
+    ) -> anyhow::Result<[nostr::Event; 2]> {
         let client_nostr_pk = convert::to_nostr_pk(self.keys.client_nostr_pk());
         let now = Instant::now();
 
-        let event = nostr::EventBuilder::new(Self::NOTIFICATION_KIND, content)
-            .tag(nostr::Tag::public_key(client_nostr_pk))
-            .sign_with_ctx(&SECP256K1, rng, &now, &self.keys.wallet_keys)?;
-        Ok(event)
+        let mut build = |encryption: NwcEncryption| {
+            let content =
+                self.encrypt_response(rng, encryption, notification_json)?;
+            let kind = encryption.notification_kind();
+            let event = nostr::EventBuilder::new(kind, content)
+                .tag(nostr::Tag::public_key(client_nostr_pk))
+                .sign_with_ctx(&SECP256K1, rng, &now, &self.keys.wallet_keys)?;
+            anyhow::Ok(event)
+        };
+        Ok([build(NwcEncryption::Nip44)?, build(NwcEncryption::Nip04)?])
     }
 
     /// Whether to notify this client of a completed payment: it must be valid,
@@ -2105,6 +2110,43 @@ mod test {
         assert_eq!(request(Some("nip04"), &nip44).unwrap(), Nip04);
         assert_eq!(request(Some("nip44_v2"), &nip04).unwrap(), Nip44);
         request(Some("nip44_v3"), &nip44).unwrap_err();
+    }
+
+    /// Each notification is signed and encrypted to the client once per
+    /// scheme, as that scheme's kind.
+    #[test]
+    fn test_build_notifications() {
+        let mut rng = FastRng::from_u64(2026111902);
+        let now = TimestampMs::from_secs_u32(2026111902);
+        let (client, connection_string) = NwcClient::new(
+            &mut rng,
+            &test_nwc_master_key(),
+            DeployEnv::Prod,
+            &test_username(),
+            test_data("test"),
+            now,
+        );
+        let client_keys = parse_client_keys(&connection_string);
+        let client_sk = client_keys.secret_key();
+        let wallet_pk = client.keys.wallet_keys.public_key;
+
+        let json = r#"{"notification_type":"payment_received"}"#;
+        let [nip44_event, nip04_event] =
+            client.build_notifications(&mut rng, json).unwrap();
+        for event in [&nip44_event, &nip04_event] {
+            event.verify().unwrap();
+            assert_eq!(event.pubkey, wallet_pk);
+            let p_tags = event.tags.public_keys().collect::<Vec<_>>();
+            assert_eq!(p_tags, [&client_keys.public_key]);
+        }
+        assert_eq!(nip44_event.kind, nostr::Kind::Custom(23197));
+        assert_eq!(nip04_event.kind, nostr::Kind::WalletConnectNotification);
+        let nip44_json =
+            nip44::decrypt(client_sk, &wallet_pk, &nip44_event.content);
+        assert_eq!(nip44_json.unwrap(), json);
+        let nip04_json =
+            nip04::decrypt(client_sk, &wallet_pk, &nip04_event.content);
+        assert_eq!(nip04_json.unwrap(), json);
     }
 
     /// Pins [`NwcClient::MAX_RESPONSE_LEN`] to `nostr`'s limit.

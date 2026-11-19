@@ -119,7 +119,7 @@ async fn notify(
         return Ok(());
     }
 
-    // Serialize once, then encrypt and sign for each recipient
+    // Serialize once, then encrypt and sign for each recipient and scheme
     let payload = NwcNotificationPayload {
         notification_type,
         notification,
@@ -131,15 +131,14 @@ async fn notify(
         "Notification too large to encrypt",
     );
     let mut rng = SysRng::new();
-    let events = recipients
-        .iter()
-        .map(|client| {
-            let event = client.build_notification(&mut rng, &json)?;
+    let mut events = Vec::with_capacity(2 * recipients.len());
+    for client in &recipients {
+        for event in client.build_notifications(&mut rng, &json)? {
             let event_json = serde_json::to_vec(&event)
                 .context("Failed to serialize notification event")?;
-            Ok((client.client_nostr_pk(), Bytes::from(event_json)))
-        })
-        .collect::<anyhow::Result<Vec<_>>>()?;
+            events.push((client.client_nostr_pk(), Bytes::from(event_json)));
+        }
+    }
 
     let pushes = events.into_iter().map(|(client_nostr_pk, event)| async move {
         let push = relay_api.nwc_notification(event);

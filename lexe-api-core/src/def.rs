@@ -1173,10 +1173,11 @@ pub trait NodeLspApi {
 pub trait NodeRelayApi {
     /// POST /node/v1/nwc_notification [`Bytes`] -> [`Empty`]
     ///
-    /// The body is a signed NWC notification event (kind 23197), encoded as
-    /// JSON. The relay accepts it only if it's signed by the wallet key of the
-    /// one valid client it `p`-tags. `Ok` means the relay accepted the event
-    /// for fan-out to its subscriptions, not that any client received it.
+    /// The body is a signed NWC notification event (kind 23196 or 23197),
+    /// encoded as JSON. The relay accepts it only if it's signed by the wallet
+    /// key of the one valid client it `p`-tags. `Ok` means the relay
+    /// accepted the event for fan-out to its subscriptions, not that any
+    /// client received it.
     async fn nwc_notification(
         &self,
         event: Bytes,
