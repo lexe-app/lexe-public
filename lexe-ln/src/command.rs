@@ -752,8 +752,11 @@ where
     PS: LexePaymentsPersister,
     FRA: LexeFiatRatesApi,
 {
-    let amount = &req.amount;
-    info!("Handling create_invoice command for {amount:?} sats");
+    match req.amount {
+        Some(amount) =>
+            info!("Handling create_invoice command for {amount} sats"),
+        None => info!("Handling create_invoice command for any amount"),
+    }
 
     let cltv_expiry = match caller {
         CreateInvoiceCaller::UserNode { .. } =>
@@ -908,7 +911,7 @@ where
             let partner_fee = validate::inbound_partner_fee(
                 user_exists_fn,
                 partners,
-                *amount,
+                req.amount,
                 user_pk,
                 partner_pk,
                 req.partner_prop_fee,
