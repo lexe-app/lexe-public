@@ -995,19 +995,20 @@ impl NwcClient {
     }
 
     /// Whether to notify this client of a completed payment: it must be valid,
-    /// granted `notification_type`, and able to read the payment, i.e. granted
-    /// `list_transactions`, or `lookup_invoice` and the client that made it
-    /// (`payer`).
+    /// granted `notification_type`, and able to read the payment, which the
+    /// client `payer` made.
     pub(crate) fn is_notified_of(
         &self,
         notification_type: &NwcNotificationType,
         payer: Option<&NostrPk>,
         now: TimestampMs,
     ) -> bool {
-        let methods = &self.data.methods;
-        let is_payer = payer == Some(self.keys.client_nostr_pk());
-        let sees_payment = methods.contains(&NwcMethod::ListTransactions)
-            || (methods.contains(&NwcMethod::LookupInvoice) && is_payer);
+        let sees_payment = match PaymentVisibility::of(&self.data.methods) {
+            PaymentVisibility::All => true,
+            PaymentVisibility::Own =>
+                payer == Some(self.keys.client_nostr_pk()),
+            PaymentVisibility::None => false,
+        };
         self.is_valid_at(now)
             && self.data.notification_types.contains(notification_type)
             && sees_payment
@@ -1206,13 +1207,57 @@ pub(crate) fn grant_notification_types(
                 bail!("Unsupported NWC notification type: {notification_type}"),
         }
     }
-    let reads_payments = methods.contains(&NwcMethod::LookupInvoice)
-        || methods.contains(&NwcMethod::ListTransactions);
+    let reads_payments =
+        PaymentVisibility::of(methods) != PaymentVisibility::None;
     ensure!(
         notification_types.is_empty() || reads_payments,
         "NWC notifications require `lookup_invoice` or `list_transactions`"
     );
     Ok(notification_types)
+}
+
+/// Which of the user's payments an NWC client can read.
+#[derive(Copy, Clone, Debug, Eq, PartialEq, Ord, PartialOrd)]
+enum PaymentVisibility {
+    None,
+    /// Only those it made, since it can only look payments up by hash.
+    Own,
+    All,
+}
+
+impl PaymentVisibility {
+    /// The payments an NWC client granted `methods` can read.
+    fn of(methods: &BTreeSet<NwcMethod>) -> Self {
+        methods
+            .iter()
+            .map(Self::of_method)
+            .max()
+            .unwrap_or(Self::None)
+    }
+
+    fn of_method(method: &NwcMethod) -> Self {
+        match method {
+            NwcMethod::ListTransactions => Self::All,
+            NwcMethod::LookupInvoice => Self::Own,
+            // `make_invoice` and `pay_invoice` only return the payment they
+            // create, as they create it
+            NwcMethod::GetInfo
+            | NwcMethod::GetBalance
+            | NwcMethod::GetBudget
+            | NwcMethod::MakeInvoice
+            | NwcMethod::PayInvoice => Self::None,
+            // Unsupported, so never granted
+            NwcMethod::MakeHoldInvoice
+            | NwcMethod::CancelHoldInvoice
+            | NwcMethod::SettleHoldInvoice
+            | NwcMethod::PayKeysend
+            | NwcMethod::LookupPayment
+            | NwcMethod::MakeOffer
+            | NwcMethod::Pay
+            | NwcMethod::Receive
+            | NwcMethod::Unknown(_) => Self::None,
+        }
+    }
 }
 
 /// The permissions a Lexe client must hold to grant an NWC client `methods`.
