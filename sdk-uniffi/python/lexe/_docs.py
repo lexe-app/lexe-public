@@ -3120,8 +3120,10 @@ Attributes:
     invoice: (Invoice payments only) The BOLT 11 invoice.
     client_pk: Hex-encoded public key of the Lexe SDK client which created
         this payment. (Inbound offer payments aren't tracked yet.) ``None``
-        means either root seed authentication was used, or the client was
-        never recorded.
+        means root seed authentication or an NWC client was used, or the
+        client was never recorded.
+    nwc_client_pk: Hex-encoded public key of the NWC client which created
+        this payment. Never set together with ``client_pk``.
     payer_name: (Offer payments only) Payer's self-reported name.
     message: (Offer/LNURL-pay payments) Payer-provided message.
     personal_note: Optional personal note attached to this payment. Can always

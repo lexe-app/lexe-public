@@ -26,8 +26,8 @@ use crate::{
     types::payments::{DbPaymentV2, PaymentDirection, PaymentStatus},
 };
 
-/// A Nostr x-only public key. Like `nostr::PublicKey`, it isn't validated as a
-/// curve point.
+/// A Nostr x-only public key, serialized as a 64-character hex string. Like
+/// `nostr::PublicKey`, it isn't validated as a curve point.
 #[derive(Copy, Clone, Eq, Hash, PartialEq, RefCast)]
 #[derive(Serialize, Deserialize)]
 #[cfg_attr(any(test, feature = "test-utils"), derive(Arbitrary))]

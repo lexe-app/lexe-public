@@ -47,6 +47,8 @@ pub mod util {
     pub mod ed25519 {
         pub use lexe_crypto::ed25519::PublicKey;
     }
+
+    pub use lexe_api::models::nwc::NostrPk;
 }
 
 // Reexport crates and items reachable through the stable public API surface.

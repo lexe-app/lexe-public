@@ -3920,10 +3920,14 @@ pub struct Payment {
     pub invoice: Option<Invoice>,
 
     /// Hex-encoded public key of the Lexe SDK client which created this
-    /// payment. (Inbound offer payments aren't tracked yet.) `None` means
-    /// either root seed authentication was used, or the client was never
+    /// payment. (Inbound offer payments aren't tracked yet.) `None` means root
+    /// seed authentication or an NWC client was used, or the client was never
     /// recorded.
     pub client_pk: Option<String>,
+
+    /// Hex-encoded public key of the NWC client which created this payment.
+    /// Never set together with `client_pk`.
+    pub nwc_client_pk: Option<String>,
 
     /// (Offer payments only) The payer's self-reported human-readable name.
     pub payer_name: Option<String>,
@@ -3985,6 +3989,7 @@ impl From<SdkPayment> for Payment {
             invoice,
             tx: _,
             client_pk,
+            nwc_client_pk,
             payer_name,
             message,
             personal_note,
@@ -4017,6 +4022,7 @@ impl From<SdkPayment> for Payment {
                 .map(|a| a.assume_checked_ref().to_string()),
             invoice: invoice.map(|arc| Invoice::from(&*arc)),
             client_pk: client_pk.map(|pk| pk.to_string()),
+            nwc_client_pk: nwc_client_pk.map(|pk| pk.to_string()),
             payer_name,
             message,
             personal_note,
