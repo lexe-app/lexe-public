@@ -47,6 +47,7 @@ use strum::VariantArray;
 use tracing::warn;
 
 use crate::{
+    models::nwc::NostrPk,
     types::{invoice::Invoice, offer::Offer},
     vfs::VfsFile,
 };
@@ -198,11 +199,17 @@ pub struct BasicPaymentV2 {
     // --- Notes and sender/receiver identifiers --- //
     ///
     /// The Lexe SDK client which created this payment. (Inbound offer payments
-    /// aren't tracked yet.) [`None`] means either root seed authentication was
-    /// used, or the client was never recorded.
+    /// aren't tracked yet.) [`None`] means root seed authentication or an NWC
+    /// client was used, or the client was never recorded.
     // Added in `node-v0.10.5`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub client_pk: Option<ed25519::PublicKey>,
+
+    /// The NWC client which created this payment. Never set together with
+    /// `client_pk`.
+    // Added in `node-v0.10.10`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub nwc_client_pk: Option<NostrPk>,
 
     /// (Offer payments only) The payer's self-reported human-readable name.
     #[cfg_attr(
@@ -296,7 +303,7 @@ pub struct BasicPaymentV2 {
 }
 
 // Debug the size_of `BasicPaymentV2`
-const_assert_mem_size!(BasicPaymentV2, 608);
+const_assert_mem_size!(BasicPaymentV2, 640);
 
 /// An upgradeable version of [`Option<BasicPaymentV2>`].
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -1016,6 +1023,7 @@ impl BasicPaymentV2 {
             offer: v1.offer,
             tx: None,
             client_pk: None,
+            nwc_client_pk: None,
             payer_name: None,
             message: None,
             personal_note: v1.note,

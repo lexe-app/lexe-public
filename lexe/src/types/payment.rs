@@ -221,6 +221,7 @@ impl From<BasicPaymentV2> for Payment {
             offer: _,
             tx,
             client_pk,
+            nwc_client_pk: _,
             payer_name,
             message,
             personal_note,
