@@ -975,10 +975,8 @@ impl UserNode {
             handling_timeout: Some(
                 timeout::lexe_node_run_api::SERVER_HANDLER_TIMEOUT,
             ),
-            // NOTE(phlip9): tokio mpsc channels already pre-allocate in
-            // 32-entry chunks, so might as well use that capacity.
-            buffer_size: Some(32),
-            concurrency: Some(2),
+            buffer_size: Some(constants::NODE_LEXE_API_BUFFER_SIZE),
+            concurrency: Some(constants::NODE_LEXE_API_CONCURRENCY),
             ..LayerConfig::default()
         };
         let (lexe_server_task, _lexe_url) =

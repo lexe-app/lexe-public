@@ -140,6 +140,13 @@ pub const NODE_PROVISION_DNS_SUFFIX: &str = ".provision.lexe.app";
 
 /// Max request body size for the user node's Lexe API.
 pub const NODE_LEXE_API_BODY_LIMIT: usize = 16 * 1024;
+/// Max # of requests the user node's Lexe API handles at once.
+pub const NODE_LEXE_API_CONCURRENCY: usize = 2;
+/// Max # of requests the user node's Lexe API queues once at its
+/// [`NODE_LEXE_API_CONCURRENCY`], beyond which it sheds them. tokio mpsc
+/// channels already pre-allocate in 32-entry chunks, so might as well use that
+/// capacity.
+pub const NODE_LEXE_API_BUFFER_SIZE: usize = 32;
 
 // --- Lexe LSP --- //
 // Keep in sync with the deployed LSPs.
