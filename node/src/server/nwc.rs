@@ -35,9 +35,9 @@ use lexe_api::{
                 GetBalanceResponse, GetBudgetResponse, GetInfoResponse,
                 ListTransactionsRequest, ListTransactionsResponse,
                 LookupInvoiceRequest, MakeInvoiceRequest, NwcError,
-                NwcErrorCode, NwcExtension, NwcMethod, NwcRequestPayload,
-                NwcResponsePayload, NwcTransaction, NwcTransactionState,
-                NwcTransactionType, PayInvoiceRequest, PayInvoiceResponse,
+                NwcExtension, NwcMethod, NwcRequestPayload, NwcResponsePayload,
+                NwcTransaction, NwcTransactionState, NwcTransactionType,
+                PayInvoiceRequest, PayInvoiceResponse,
             },
         },
     },
@@ -68,7 +68,7 @@ use tokio::time::Instant;
 use tracing::warn;
 
 use crate::{
-    nwc::{self, MethodGrant, NwcClient, NwcEncryption, NwcRequest},
+    nwc::{self, MethodGrant, NwcClient, NwcRequest},
     server::RouterState,
 };
 
@@ -137,17 +137,8 @@ pub(super) async fn handle_nwc_request(
         .context("Failed to parse NWC request")
         .map_err(NodeApiError::command)?;
 
-    let resp_json = match encryption {
-        NwcEncryption::Nip04 => {
-            let error = NwcError {
-                code: NwcErrorCode::UnsupportedEncryption,
-                message: "NIP-04 is unsupported; use NIP-44".to_owned(),
-            };
-            error_json(&req_payload.method, error)
-        }
-        NwcEncryption::Nip44 =>
-            dispatch(state, &nwc_client, &req_payload, now, received).await,
-    };
+    let resp_json =
+        dispatch(state, &nwc_client, &req_payload, now, received).await;
 
     let mut rng = SysRng::new();
     let resp_content = nwc_client

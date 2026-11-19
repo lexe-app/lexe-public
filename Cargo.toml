@@ -320,9 +320,9 @@ lightning-types = "0.4.0-beta1"
 # Required by tokio
 mio = "0.8"
 # Used by node to encode and decode NWC requests.
-# `nip04` is deprecated, insecure encryption. It's enabled ONLY so the node can
-# reject NIP-04 NWC requests with an error the client can read. Don't use it for
-# anything else. See `node::nwc::NwcEncryption`.
+# `nip04` is deprecated, weak encryption, enabled only for legacy NWC clients.
+# Its ciphertexts are unauthenticated, so only decrypt them after verifying
+# their event's signature. See `node::nwc::NwcClient::open_request`.
 # TODO(phlip9): nostr 0.45 needs secp256k1 0.30, bitcoin_hashes 1.x, and
 # bech32 0.12, duplicating rust-bitcoin's. Wait for a rust-bitcoin past 0.32.
 nostr = { version = "0.44.8", features = ["nip04", "nip44"] }

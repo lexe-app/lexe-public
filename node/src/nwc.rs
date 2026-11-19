@@ -92,16 +92,12 @@ pub(crate) mod convert {
 
 /// How an NWC request's content, and so our response's, is encrypted.
 ///
-/// We only support NIP-44. NIP-04 is deprecated and insecure, but some clients
-/// (e.g. Damus, `nostr-tools`) still send it, and NIP-47 says to reject it with
-/// `UNSUPPORTED_ENCRYPTION`. That error is only useful if the client can read
-/// it, and the client must find the request's method in its `result_type`, so
-/// we decrypt the request and encrypt the error with NIP-04. Rejecting NIP-04
-/// requests is the ONLY use of NIP-04, and the only reason we enable `nostr`'s
-/// `nip04` feature.
+/// NIP-04 is deprecated and weaker than NIP-44, e.g. its ciphertexts are
+/// unauthenticated and unpadded, but many clients (e.g. Damus, Primal) only
+/// speak NIP-04. It's still confidential, and the client's signature
+/// authenticates its requests; see [`NwcClient::open_request`].
 #[derive(Copy, Clone, Debug, Eq, PartialEq)]
 pub(crate) enum NwcEncryption {
-    /// Only used to reject the request; see above.
     Nip04,
     Nip44,
 }
@@ -720,8 +716,8 @@ impl NwcClient {
     /// The unsigned `13194` info event. Its content lists the granted
     /// methods, its `extensions` tag the NWC extension specs they can use,
     /// its `notifications` tag any granted notification types, and its
-    /// `encryption` tag advertises NIP-44; clients assume NIP-04 if that tag
-    /// is absent.
+    /// `encryption` tag the schemes we accept; clients assume NIP-04 only if
+    /// that tag is absent.
     fn info_event_builder(data: &NwcClientData) -> nostr::EventBuilder {
         let NwcClientData {
             methods,
@@ -735,7 +731,7 @@ impl NwcClient {
             .join(" ");
         let encryption = nostr::Tag::custom(
             nostr::TagKind::custom("encryption"),
-            ["nip44_v2"],
+            ["nip44_v2 nip04"],
         );
         let extensions = extensions(methods, notification_types)
             .iter()
@@ -884,11 +880,13 @@ impl NwcClient {
 
     /// Decrypt an NWC request's content.
     ///
-    /// [NIP-44] uses ECDH to derive a shared secret from both parties'
-    /// keypairs, then authenticated encryption (ChaCha20 + HMAC-SHA256).
-    /// The HMAC provides integrity: decryption fails if the payload was
-    /// encrypted with different keys, protecting against spoofed client pks.
+    /// Both schemes use ECDH to derive a shared secret from both parties'
+    /// keypairs. [NIP-44] then uses authenticated encryption (ChaCha20 +
+    /// HMAC-SHA256), so decryption fails if the payload was encrypted with
+    /// different keys, protecting against spoofed client pks. [NIP-04] uses
+    /// unauthenticated AES-256-CBC; see [`Self::open_request`].
     ///
+    /// [NIP-04]: https://github.com/nostr-protocol/nips/blob/master/04.md
     /// [NIP-44]: https://github.com/nostr-protocol/nips/blob/master/44.md
     fn decrypt_request(
         &self,
@@ -1920,7 +1918,7 @@ mod test {
             .tags
             .find(nostr::TagKind::custom("encryption"))
             .expect("Missing encryption tag");
-        assert_eq!(encryption.content(), Some("nip44_v2"));
+        assert_eq!(encryption.content(), Some("nip44_v2 nip04"));
 
         // Refreshing again is a no-op...
         assert!(!client.refresh_info_event(&mut rng, now));
