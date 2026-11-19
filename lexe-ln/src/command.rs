@@ -875,10 +875,10 @@ where
             // Build the last hop hint for the payer to route with.
             let last_hop_hint =
                 LastHopHint::new(lsp_info, *intercept_scid, &channels);
+            debug!("Including route hint: {last_hop_hint}");
             last_hop_hint.invoice_route_hints()
         }
     };
-    debug!("Including route hints: {route_hints:?}");
     for hint in route_hints {
         builder = builder.private_route(hint);
     }

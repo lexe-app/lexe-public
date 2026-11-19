@@ -2,6 +2,7 @@
 
 use std::{
     cmp::{max, min},
+    fmt,
     sync::{Arc, Mutex},
 };
 
@@ -559,6 +560,22 @@ impl<'a> LastHopHint<'a> {
             htlc_maximum_msat: Some(self.htlc_maximum_msat),
         };
         vec![RouteHint(vec![last_hop_hint])]
+    }
+}
+
+/// Omits the LSP's node pk and HTLC maximum, which don't vary per hint.
+impl fmt::Display for LastHopHint<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let scid = self.intercept_scid;
+        let base_fee_msat = self.base_fee_msat;
+        let prop_fee_ppm = self.prop_fee_ppm;
+        let cltv_expiry_delta = self.cltv_expiry_delta;
+        let htlc_minimum_msat = self.htlc_minimum_msat;
+        write!(
+            f,
+            "scid={scid} fee={base_fee_msat}msat+{prop_fee_ppm}ppm \
+             cltv_delta={cltv_expiry_delta} htlc_min={htlc_minimum_msat}msat"
+        )
     }
 }
 
