@@ -1885,6 +1885,7 @@ const Payment dummyOfferOutboundPayment01 = Payment(
   feesMsats: 33000 * 5,
   status: PaymentStatus.completed,
   statusStr: "completed",
+  clientPk: "2f5c9e1a7b3d84f60c1e9a2b4d6f80a3c5e7091b2d4f60a8c1e3b5d7f9a1c3e5",
   message: "Thanks for building this project.",
   personalNote: "Donation",
   createdAt: 1748993362000,

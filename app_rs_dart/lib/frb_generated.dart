@@ -5566,8 +5566,8 @@ class AppRsApiImpl extends AppRsApiImplPlatform implements AppRsApi {
   Payment dco_decode_payment(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 25)
-      throw Exception('unexpected arr length: expect 25 but see ${arr.length}');
+    if (arr.length != 26)
+      throw Exception('unexpected arr length: expect 26 but see ${arr.length}');
     return Payment(
       index: dco_decode_payment_created_index(arr[0]),
       kind: dco_decode_payment_kind(arr[1]),
@@ -5586,14 +5586,15 @@ class AppRsApiImpl extends AppRsApiImplPlatform implements AppRsApi {
       status: dco_decode_payment_status(arr[14]),
       statusStr: dco_decode_String(arr[15]),
       description: dco_decode_opt_String(arr[16]),
-      nwcClientPk: dco_decode_opt_String(arr[17]),
-      payerName: dco_decode_opt_String(arr[18]),
-      message: dco_decode_opt_String(arr[19]),
-      personalNote: dco_decode_opt_String(arr[20]),
-      metadata: dco_decode_opt_String(arr[21]),
-      createdAt: dco_decode_CastedPrimitive_i_64(arr[22]),
-      updatedAt: dco_decode_CastedPrimitive_i_64(arr[23]),
-      finalizedAt: dco_decode_opt_CastedPrimitive_i_64(arr[24]),
+      clientPk: dco_decode_opt_String(arr[17]),
+      nwcClientPk: dco_decode_opt_String(arr[18]),
+      payerName: dco_decode_opt_String(arr[19]),
+      message: dco_decode_opt_String(arr[20]),
+      personalNote: dco_decode_opt_String(arr[21]),
+      metadata: dco_decode_opt_String(arr[22]),
+      createdAt: dco_decode_CastedPrimitive_i_64(arr[23]),
+      updatedAt: dco_decode_CastedPrimitive_i_64(arr[24]),
+      finalizedAt: dco_decode_opt_CastedPrimitive_i_64(arr[25]),
     );
   }
 
@@ -8078,6 +8079,7 @@ class AppRsApiImpl extends AppRsApiImplPlatform implements AppRsApi {
     var var_status = sse_decode_payment_status(deserializer);
     var var_statusStr = sse_decode_String(deserializer);
     var var_description = sse_decode_opt_String(deserializer);
+    var var_clientPk = sse_decode_opt_String(deserializer);
     var var_nwcClientPk = sse_decode_opt_String(deserializer);
     var var_payerName = sse_decode_opt_String(deserializer);
     var var_message = sse_decode_opt_String(deserializer);
@@ -8104,6 +8106,7 @@ class AppRsApiImpl extends AppRsApiImplPlatform implements AppRsApi {
       status: var_status,
       statusStr: var_statusStr,
       description: var_description,
+      clientPk: var_clientPk,
       nwcClientPk: var_nwcClientPk,
       payerName: var_payerName,
       message: var_message,
@@ -10462,6 +10465,7 @@ class AppRsApiImpl extends AppRsApiImplPlatform implements AppRsApi {
     sse_encode_payment_status(self.status, serializer);
     sse_encode_String(self.statusStr, serializer);
     sse_encode_opt_String(self.description, serializer);
+    sse_encode_opt_String(self.clientPk, serializer);
     sse_encode_opt_String(self.nwcClientPk, serializer);
     sse_encode_opt_String(self.payerName, serializer);
     sse_encode_opt_String(self.message, serializer);

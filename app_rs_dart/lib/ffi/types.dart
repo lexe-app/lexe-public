@@ -696,6 +696,7 @@ sealed class Payment with _$Payment {
     required PaymentStatus status,
     required String statusStr,
     String? description,
+    String? clientPk,
     String? nwcClientPk,
     String? payerName,
     String? message,

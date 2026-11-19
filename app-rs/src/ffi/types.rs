@@ -554,6 +554,9 @@ pub struct Payment {
     pub status_str: String,
 
     pub description: Option<String>,
+    /// Hex-encoded public key of the Lexe SDK client which created this
+    /// payment.
+    pub client_pk: Option<String>,
     /// Hex-encoded public key of the NWC client which created this payment.
     pub nwc_client_pk: Option<String>,
     pub payer_name: Option<String>,
@@ -608,6 +611,7 @@ impl From<&BasicPaymentV2Rs> for Payment {
             status_str: payment.status_str.clone(),
 
             description: payment.description().map(String::from),
+            client_pk: payment.client_pk.map(|pk| pk.to_string()),
             nwc_client_pk: payment.nwc_client_pk.map(|pk| pk.to_string()),
             payer_name: payment.payer_name.clone(),
             message: payment.message.clone(),
@@ -655,6 +659,7 @@ impl From<PaymentRs> for Payment {
             status_str: value.status_msg,
 
             description,
+            client_pk: value.client_pk.map(|pk| pk.to_string()),
             nwc_client_pk: value.nwc_client_pk.map(|pk| pk.to_string()),
             payer_name: value.payer_name.as_deref().map(String::from),
             message: value.message.as_deref().map(String::from),
