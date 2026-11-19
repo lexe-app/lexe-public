@@ -38,6 +38,7 @@ const Payment paymentAllFields = Payment(
   status: PaymentStatus.completed,
   statusStr: "completed",
   description: "top-level description",
+  nwcClientPk: "nwc-client-pk-hex",
   payerName: "satoshi@bitcoin.org",
   message: "thanks for the coffee",
   personalNote: "my own note",

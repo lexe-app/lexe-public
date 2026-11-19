@@ -1853,6 +1853,8 @@ const Payment dummyInvoiceOutboundCompleted01 = Payment(
   feesMsats: 7000 * 5,
   status: PaymentStatus.completed,
   statusStr: "completed",
+  nwcClientPk:
+      "7e3c9a1f05b2d84e6a9c0f3b5d7e1a2c4f6b8d0e2a4c6e8f0b2d4f6a8c0e2a4c",
   personalNote: "stacker.news",
   metadata: '{"comment":"Great post!"}',
   createdAt: 1739487454000,

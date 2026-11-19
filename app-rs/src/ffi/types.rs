@@ -554,6 +554,8 @@ pub struct Payment {
     pub status_str: String,
 
     pub description: Option<String>,
+    /// Hex-encoded public key of the NWC client which created this payment.
+    pub nwc_client_pk: Option<String>,
     pub payer_name: Option<String>,
     pub message: Option<String>,
     pub personal_note: Option<String>,
@@ -606,6 +608,7 @@ impl From<&BasicPaymentV2Rs> for Payment {
             status_str: payment.status_str.clone(),
 
             description: payment.description().map(String::from),
+            nwc_client_pk: payment.nwc_client_pk.map(|pk| pk.to_string()),
             payer_name: payment.payer_name.clone(),
             message: payment.message.clone(),
             personal_note: payment.personal_note.as_deref().map(String::from),
@@ -652,6 +655,7 @@ impl From<PaymentRs> for Payment {
             status_str: value.status_msg,
 
             description,
+            nwc_client_pk: value.nwc_client_pk.map(|pk| pk.to_string()),
             payer_name: value.payer_name.as_deref().map(String::from),
             message: value.message.as_deref().map(String::from),
             personal_note: value.personal_note.as_deref().map(String::from),

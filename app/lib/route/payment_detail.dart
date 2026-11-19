@@ -692,6 +692,7 @@ class PaymentDetailBottomSheet extends StatelessWidget {
                   final txid = payment.txid;
                   final replacement = payment.replacement;
 
+                  final nwcClientPk = payment.nwcClientPk;
                   final metadata = payment.metadata;
 
                   final amountMsats = payment.amountMsats;
@@ -936,6 +937,13 @@ class PaymentDetailBottomSheet extends StatelessWidget {
                             ),
                           if (offer != null)
                             InfoRow(label: "Offer", value: offer.string),
+
+                          // The NWC client which created the payment
+                          if (nwcClientPk != null)
+                            InfoRow(
+                              label: "NWC client public key",
+                              value: nwcClientPk,
+                            ),
 
                           // Client-attached payment metadata
                           if (metadata != null)
