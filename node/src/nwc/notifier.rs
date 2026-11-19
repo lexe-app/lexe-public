@@ -23,7 +23,7 @@ use lexe_common::time::TimestampMs;
 use lexe_crypto::rng::SysRng;
 use lexe_ln::payments::manager::PaymentFinalized;
 use lexe_tokio::{events_bus::EventsRx, notify_once::NotifyOnce, task::LxTask};
-use tracing::{info, info_span, warn};
+use tracing::{debug, info, info_span, warn};
 
 use crate::{
     alias::PaymentsManagerType,
@@ -118,6 +118,8 @@ async fn notify(
     if recipients.is_empty() {
         return Ok(());
     }
+    let num_recipients = recipients.len();
+    debug!(%id, "Sending {notification_type} to {num_recipients} NWC clients");
 
     // Serialize once, then encrypt and sign for each recipient and scheme
     let payload = NwcNotificationPayload {

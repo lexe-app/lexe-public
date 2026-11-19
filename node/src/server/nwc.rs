@@ -65,7 +65,7 @@ use lexe_ln::{
 use lexe_std::const_assert;
 use serde::{Deserialize, Serialize};
 use tokio::time::Instant;
-use tracing::warn;
+use tracing::{Instrument, debug, info_span, warn};
 
 use crate::{
     nwc::{self, MethodGrant, NwcClient, NwcRequest},
@@ -137,8 +137,11 @@ pub(super) async fn handle_nwc_request(
         .context("Failed to parse NWC request")
         .map_err(NodeApiError::command)?;
 
-    let resp_json =
-        dispatch(state, &nwc_client, &req_payload, now, received).await;
+    let method = &req_payload.method;
+    let span = info_span!("(nwc)", %client_nostr_pk, nwc_method = %method);
+    let resp_json = dispatch(state, &nwc_client, &req_payload, now, received)
+        .instrument(span)
+        .await;
 
     let mut rng = SysRng::new();
     let resp_content = nwc_client
@@ -248,10 +251,7 @@ fn response_json<R: Serialize>(
 ) -> String {
     let (result, error) = match result {
         Ok(result) => (Some(result), None),
-        Err(error) => {
-            warn!("NWC {method} request failed: {error:?}");
-            (None, Some(error))
-        }
+        Err(error) => (None, Some(error)),
     };
     let payload = NwcResponsePayload {
         result_type: method.clone(),
@@ -265,6 +265,12 @@ fn response_json<R: Serialize>(
     if json.len() > NwcClient::MAX_RESPONSE_LEN {
         let error = NwcError::other("Response too large; request less");
         return error_json(method, error);
+    }
+
+    match payload.error {
+        None => debug!("NWC request succeeded"),
+        Some(NwcError { code, message }) =>
+            warn!("NWC request failed: {code:?}: {message}"),
     }
     json
 }
