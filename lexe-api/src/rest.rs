@@ -223,16 +223,16 @@ impl RestClient {
         let request = request_builder.build().map_err(CommonApiError::from)?;
         let (request_span, trace_id) =
             trace::client::request_span(&request, &self.from, self.to);
-        let response = self
-            .send_inner(request, &trace_id)
-            .instrument(request_span)
-            .await;
-        let res = match response {
-            Ok(Ok(resp)) => resp.read_bytes().await.map(Ok),
-            Ok(Err(api_error)) => Ok(Err(api_error)),
-            Err(common_error) => Err(common_error),
-        };
-        Self::map_response_errors::<Bytes, E>(res)
+        let response = async {
+            match self.send_inner(request, &trace_id).await {
+                Ok(Ok(resp)) => resp.read_bytes().await.map(Ok),
+                Ok(Err(api_error)) => Ok(Err(api_error)),
+                Err(common_error) => Err(common_error),
+            }
+        }
+        .instrument(request_span)
+        .await;
+        Self::map_response_errors::<Bytes, E>(response)
     }
 
     /// Sends the HTTP request, but returns a [`StreamBody`] that yields
