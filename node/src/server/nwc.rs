@@ -68,7 +68,7 @@ use tokio::time::Instant;
 use tracing::warn;
 
 use crate::{
-    nwc::{self, MethodGrant, NwcClient, NwcEncryption},
+    nwc::{self, MethodGrant, NwcClient, NwcEncryption, NwcRequest},
     server::RouterState,
 };
 
@@ -115,9 +115,9 @@ pub(super) async fn handle_nwc_request(
         .context("Failed to decode NWC request event")
         .map_err(NodeApiError::command)?;
 
-    // Look up the client the event claims to be from, then verify the event.
-    // Rejects old replays, expired events, and events not addressed to the
-    // client's wallet pk.
+    // Look up the client the event claims to be from, then verify and decrypt
+    // the event. Rejects old replays, expired events, and events not addressed
+    // to the client's wallet pk.
     let client_nostr_pk = NostrPk::from_array(req_event.pubkey.to_bytes());
     let nwc_client = state
         .nwc_clients
@@ -126,21 +126,16 @@ pub(super) async fn handle_nwc_request(
         .context("NWC client not found")
         .map_err(NodeApiError::command)?;
     let now = TimestampMs::now();
-    nwc_client
-        .verify_request_event(&req_event, now)
-        .context("Invalid NWC request event")
+    let NwcRequest {
+        event_id,
+        encryption,
+        json,
+    } = nwc_client
+        .open_request(req_event, now)
         .map_err(NodeApiError::command)?;
-
-    // Decrypt+deserialize the inner NWC request
-    let encryption =
-        NwcEncryption::of_request(&req_event).map_err(NodeApiError::command)?;
-    let decrypted_json = nwc_client
-        .decrypt_request(encryption, &req_event.content)
+    let req_payload = serde_json::from_str::<NwcRequestPayload>(&json)
+        .context("Failed to parse NWC request")
         .map_err(NodeApiError::command)?;
-    let req_payload =
-        serde_json::from_str::<NwcRequestPayload>(&decrypted_json)
-            .context("Failed to parse NWC request")
-            .map_err(NodeApiError::command)?;
 
     let resp_json = match encryption {
         NwcEncryption::Nip04 => {
@@ -160,7 +155,7 @@ pub(super) async fn handle_nwc_request(
         .map_err(NodeApiError::command)?;
 
     let resp_event = nwc_client
-        .build_response(&mut rng, req_event.id, resp_content)
+        .build_response(&mut rng, event_id, resp_content)
         .map_err(NodeApiError::command)?;
 
     let resp_event_bytes = serde_json::to_vec(&resp_event)

@@ -109,7 +109,7 @@ pub(crate) enum NwcEncryption {
 impl NwcEncryption {
     /// The scheme a request declares in its `encryption` tag. Per NIP-47, a
     /// request without one uses NIP-04.
-    pub(crate) fn of_request(event: &nostr::Event) -> anyhow::Result<Self> {
+    fn of_request(event: &nostr::Event) -> anyhow::Result<Self> {
         let encryption = event
             .tags
             .find(nostr::TagKind::custom("encryption"))
@@ -120,6 +120,18 @@ impl NwcEncryption {
             Some(other) => Err(anyhow!("Unknown NWC encryption: {other}")),
         }
     }
+}
+
+/// An NWC request, verified and decrypted by [`NwcClient::open_request`].
+pub(crate) struct NwcRequest {
+    /// The request event's id, which our response references.
+    pub event_id: nostr::EventId,
+    /// How the request is encrypted, and so how we encrypt our response.
+    pub encryption: NwcEncryption,
+    /// The decrypted [`NwcRequestPayload`] JSON.
+    ///
+    /// [`NwcRequestPayload`]: lexe_api::models::nwc::nip47::NwcRequestPayload
+    pub json: String,
 }
 
 /// Derives each NWC client's wallet service keys from the client's pk, so we
@@ -779,12 +791,33 @@ impl NwcClient {
         Ok(())
     }
 
+    /// Verify a signed NWC request from this client, then decrypt it.
+    ///
+    /// Verifying first matters: NIP-04 ciphertexts are unauthenticated, so the
+    /// client's signature is all that keeps us from decrypting forgeries, e.g.
+    /// as a padding oracle.
+    pub(crate) fn open_request(
+        &self,
+        event: nostr::Event,
+        now: TimestampMs,
+    ) -> anyhow::Result<NwcRequest> {
+        self.verify_request_event(&event, now)
+            .context("Invalid NWC request event")?;
+        let encryption = NwcEncryption::of_request(&event)?;
+        let json = self.decrypt_request(encryption, event.content)?;
+        Ok(NwcRequest {
+            event_id: event.id,
+            encryption,
+            json,
+        })
+    }
+
     /// Verify a signed NWC request from this client, rejecting requests not
     /// addressed to its wallet service key.
     ///
     /// Doesn't deduplicate requests for idempotency; the `server::nwc` module
     /// docs explain why that's safe.
-    pub(crate) fn verify_request_event(
+    fn verify_request_event(
         &self,
         event: &nostr::Event,
         now: TimestampMs,
@@ -815,7 +848,14 @@ impl NwcClient {
             .next()
             .context("Missing wallet pk")?;
 
-        // Verify event integrity (id + client signature)
+        // Check the request is addressed to the client's wallet key
+        ensure!(
+            &self.keys.wallet_keys.public_key == wallet_nostr_pk,
+            "NWC request isn't addressed to the client's wallet pk"
+        );
+
+        // Verify event integrity (id + client signature) last, since it's the
+        // most expensive check
         ensure!(
             event.pubkey.as_bytes() == self.keys.client_nostr_pk().as_array(),
             "NWC request isn't from this client"
@@ -823,12 +863,6 @@ impl NwcClient {
         event
             .verify_with_ctx(&SECP256K1)
             .context("Invalid NWC event id or signature")?;
-
-        // Check the request is addressed to the client's wallet key
-        ensure!(
-            &self.keys.wallet_keys.public_key == wallet_nostr_pk,
-            "NWC request isn't addressed to the client's wallet pk"
-        );
 
         Ok(())
     }
@@ -841,10 +875,10 @@ impl NwcClient {
     /// encrypted with different keys, protecting against spoofed client pks.
     ///
     /// [NIP-44]: https://github.com/nostr-protocol/nips/blob/master/44.md
-    pub(crate) fn decrypt_request(
+    fn decrypt_request(
         &self,
         encryption: NwcEncryption,
-        content: &str,
+        content: String,
     ) -> anyhow::Result<String> {
         let wallet_nostr_sk = self.keys.wallet_keys.secret_key();
         let client_nostr_pk = convert::to_nostr_pk(self.keys.client_nostr_pk());
@@ -854,7 +888,7 @@ impl NwcClient {
                 nip04::decrypt(wallet_nostr_sk, &client_nostr_pk, content)
                     .context("Failed to decrypt NIP-04 payload"),
             NwcEncryption::Nip44 =>
-                nip44::decrypt(wallet_nostr_sk, &client_nostr_pk, content)
+                nip44::decrypt(wallet_nostr_sk, &client_nostr_pk, &content)
                     .context("Failed to decrypt NIP-44 payload"),
         }
     }
@@ -1415,6 +1449,47 @@ mod test {
             let result = do_verify(&event, now).is_ok();
             assert_eq!(result, accepted);
         }
+    }
+
+    /// [`NwcClient::open_request`] verifies a request before decrypting it,
+    /// since NIP-04 ciphertexts are unauthenticated.
+    #[test]
+    fn test_open_request_verifies_first() {
+        let mut rng = FastRng::from_u64(2026111903);
+        let now = TimestampMs::from_secs_u32(2026111903);
+        let (client, connection_string) = NwcClient::new(
+            &mut rng,
+            &test_nwc_master_key(),
+            DeployEnv::Dev,
+            &test_username(),
+            test_data("test"),
+            now,
+        );
+        let keys = parse_client_keys(&connection_string);
+        let wallet_pk = convert::to_nostr_pk(client.keys.wallet_nostr_pk());
+
+        // Undecryptable NIP-04 content
+        let content = "garbage?iv=AAAAAAAAAAAAAAAAAAAAAA==";
+        let request = nostr::EventBuilder::new(
+            nostr::Kind::WalletConnectRequest,
+            content,
+        )
+        .custom_created_at(convert::to_nostr_ts(now))
+        .tag(nostr::Tag::public_key(wallet_pk))
+        .sign_with_ctx(&SECP256K1, &mut rng, &Instant::now(), &keys)
+        .unwrap();
+
+        let mut forged = request.clone();
+        forged.content.push('x');
+        let Err(err) = client.open_request(forged, now) else {
+            panic!("Opened a forged request");
+        };
+        assert!(format!("{err:#}").contains("signature"), "{err:#}");
+
+        let Err(err) = client.open_request(request, now) else {
+            panic!("Opened an undecryptable request");
+        };
+        assert!(format!("{err:#}").contains("Failed to decrypt"), "{err:#}");
     }
 
     #[test]
@@ -2064,7 +2139,7 @@ mod test {
                 .unwrap(),
             };
             let decrypted_request = nwc_wallet
-                .decrypt_request(encryption, &encrypted_request)
+                .decrypt_request(encryption, encrypted_request)
                 .unwrap();
             assert_eq!(decrypted_request, request_payload);
 
