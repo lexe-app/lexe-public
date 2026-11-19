@@ -107,17 +107,32 @@ pub(crate) enum NwcEncryption {
 }
 
 impl NwcEncryption {
-    /// The scheme a request declares in its `encryption` tag. Per NIP-47, a
-    /// request without one uses NIP-04.
+    /// The scheme a request declares in its `encryption` tag.
+    ///
+    /// NIP-47 says a request without one uses NIP-04, but some clients (e.g.
+    /// Snort) send untagged NIP-44 requests. So we tell them apart by content:
+    /// NIP-04 content ends in `?iv=` and its 16-byte IV's 24 base64 chars,
+    /// while NIP-44 content is base64, which has no `?`.
     fn of_request(event: &nostr::Event) -> anyhow::Result<Self> {
+        const NIP04_SUFFIX_LEN: usize = "?iv=".len() + 24;
+        let content = event.content.as_bytes();
+        let has_nip04_suffix = || {
+            content
+                .len()
+                .checked_sub(NIP04_SUFFIX_LEN)
+                .is_some_and(|start| content[start..].starts_with(b"?iv="))
+        };
+
         let encryption = event
             .tags
             .find(nostr::TagKind::custom("encryption"))
             .and_then(nostr::Tag::content);
         match encryption {
-            None | Some("nip04") => Ok(Self::Nip04),
+            Some("nip04") => Ok(Self::Nip04),
             Some("nip44_v2") => Ok(Self::Nip44),
             Some(other) => Err(anyhow!("Unknown NWC encryption: {other}")),
+            None if has_nip04_suffix() => Ok(Self::Nip04),
+            None => Ok(Self::Nip44),
         }
     }
 }
@@ -2061,14 +2076,14 @@ mod test {
     fn test_request_encryption() {
         let mut rng = FastRng::from_u64(2026101301);
         let keys = nostr::Keys::generate_with_rng(&mut rng);
-        let mut request = |encryption: Option<&str>| {
+        let mut request = |encryption: Option<&str>, content: &str| {
             let tags = encryption.map(|encryption| {
                 let kind = nostr::TagKind::custom("encryption");
                 nostr::Tag::custom(kind, [encryption])
             });
             let event = nostr::EventBuilder::new(
                 nostr::Kind::WalletConnectRequest,
-                "ciphertext",
+                content,
             )
             .tags(tags)
             .sign_with_ctx(&SECP256K1, &mut rng, &Instant::now(), &keys)
@@ -2076,10 +2091,22 @@ mod test {
             NwcEncryption::of_request(&event)
         };
 
-        assert_eq!(request(None).unwrap(), NwcEncryption::Nip04);
-        assert_eq!(request(Some("nip04")).unwrap(), NwcEncryption::Nip04);
-        assert_eq!(request(Some("nip44_v2")).unwrap(), NwcEncryption::Nip44);
-        request(Some("nip44_v3")).unwrap_err();
+        // Real ciphertexts, for the untagged requests
+        let (sk, pk) = (keys.secret_key(), &keys.public_key);
+        let nip04 = nip04::encrypt(sk, pk, "{}").unwrap();
+        let nip44 = nip44::encrypt(sk, pk, "{}", nip44::Version::V2).unwrap();
+
+        use NwcEncryption::*;
+        assert_eq!(request(None, &nip04).unwrap(), Nip04);
+        assert_eq!(request(None, &nip44).unwrap(), Nip44);
+        // Only a `?iv=` right before a 24-char IV counts
+        let iv_too_short = format!("{}=", nip04.strip_suffix("==").unwrap());
+        assert_eq!(request(None, &iv_too_short).unwrap(), Nip44);
+        assert_eq!(request(None, "?iv=").unwrap(), Nip44);
+        // A present tag decides
+        assert_eq!(request(Some("nip04"), &nip44).unwrap(), Nip04);
+        assert_eq!(request(Some("nip44_v2"), &nip04).unwrap(), Nip44);
+        request(Some("nip44_v3"), &nip44).unwrap_err();
     }
 
     /// Pins [`NwcClient::MAX_RESPONSE_LEN`] to `nostr`'s limit.
