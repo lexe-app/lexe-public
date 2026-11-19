@@ -313,21 +313,30 @@ pub mod nip47 {
         payments::{OpaqueMetadata, PaymentHash, PaymentPreimage},
     };
 
-    /// NWC request method, e.g. `"get_info"`.
+    /// NWC request method, e.g. `"get_info"`. Ordered by spec: the NIP-47
+    /// core, then NWC extensions by number.
+    //
+    // NIP-47 removed `multi_pay_invoice` and `multi_pay_keysend`, so they
+    // parse as `Unknown`.
     #[derive(Clone, Debug, Eq, PartialEq, Ord, PartialOrd)]
     #[derive(SerializeDisplay, DeserializeFromStr)]
     #[cfg_attr(any(test, feature = "test-utils"), derive(Arbitrary))]
     pub enum NwcMethod {
         GetInfo,
+        GetBalance,
         MakeInvoice,
         LookupInvoice,
-        ListTransactions,
-        GetBalance,
-        GetBudget,
-        MultiPayKeysend,
-        PayKeysend,
-        MultiPayInvoice,
         PayInvoice,
+        MakeHoldInvoice,
+        CancelHoldInvoice,
+        SettleHoldInvoice,
+        PayKeysend,
+        ListTransactions,
+        LookupPayment,
+        MakeOffer,
+        GetBudget,
+        Pay,
+        Receive,
         /// Unknown variant, so we can properly handle requests for unsupported
         /// or unrecognized NWC methods.
         Unknown(
@@ -348,44 +357,59 @@ pub mod nip47 {
             // If you added a new variant, add it to the array below.
             match Self::GetInfo {
                 Self::GetInfo
+                | Self::GetBalance
                 | Self::MakeInvoice
                 | Self::LookupInvoice
-                | Self::ListTransactions
-                | Self::GetBalance
-                | Self::GetBudget
-                | Self::MultiPayKeysend
-                | Self::PayKeysend
-                | Self::MultiPayInvoice
                 | Self::PayInvoice
+                | Self::MakeHoldInvoice
+                | Self::CancelHoldInvoice
+                | Self::SettleHoldInvoice
+                | Self::PayKeysend
+                | Self::ListTransactions
+                | Self::LookupPayment
+                | Self::MakeOffer
+                | Self::GetBudget
+                | Self::Pay
+                | Self::Receive
                 | Self::Unknown(_) => (),
             }
 
             &[
                 Self::GetInfo,
+                Self::GetBalance,
                 Self::MakeInvoice,
                 Self::LookupInvoice,
-                Self::ListTransactions,
-                Self::GetBalance,
-                Self::GetBudget,
-                Self::MultiPayKeysend,
-                Self::PayKeysend,
-                Self::MultiPayInvoice,
                 Self::PayInvoice,
+                Self::MakeHoldInvoice,
+                Self::CancelHoldInvoice,
+                Self::SettleHoldInvoice,
+                Self::PayKeysend,
+                Self::ListTransactions,
+                Self::LookupPayment,
+                Self::MakeOffer,
+                Self::GetBudget,
+                Self::Pay,
+                Self::Receive,
             ]
         };
 
         pub fn as_str(&self) -> &str {
             match self {
                 Self::GetInfo => "get_info",
+                Self::GetBalance => "get_balance",
                 Self::MakeInvoice => "make_invoice",
                 Self::LookupInvoice => "lookup_invoice",
-                Self::ListTransactions => "list_transactions",
-                Self::GetBalance => "get_balance",
-                Self::GetBudget => "get_budget",
-                Self::MultiPayKeysend => "multi_pay_keysend",
-                Self::PayKeysend => "pay_keysend",
-                Self::MultiPayInvoice => "multi_pay_invoice",
                 Self::PayInvoice => "pay_invoice",
+                Self::MakeHoldInvoice => "make_hold_invoice",
+                Self::CancelHoldInvoice => "cancel_hold_invoice",
+                Self::SettleHoldInvoice => "settle_hold_invoice",
+                Self::PayKeysend => "pay_keysend",
+                Self::ListTransactions => "list_transactions",
+                Self::LookupPayment => "lookup_payment",
+                Self::MakeOffer => "make_offer",
+                Self::GetBudget => "get_budget",
+                Self::Pay => "pay",
+                Self::Receive => "receive",
                 Self::Unknown(method) => method,
             }
         }
@@ -393,18 +417,22 @@ pub mod nip47 {
         /// The NWC extension spec defining this method, if any.
         pub fn extension(&self) -> Option<NwcExtension> {
             match self {
+                Self::GetInfo
+                | Self::GetBalance
+                | Self::MakeInvoice
+                | Self::LookupInvoice
+                | Self::PayInvoice
+                | Self::Unknown(_) => None,
+                Self::MakeHoldInvoice
+                | Self::CancelHoldInvoice
+                | Self::SettleHoldInvoice => Some(NwcExtension::HoldInvoices),
                 Self::PayKeysend => Some(NwcExtension::Keysend),
                 Self::ListTransactions =>
                     Some(NwcExtension::TransactionHistory),
+                Self::LookupPayment => Some(NwcExtension::PaymentLookup),
+                Self::MakeOffer => Some(NwcExtension::Bolt12Offers),
                 Self::GetBudget => Some(NwcExtension::ConnectionBudgets),
-                Self::GetInfo
-                | Self::MakeInvoice
-                | Self::LookupInvoice
-                | Self::GetBalance
-                | Self::MultiPayKeysend
-                | Self::MultiPayInvoice
-                | Self::PayInvoice
-                | Self::Unknown(_) => None,
+                Self::Pay | Self::Receive => Some(NwcExtension::Bip321Payments),
             }
         }
     }
@@ -414,15 +442,20 @@ pub mod nip47 {
         fn from_str(s: &str) -> Result<Self, Self::Err> {
             let method = match s {
                 "get_info" => Self::GetInfo,
+                "get_balance" => Self::GetBalance,
                 "make_invoice" => Self::MakeInvoice,
                 "lookup_invoice" => Self::LookupInvoice,
-                "list_transactions" => Self::ListTransactions,
-                "get_balance" => Self::GetBalance,
-                "get_budget" => Self::GetBudget,
-                "multi_pay_keysend" => Self::MultiPayKeysend,
-                "pay_keysend" => Self::PayKeysend,
-                "multi_pay_invoice" => Self::MultiPayInvoice,
                 "pay_invoice" => Self::PayInvoice,
+                "make_hold_invoice" => Self::MakeHoldInvoice,
+                "cancel_hold_invoice" => Self::CancelHoldInvoice,
+                "settle_hold_invoice" => Self::SettleHoldInvoice,
+                "pay_keysend" => Self::PayKeysend,
+                "list_transactions" => Self::ListTransactions,
+                "lookup_payment" => Self::LookupPayment,
+                "make_offer" => Self::MakeOffer,
+                "get_budget" => Self::GetBudget,
+                "pay" => Self::Pay,
+                "receive" => Self::Receive,
                 _ => Self::Unknown(Box::from(s)),
             };
             Ok(method)
@@ -489,7 +522,8 @@ pub mod nip47 {
         }
     }
 
-    /// NWC notification type, e.g. `"payment_received"` ([NWC-02]).
+    /// NWC notification type, e.g. `"payment_received"` ([NWC-02]). Ordered by
+    /// spec number.
     ///
     /// [NWC-02]: https://github.com/nostr-wallet-connect/nwc/blob/main/02.md
     #[derive(Clone, Debug, Eq, PartialEq, Ord, PartialOrd)]
@@ -498,6 +532,7 @@ pub mod nip47 {
     pub enum NwcNotificationType {
         PaymentReceived,
         PaymentSent,
+        HoldInvoiceAccepted,
         /// Unknown variant, so we can properly handle requests for unsupported
         /// or unrecognized NWC notification types.
         Unknown(
@@ -519,16 +554,22 @@ pub mod nip47 {
             match Self::PaymentReceived {
                 Self::PaymentReceived
                 | Self::PaymentSent
+                | Self::HoldInvoiceAccepted
                 | Self::Unknown(_) => (),
             }
 
-            &[Self::PaymentReceived, Self::PaymentSent]
+            &[
+                Self::PaymentReceived,
+                Self::PaymentSent,
+                Self::HoldInvoiceAccepted,
+            ]
         };
 
         pub fn as_str(&self) -> &str {
             match self {
                 Self::PaymentReceived => "payment_received",
                 Self::PaymentSent => "payment_sent",
+                Self::HoldInvoiceAccepted => "hold_invoice_accepted",
                 Self::Unknown(notification_type) => notification_type,
             }
         }
@@ -538,6 +579,7 @@ pub mod nip47 {
             match self {
                 Self::PaymentReceived | Self::PaymentSent =>
                     Some(NwcExtension::Notifications),
+                Self::HoldInvoiceAccepted => Some(NwcExtension::HoldInvoices),
                 Self::Unknown(_) => None,
             }
         }
@@ -549,6 +591,7 @@ pub mod nip47 {
             let notification_type = match s {
                 "payment_received" => Self::PaymentReceived,
                 "payment_sent" => Self::PaymentSent,
+                "hold_invoice_accepted" => Self::HoldInvoiceAccepted,
                 _ => Self::Unknown(Box::from(s)),
             };
             Ok(notification_type)
@@ -1295,7 +1338,7 @@ mod test {
     #[test]
     fn nwc_method_roundtrips() {
         use nip47::NwcMethod;
-        let expected_ser = r#"["get_info","make_invoice","lookup_invoice","list_transactions","get_balance","get_budget","multi_pay_keysend","pay_keysend","multi_pay_invoice","pay_invoice"]"#;
+        let expected_ser = r#"["get_info","get_balance","make_invoice","lookup_invoice","pay_invoice","make_hold_invoice","cancel_hold_invoice","settle_hold_invoice","pay_keysend","list_transactions","lookup_payment","make_offer","get_budget","pay","receive"]"#;
         roundtrip::json_unit_enum_backwards_compat_with_unknown(
             NwcMethod::KNOWN_VARIANTS,
             expected_ser,
@@ -1329,7 +1372,8 @@ mod test {
     #[test]
     fn nwc_notification_type_roundtrips() {
         use nip47::NwcNotificationType;
-        let expected_ser = r#"["payment_received","payment_sent"]"#;
+        let expected_ser =
+            r#"["payment_received","payment_sent","hold_invoice_accepted"]"#;
         roundtrip::json_unit_enum_backwards_compat_with_unknown(
             NwcNotificationType::KNOWN_VARIANTS,
             expected_ser,
@@ -1363,11 +1407,11 @@ mod test {
             payload.params::<Empty>().unwrap();
         }
 
-        let json = r#"{"method":"make_hold_invoice","params":{}}"#;
+        let json = r#"{"method":"multi_pay_invoice","params":{}}"#;
         let payload = serde_json::from_str::<NwcRequestPayload>(json).unwrap();
         assert_eq!(
             payload.method,
-            NwcMethod::Unknown("make_hold_invoice".into())
+            NwcMethod::Unknown("multi_pay_invoice".into())
         );
     }
 

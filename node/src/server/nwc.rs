@@ -206,7 +206,15 @@ async fn dispatch(
             call(req, |p| lookup_invoice(state, p)).await,
         NwcMethod::ListTransactions =>
             call(req, |p| list_transactions(state, p)).await,
-        _ => not_implemented(),
+        NwcMethod::MakeHoldInvoice
+        | NwcMethod::CancelHoldInvoice
+        | NwcMethod::SettleHoldInvoice
+        | NwcMethod::PayKeysend
+        | NwcMethod::LookupPayment
+        | NwcMethod::MakeOffer
+        | NwcMethod::Pay
+        | NwcMethod::Receive
+        | NwcMethod::Unknown(_) => not_implemented(),
     }
 }
 

@@ -1147,9 +1147,14 @@ pub(crate) fn method_grant(method: &NwcMethod) -> MethodGrant {
             MethodGrant::Requires(Permission::GetUpdatedPayments),
         NwcMethod::GetBalance => MethodGrant::Requires(Permission::NodeInfo),
         NwcMethod::PayInvoice => MethodGrant::Requires(Permission::PayInvoice),
-        NwcMethod::MultiPayKeysend
+        NwcMethod::MakeHoldInvoice
+        | NwcMethod::CancelHoldInvoice
+        | NwcMethod::SettleHoldInvoice
         | NwcMethod::PayKeysend
-        | NwcMethod::MultiPayInvoice
+        | NwcMethod::LookupPayment
+        | NwcMethod::MakeOffer
+        | NwcMethod::Pay
+        | NwcMethod::Receive
         | NwcMethod::Unknown(_) => MethodGrant::Unsupported,
     }
 }
@@ -1193,8 +1198,12 @@ pub(crate) fn grant_notification_types(
     methods: &BTreeSet<NwcMethod>,
 ) -> anyhow::Result<BTreeSet<NwcNotificationType>> {
     for notification_type in &notification_types {
-        if let NwcNotificationType::Unknown(_) = notification_type {
-            bail!("Unsupported NWC notification type: {notification_type}");
+        match notification_type {
+            NwcNotificationType::PaymentReceived
+            | NwcNotificationType::PaymentSent => (),
+            NwcNotificationType::HoldInvoiceAccepted
+            | NwcNotificationType::Unknown(_) =>
+                bail!("Unsupported NWC notification type: {notification_type}"),
         }
     }
     let reads_payments = methods.contains(&NwcMethod::LookupInvoice)
@@ -2016,7 +2025,7 @@ mod test {
             NwcMethod::PayKeysend,
         ]);
         let event = info_event(&mut rng, methods, BTreeSet::new());
-        assert_eq!(event.content, "make_invoice list_transactions pay_keysend");
+        assert_eq!(event.content, "make_invoice pay_keysend list_transactions");
         assert_eq!(extensions(&event).as_deref(), Some("04 05 06"));
     }
 
