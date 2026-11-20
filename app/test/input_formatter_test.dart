@@ -673,6 +673,76 @@ void main() {
         expect(result.selection.baseOffset, 3);
       });
 
+      // TODO(nicole): Remove with `_translateTypedSeparator`.
+      group('typed separator translation', () {
+        test('a typed "," is the decimal separator too', () {
+          // A keypad in a comma-decimal region offers "," even though the field
+          // formats with ".".
+          const oldValue = TextEditingValue(
+            text: '12',
+            selection: TextSelection.collapsed(offset: 2),
+          );
+          const newValue = TextEditingValue(
+            text: '12,',
+            selection: TextSelection.collapsed(offset: 3),
+          );
+          final result = formatter.formatEditUpdate(oldValue, newValue);
+          expect(result.text, '12.');
+          expect(result.selection.baseOffset, 3);
+
+          const next = TextEditingValue(
+            text: '12.5',
+            selection: TextSelection.collapsed(offset: 4),
+          );
+          expect(formatter.formatEditUpdate(result, next).text, '12.5');
+        });
+
+        test('a "," typed over a selection is the decimal separator too', () {
+          const oldValue = TextEditingValue(
+            text: '1234',
+            selection: TextSelection(baseOffset: 1, extentOffset: 3),
+          );
+          const newValue = TextEditingValue(
+            text: '1,4',
+            selection: TextSelection.collapsed(offset: 2),
+          );
+          final result = formatter.formatEditUpdate(oldValue, newValue);
+          expect(result.text, '1.4');
+          expect(result.selection.baseOffset, 2);
+        });
+
+        test('a typed "." is the decimal separator in a comma locale', () {
+          final formatter = DecimalInputFormatter(
+            maxDecimalPlaces: 3,
+            locale: 'de_DE',
+          );
+          const oldValue = TextEditingValue(
+            text: '12',
+            selection: TextSelection.collapsed(offset: 2),
+          );
+          const newValue = TextEditingValue(
+            text: '12.',
+            selection: TextSelection.collapsed(offset: 3),
+          );
+          final result = formatter.formatEditUpdate(oldValue, newValue);
+          expect(result.text, '12,');
+          expect(result.selection.baseOffset, 3);
+        });
+
+        test('a pasted grouping separator stays a grouping separator', () {
+          const newValue = TextEditingValue(
+            text: '21,000',
+            selection: TextSelection.collapsed(offset: 6),
+          );
+          final result = formatter.formatEditUpdate(
+            TextEditingValue.empty,
+            newValue,
+          );
+          expect(result.text, '21,000');
+          expect(formatter.tryParse(result.text).ok, 21000000);
+        });
+      });
+
       test('as-you-type groups the whole part but keeps the decimal', () {
         const oldValue = TextEditingValue(
           text: '100.5',

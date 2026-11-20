@@ -220,13 +220,15 @@ class DecimalInputFormatter extends TextInputFormatter {
       return newValue;
     }
 
+    final text = this._translateTypedSeparator(oldValue, newValue);
+
     // As the user is typing, we'll get something like
     // `newValue.text: "1,2345.6"`. Since [_scanAnchors] ignores decorative group
     // separators, we can `_formatCleaned(_scanAnchors(text))` to reformat the
     // input text — regrouping the whole part, keeping the decimal verbatim.
     // Unfortunately, we can't just do formatInt(tryParse(text)) because that
     // would lose in-progress input like "12." or trailing zeros.
-    final scan = this._scanAnchors(newValue.text);
+    final scan = this._scanAnchors(text);
     if (scan.isErr) return oldValue;
     final (cleaned, decimalSepPos) = scan.unwrap();
 
@@ -241,7 +243,7 @@ class DecimalInputFormatter extends TextInputFormatter {
 
     // Calculate the new cursor position
     final int newCursorPosition = this._calculateCursorPosition(
-      newValue.text,
+      text,
       cleaned,
       newText,
       newValue.selection.baseOffset,
@@ -251,6 +253,41 @@ class DecimalInputFormatter extends TextInputFormatter {
     return TextEditingValue(
       text: newText,
       selection: TextSelection.collapsed(offset: newCursorPosition),
+    );
+  }
+
+  /// [newValue]'s text, with a "." or "," the user just typed replaced by the
+  /// locale's decimal separator. Nobody types grouping separators by hand, so
+  /// either key can only mean the decimal point. Pasted text is left as is.
+  // TODO(nicole): iOS keeps language and region apart. Flutter sees only the
+  // language, so an English speaker in France formats in plain "en" ("."
+  // decimal, "," grouping), while the iOS numpad offers the region's "," key.
+  // Without this translation that key is dropped as a grouping separator and
+  // no decimal can be typed. Follow-up: format by region instead, with a
+  // small platform channel returning the native locale's decimal and grouping
+  // separators (and currency pattern), registered under our locale in intl's
+  // `numberFormatSymbols` at startup; then this method can go.
+  String _translateTypedSeparator(
+    TextEditingValue oldValue,
+    TextEditingValue newValue,
+  ) {
+    // One character replaced the old selection, empty or not, and sits where
+    // the selection started. A single pasted character looks the same.
+    final replaced = oldValue.selection;
+    final typedAt = replaced.start;
+    final typedOne =
+        replaced.isValid &&
+        typedAt < newValue.text.length &&
+        newValue.text.length ==
+            oldValue.text.length - (replaced.end - replaced.start) + 1;
+    if (!typedOne) return newValue.text;
+
+    final typed = newValue.text[typedAt];
+    if (typed != "." && typed != ",") return newValue.text;
+    return newValue.text.replaceRange(
+      typedAt,
+      typedAt + 1,
+      this.formatter.symbols.DECIMAL_SEP,
     );
   }
 
