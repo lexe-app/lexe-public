@@ -2985,6 +2985,7 @@ dependencies = [
  "lexe-tokio",
  "lightning",
  "lightning-invoice",
+ "lightning-macros",
  "lightning-transaction-sync",
  "proptest",
  "proptest-derive",
@@ -3262,7 +3263,7 @@ dependencies = [
 [[package]]
 name = "lightning"
 version = "0.3.0-rc4"
-source = "git+https://github.com/lexe-app/rust-lightning?branch=lexe-v0.3-rc4-2026_11_10#70148e5511ffa2cd7ea6b81c498dca013276fd37"
+source = "git+https://github.com/lexe-app/rust-lightning?branch=lexe-v0.3-rc4-2026_11_20#85718edfc796b86b13982b91f30df5bb55205e52"
 dependencies = [
  "bech32",
  "bitcoin",
@@ -3279,7 +3280,7 @@ dependencies = [
 [[package]]
 name = "lightning-invoice"
 version = "0.35.0-rc4"
-source = "git+https://github.com/lexe-app/rust-lightning?branch=lexe-v0.3-rc4-2026_11_10#70148e5511ffa2cd7ea6b81c498dca013276fd37"
+source = "git+https://github.com/lexe-app/rust-lightning?branch=lexe-v0.3-rc4-2026_11_20#85718edfc796b86b13982b91f30df5bb55205e52"
 dependencies = [
  "bech32",
  "bitcoin",
@@ -3289,7 +3290,7 @@ dependencies = [
 [[package]]
 name = "lightning-macros"
 version = "0.2.2+git"
-source = "git+https://github.com/lexe-app/rust-lightning?branch=lexe-v0.3-rc4-2026_11_10#70148e5511ffa2cd7ea6b81c498dca013276fd37"
+source = "git+https://github.com/lexe-app/rust-lightning?branch=lexe-v0.3-rc4-2026_11_20#85718edfc796b86b13982b91f30df5bb55205e52"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -3299,7 +3300,7 @@ dependencies = [
 [[package]]
 name = "lightning-transaction-sync"
 version = "0.3.0-rc4"
-source = "git+https://github.com/lexe-app/rust-lightning?branch=lexe-v0.3-rc4-2026_11_10#70148e5511ffa2cd7ea6b81c498dca013276fd37"
+source = "git+https://github.com/lexe-app/rust-lightning?branch=lexe-v0.3-rc4-2026_11_20#85718edfc796b86b13982b91f30df5bb55205e52"
 dependencies = [
  "bitcoin",
  "esplora-client",
@@ -3311,7 +3312,7 @@ dependencies = [
 [[package]]
 name = "lightning-types"
 version = "0.4.0-rc4"
-source = "git+https://github.com/lexe-app/rust-lightning?branch=lexe-v0.3-rc4-2026_11_10#70148e5511ffa2cd7ea6b81c498dca013276fd37"
+source = "git+https://github.com/lexe-app/rust-lightning?branch=lexe-v0.3-rc4-2026_11_20#85718edfc796b86b13982b91f30df5bb55205e52"
 dependencies = [
  "bitcoin",
 ]
@@ -3988,7 +3989,7 @@ checksum = "7170ef9988bc169ba16dd36a7fa041e5c4cbeb6a35b76d4c03daded371eae7c0"
 [[package]]
 name = "possiblyrandom"
 version = "0.2.0"
-source = "git+https://github.com/lexe-app/rust-lightning?branch=lexe-v0.3-rc4-2026_11_10#70148e5511ffa2cd7ea6b81c498dca013276fd37"
+source = "git+https://github.com/lexe-app/rust-lightning?branch=lexe-v0.3-rc4-2026_11_20#85718edfc796b86b13982b91f30df5bb55205e52"
 dependencies = [
  "getrandom 0.2.17",
 ]
