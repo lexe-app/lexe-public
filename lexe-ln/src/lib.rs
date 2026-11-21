@@ -37,6 +37,8 @@ pub mod constants;
 pub mod esplora;
 /// Event helpers.
 pub mod event;
+/// Network graph sync from the LSP to meganodes.
+pub mod graph_sync;
 /// Keys manager
 pub mod keys_manager;
 /// LDK + SGX compatible logger
