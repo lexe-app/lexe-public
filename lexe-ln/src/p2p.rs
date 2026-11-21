@@ -132,6 +132,9 @@ use tokio::{
 };
 use tracing::{debug, info, info_span, instrument, trace, warn};
 
+#[cfg(test)]
+mod gossip_tests;
+
 /// The max time we'll wait for an outbound p2p TCP connection to connect.
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
 
