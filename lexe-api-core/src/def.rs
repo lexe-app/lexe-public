@@ -1142,6 +1142,16 @@ pub trait NodeLspApi {
     /// Introduced in node-v0.6.8 and lsp-v0.6.29.
     async fn get_network_graph(&self) -> Result<Bytes, LspApiError>;
 
+    /// GET /node/v1/graph_updates [`Empty`]
+    ///                         -> [`Bytes`] (LDK-serialized graph updates)
+    ///
+    /// Returns the current routing state of channels and nodes that recently
+    /// changed in the LSP's network graph, so meganodes can stay in sync.
+    /// See `lexe_ln::graph_sync` for the wire format.
+    ///
+    /// Introduced in node-v0.10.10 and lsp-v0.10.13.
+    async fn get_graph_updates(&self) -> Result<Bytes, LspApiError>;
+
     /// GET /node/v1/prob_scorer [`Empty`]
     ///                       -> [`Bytes`] (LDK-serialized probabilistic scorer)
     ///

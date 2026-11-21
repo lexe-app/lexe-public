@@ -184,6 +184,13 @@ impl NodeLspApi for NodeLspClient {
         self.rest.send_no_deserialize::<LspApiError>(req).await
     }
 
+    async fn get_graph_updates(&self) -> Result<Bytes, LspApiError> {
+        let lsp = &self.lsp_url;
+        let data = Empty {};
+        let req = self.rest.get(format!("{lsp}/node/v1/graph_updates"), &data);
+        self.rest.send_no_deserialize::<LspApiError>(req).await
+    }
+
     async fn get_prob_scorer(&self) -> Result<Bytes, LspApiError> {
         let lsp = &self.lsp_url;
         let data = Empty {};
