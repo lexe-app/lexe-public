@@ -529,7 +529,7 @@ Future<void> type(WidgetTester tester, String text) async {
 /// Tap the other-currency line, switching the field's currency.
 Future<void> toggleInputCurrency(WidgetTester tester) async {
   await tester.tap(find.byIcon(LxIcons.swapCurrency));
-  await tester.pump();
+  await tester.pumpAndSettle();
 }
 
 /// Tap the field's currency [symbol], opening the currency menu.

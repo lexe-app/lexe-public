@@ -77,7 +77,8 @@ class PaymentAmountInput extends StatefulWidget {
   State<PaymentAmountInput> createState() => PaymentAmountInputState();
 }
 
-class PaymentAmountInputState extends State<PaymentAmountInput> {
+class PaymentAmountInputState extends State<PaymentAmountInput>
+    with SingleTickerProviderStateMixin {
   final GlobalKey<FormFieldState<String>> _fieldKey = GlobalKey();
 
   /// BTC as an input currency, which the field starts in.
@@ -94,6 +95,11 @@ class PaymentAmountInputState extends State<PaymentAmountInput> {
 
   /// Whether the currency sheet is up, holding its symbol pressed.
   final ValueNotifier<bool> _pickingInputCurrency = ValueNotifier(false);
+
+  /// The hero row's vertical offset in points, toward the converted amount.
+  late final AnimationController _heroOffset = AnimationController.unbounded(
+    vsync: this,
+  );
 
   /// The field's text. Written by the user, or by [_setInputCurrency].
   late final TextEditingController _controller = TextEditingController(
@@ -114,14 +120,45 @@ class PaymentAmountInputState extends State<PaymentAmountInput> {
   /// entered amount is valid.
   bool validate() => this._fieldKey.currentState?.validate() ?? false;
 
-  /// Switch the field between BTC and [_fiat].
-  void _toggleInputCurrency() {
+  /// Swap the field between BTC and [_fiat]. The hero row and the converted
+  /// amount wind up apart, fling toward each other, trade values at the apex
+  /// and snap back past rest. They never meet: the motion shows which way the
+  /// values go rather than carrying them.
+  Future<void> _toggleInputCurrency() async {
     final fiat = this._fiat;
-    if (fiat == null) return;
-    this._setInputCurrency(switch (this._inputCurrency) {
+    if (fiat == null || this._heroOffset.isAnimating) return;
+    final other = switch (this._inputCurrency) {
       _Btc() => fiat,
       _Fiat() => this._btc,
-    });
+    };
+    if (MediaQuery.disableAnimationsOf(this.context)) {
+      return this._setInputCurrency(other);
+    }
+
+    // The hero row's stops, in points; the converted amount mirrors them.
+    const windUp = -3.0;
+    const apex = 5.0;
+    const overshoot = -2.5;
+    final offset = this._heroOffset;
+    await offset.animateTo(
+      windUp,
+      duration: const Duration(milliseconds: 90),
+      curve: Curves.easeOutCubic,
+    );
+    await offset.animateTo(apex, duration: const Duration(milliseconds: 72));
+    this._setInputCurrency(other);
+    // Leaves the apex at the fling's speed (easeOut starts at 1.72x its mean)
+    // and rubber-bands past rest before settling.
+    await offset.animateTo(
+      overshoot,
+      duration: const Duration(milliseconds: 116),
+      curve: Curves.easeOut,
+    );
+    await offset.animateTo(
+      0.0,
+      duration: const Duration(milliseconds: 90),
+      curve: Curves.easeInOut,
+    );
   }
 
   /// Let the user pick the input currency: sats or a fiat currency.
@@ -214,6 +251,7 @@ class PaymentAmountInputState extends State<PaymentAmountInput> {
     this._errorText.dispose();
     this._msat.dispose();
     this._pickingInputCurrency.dispose();
+    this._heroOffset.dispose();
     super.dispose();
   }
 
@@ -264,84 +302,101 @@ class PaymentAmountInputState extends State<PaymentAmountInput> {
         ? null
         : () => this._pickInputCurrency(fiatRates);
 
+    // The converted amount mirrors the hero row, scaled to its smaller text.
+    const conversionAmountScale =
+        -_ConversionAmountLine.fontSize / Fonts.size800;
+    final conversionAmountOffset = this._heroOffset.drive(
+      Animatable.fromCallback((dy) => conversionAmountScale * dy),
+    );
+
+    // The symbol and the field, which a swap moves as one piece.
+    final heroRow = Row(
+      mainAxisAlignment: MainAxisAlignment.center,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        if (currencyOnRight) SizedBox(width: counterweight),
+        // Left currency symbol (only if locale uses prefix)
+        if (!currencyOnRight)
+          Padding(
+            padding: const EdgeInsets.only(right: Space.s100),
+            child: _InputCurrencySymbol(
+              symbol: inputCurrency.symbol,
+              style: amountTextStyle,
+              onTap: onPickInputCurrency,
+              held: this._pickingInputCurrency,
+            ),
+          ),
+        Flexible(
+          // The text field with intrinsic width
+          child: IntrinsicWidth(
+            child: TextFormField(
+              key: this._fieldKey,
+              autofocus: true,
+              // iOS reads the keypad only when the field takes focus, so
+              // pick one that serves both currencies: the decimal pad,
+              // whose separator whole-sat BTC input rejects anyway.
+              keyboardType: TextInputType.numberWithOptions(
+                signed: false,
+                decimal: fiat != null || inputCurrency.decimal,
+              ),
+              controller: this._controller,
+              focusNode: this.widget.focusNode,
+              textDirection: TextDirection.ltr,
+              textInputAction: TextInputAction.next,
+              textAlign: TextAlign.left,
+              // maxLength limits number to XXX,XXX,XXX,XXX to prevent overflow
+              maxLength: 15,
+              buildCounter:
+                  (
+                    context, {
+                    required currentLength,
+                    required isFocused,
+                    maxLength,
+                  }) => null,
+              onChanged: this._inputValueToMsat,
+              onEditingComplete: this.widget.onEditingComplete,
+              validator: this._validator,
+              // Error messages that are too long will be cut off because of IntrinsicWidth.
+              // We hide the TextFormField error message and display it below in Column instead.
+              errorBuilder: (_, _) => SizedBox.shrink(),
+              decoration: baseInputDecoration.copyWith(
+                hintText: "0",
+                // Remove default padding to make it more compact
+                contentPadding: EdgeInsets.zero,
+                // Ensure there's no collapse of the field when empty
+                constraints: BoxConstraints(minWidth: minWidth),
+              ),
+              inputFormatters: [inputCurrency.formatter],
+              style: amountTextStyle,
+            ),
+          ),
+        ),
+        // Right currency symbol (only if locale uses suffix)
+        if (currencyOnRight)
+          Padding(
+            padding: const EdgeInsets.only(left: Space.s100),
+            child: _InputCurrencySymbol(
+              symbol: inputCurrency.symbol,
+              style: amountTextStyle,
+              onTap: onPickInputCurrency,
+              held: this._pickingInputCurrency,
+            ),
+          ),
+        if (!currencyOnRight) SizedBox(width: counterweight),
+      ],
+    );
+
     return Column(
       mainAxisAlignment: MainAxisAlignment.center,
       mainAxisSize: MainAxisSize.min,
       children: [
-        Row(
-          mainAxisAlignment: MainAxisAlignment.center,
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            if (currencyOnRight) SizedBox(width: counterweight),
-            // Left currency symbol (only if locale uses prefix)
-            if (!currencyOnRight)
-              Padding(
-                padding: const EdgeInsets.only(right: Space.s100),
-                child: _InputCurrencySymbol(
-                  symbol: inputCurrency.symbol,
-                  style: amountTextStyle,
-                  onTap: onPickInputCurrency,
-                  held: this._pickingInputCurrency,
-                ),
-              ),
-            Flexible(
-              // The text field with intrinsic width
-              child: IntrinsicWidth(
-                child: TextFormField(
-                  key: this._fieldKey,
-                  autofocus: true,
-                  // iOS reads the keypad only when the field takes focus, so
-                  // pick one that serves both currencies: the decimal pad,
-                  // whose separator whole-sat BTC input rejects anyway.
-                  keyboardType: TextInputType.numberWithOptions(
-                    signed: false,
-                    decimal: fiat != null || inputCurrency.decimal,
-                  ),
-                  controller: this._controller,
-                  focusNode: this.widget.focusNode,
-                  textDirection: TextDirection.ltr,
-                  textInputAction: TextInputAction.next,
-                  textAlign: TextAlign.left,
-                  // maxLength limits number to XXX,XXX,XXX,XXX to prevent overflow
-                  maxLength: 15,
-                  buildCounter:
-                      (
-                        context, {
-                        required currentLength,
-                        required isFocused,
-                        maxLength,
-                      }) => null,
-                  onChanged: this._inputValueToMsat,
-                  onEditingComplete: this.widget.onEditingComplete,
-                  validator: this._validator,
-                  // Error messages that are too long will be cut off because of IntrinsicWidth.
-                  // We hide the TextFormField error message and display it below in Column instead.
-                  errorBuilder: (_, _) => SizedBox.shrink(),
-                  decoration: baseInputDecoration.copyWith(
-                    hintText: "0",
-                    // Remove default padding to make it more compact
-                    contentPadding: EdgeInsets.zero,
-                    // Ensure there's no collapse of the field when empty
-                    constraints: BoxConstraints(minWidth: minWidth),
-                  ),
-                  inputFormatters: [inputCurrency.formatter],
-                  style: amountTextStyle,
-                ),
-              ),
-            ),
-            // Right currency symbol (only if locale uses suffix)
-            if (currencyOnRight)
-              Padding(
-                padding: const EdgeInsets.only(left: Space.s100),
-                child: _InputCurrencySymbol(
-                  symbol: inputCurrency.symbol,
-                  style: amountTextStyle,
-                  onTap: onPickInputCurrency,
-                  held: this._pickingInputCurrency,
-                ),
-              ),
-            if (!currencyOnRight) SizedBox(width: counterweight),
-          ],
+        AnimatedBuilder(
+          animation: this._heroOffset,
+          builder: (_, child) => Transform.translate(
+            offset: Offset(0, this._heroOffset.value),
+            child: child,
+          ),
+          child: heroRow,
         ),
         if (fiat != null)
           ValueListenableBuilder<int?>(
@@ -353,6 +408,7 @@ class PaymentAmountInputState extends State<PaymentAmountInput> {
               };
               return _ConversionAmountLine(
                 amount: other.displayFromMsat(msat ?? 0),
+                amountOffset: conversionAmountOffset,
                 // Mirror the hero row, whose light symbol may trail.
                 glyphTrails: currencyOnRight,
                 onToggle: this._toggleInputCurrency,
@@ -541,26 +597,30 @@ class _InputCurrencySymbol extends StatelessWidget {
 class _ConversionAmountLine extends StatelessWidget {
   const _ConversionAmountLine({
     required this.amount,
+    required this.amountOffset,
     required this.glyphTrails,
     required this.onToggle,
   });
 
   final String amount;
 
+  /// The amount's vertical offset through a currency swap.
+  final Animation<double> amountOffset;
+
   /// Whether the swap glyph follows the amount rather than preceding it.
   final bool glyphTrails;
 
   final VoidCallback onToggle;
+
+  /// The amount's font size.
+  static const double fontSize = Fonts.size300;
 
   @override
   Widget build(BuildContext context) {
     const iconSize = Fonts.size400;
     const iconGap = Space.s200;
     const lineHeight = 1.2;
-    final style = Fonts.fontUI.copyWith(
-      fontSize: Fonts.size300,
-      height: lineHeight,
-    );
+    final style = Fonts.fontUI.copyWith(fontSize: fontSize, height: lineHeight);
 
     const glyph = RotatedBox(
       quarterTurns: 1,
@@ -571,16 +631,20 @@ class _ConversionAmountLine extends StatelessWidget {
       ),
     );
     const glyphGap = SizedBox(width: iconGap);
-    final text = Text(
-      this.amount,
-      style: style.copyWith(color: LxColors.grey600),
+    final text = AnimatedBuilder(
+      animation: this.amountOffset,
+      builder: (_, child) => Transform.translate(
+        offset: Offset(0, this.amountOffset.value),
+        child: child,
+      ),
+      child: Text(this.amount, style: style.copyWith(color: LxColors.grey600)),
     );
     // Half the light glyph and its gap, opposite the glyph, centering the row
     // halfway between the whole row and the amount alone.
     const counterweight = SizedBox(width: (iconSize + iconGap) / 2);
 
     // Centers the ink on the text, which sits at the top of the tap box.
-    const lift = (Space.s600 - Fonts.size300 * lineHeight) / 2;
+    const lift = (Space.s600 - fontSize * lineHeight) / 2;
 
     return SizedBox(
       width: double.infinity,
