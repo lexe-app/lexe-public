@@ -1136,6 +1136,9 @@ pub trait NodeLspApi {
 
     /// GET /node/v1/network_graph [`Empty`] -> [`Bytes`] (LDK-serialized graph)
     ///
+    /// As of lsp-v0.10.13, the graph contains only routing data (no gossip
+    /// messages or node addresses).
+    ///
     /// Introduced in node-v0.6.8 and lsp-v0.6.29.
     async fn get_network_graph(&self) -> Result<Bytes, LspApiError>;
 
