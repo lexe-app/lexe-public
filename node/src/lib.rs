@@ -26,7 +26,7 @@ mod event_handler;
 mod gdrive_persister;
 /// GDrive-specific setup logic.
 mod gdrive_setup;
-/// Keeps the meganode's view of the LSP's liquidity fresh.
+/// Keeps the meganode's routing state fresh.
 mod lsp_sync;
 /// Meganode run body.
 mod mega;

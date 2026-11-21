@@ -33,7 +33,7 @@ use tracing::info;
 use crate::{
     channel_manager,
     client::{NodeBackendClient, NodeLspClient, NodeRelayClient, RunnerClient},
-    lsp_sync::LspSync,
+    lsp_sync::{self, LspSync},
     runner::UserRunnerCommand,
     user_cache::UserCache,
     vss_persister::VssProvider,
@@ -213,7 +213,7 @@ impl MegaContext {
         #[rustfmt::skip] // Does not respect 80 char line width
         let (
             try_esplora_init,
-            try_network_graph_bytes,
+            try_network_graph,
             try_scorer_bytes,
             try_external_channels,
         ) = tokio::join!(
@@ -224,7 +224,7 @@ impl MegaContext {
                 untrusted_network,
                 mega_shutdown.clone(),
             ),
-            lsp_api.get_network_graph(),
+            lsp_sync::fetch_network_graph(&lsp_api, logger.clone()),
             lsp_api.get_prob_scorer(),
             lsp_api.get_external_channels(),
         );
@@ -235,18 +235,9 @@ impl MegaContext {
         info!(%esplora_url);
         static_tasks.push(refresh_fees_task);
 
-        // Initialize network graph
-        let network_graph = {
-            let network_graph_bytes = try_network_graph_bytes
-                .context("Could not fetch serialized network graph")?;
-            let network_graph_size = network_graph_bytes.len();
-            info!("Network graph binary size: {network_graph_size} bytes");
-            let mut reader = Cursor::new(&network_graph_bytes);
-            let read_args = logger.clone();
-            NetworkGraphType::read(&mut reader, read_args)
-                .map(Arc::new)
-                .map_err(|e| anyhow!("Couldn't deser network graph: {e:#}"))?
-        };
+        let (network_graph, graph_updated_at_ms) =
+            try_network_graph.context("Failed to init network graph")?;
+        let network_graph = Arc::new(network_graph);
 
         // Initialize scorer
         let prob_scorer = {
@@ -266,7 +257,12 @@ impl MegaContext {
             &lsp_node_pk,
             LspLiquidity::from_external_channels(&external_channels.channels),
         )));
-        let lsp_sync = LspSync::new(lsp_api.clone(), scorer.clone());
+        let lsp_sync = LspSync::new(
+            lsp_api.clone(),
+            network_graph.clone(),
+            scorer.clone(),
+            graph_updated_at_ms,
+        );
         static_tasks.push(lsp_sync.spawn(mega_shutdown));
 
         let gdrive_oauth_config = gdrive_oauth_config.map(Arc::new);
