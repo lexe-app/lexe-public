@@ -12,12 +12,12 @@ use tracing::{debug, info, info_span, warn};
 use crate::client::NodeLspClient;
 
 /// An actor which keeps the meganode scorer's LSP liquidity fresh.
-pub(crate) struct LspLiquidityUpdater {
+pub(crate) struct LspSync {
     lsp_api: Arc<NodeLspClient>,
     scorer: Arc<Mutex<LexeScorer>>,
 }
 
-impl LspLiquidityUpdater {
+impl LspSync {
     /// How often to fetch the LSP's external channels.
     const UPDATE_INTERVAL: Duration = Duration::from_secs(30);
 
@@ -30,7 +30,7 @@ impl LspLiquidityUpdater {
     }
 
     pub fn spawn(self, shutdown: NotifyOnce) -> LxTask<()> {
-        const SPAN_NAME: &str = "(lsp-liquidity-updater)";
+        const SPAN_NAME: &str = "(lsp-sync)";
         LxTask::spawn_with_span(
             SPAN_NAME,
             info_span!(SPAN_NAME),
@@ -55,7 +55,7 @@ impl LspLiquidityUpdater {
             }
         }
 
-        info!("LSP liquidity updater task complete");
+        info!("LSP sync task complete");
     }
 
     async fn try_update(&self) {

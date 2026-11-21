@@ -33,7 +33,7 @@ use tracing::info;
 use crate::{
     channel_manager,
     client::{NodeBackendClient, NodeLspClient, NodeRelayClient, RunnerClient},
-    lsp_liquidity::LspLiquidityUpdater,
+    lsp_sync::LspSync,
     runner::UserRunnerCommand,
     user_cache::UserCache,
     vss_persister::VssProvider,
@@ -266,9 +266,8 @@ impl MegaContext {
             &lsp_node_pk,
             LspLiquidity::from_external_channels(&external_channels.channels),
         )));
-        let lsp_liquidity_updater =
-            LspLiquidityUpdater::new(lsp_api.clone(), scorer.clone());
-        static_tasks.push(lsp_liquidity_updater.spawn(mega_shutdown));
+        let lsp_sync = LspSync::new(lsp_api.clone(), scorer.clone());
+        static_tasks.push(lsp_sync.spawn(mega_shutdown));
 
         let gdrive_oauth_config = gdrive_oauth_config.map(Arc::new);
         let usernode_sync_timeout = usernode_sync_timeout_secs
