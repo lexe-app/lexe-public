@@ -23,13 +23,13 @@ import 'package:lexeapp/components.dart'
         HeadingText,
         LxBackButton,
         LxFilledButton,
-        PaymentAmountInput,
-        PaymentAmountInputState,
         PaymentNoteInput,
         PaymentQrCard,
         ScrollableSinglePageBody,
         SubheadingText,
         VoidContextCallback;
+import 'package:lexeapp/components/payment_amount_input.dart'
+    show PaymentAmountInput, PaymentAmountInputState;
 import 'package:lexeapp/feature_flags.dart' show FeatureFlags;
 import 'package:lexeapp/prelude.dart';
 import 'package:lexeapp/route/receive/state.dart'

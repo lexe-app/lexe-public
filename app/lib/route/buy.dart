@@ -11,10 +11,10 @@ import 'package:lexeapp/components.dart'
     show
         LxBackButton,
         LxFilledButton,
-        PaymentAmountInput,
-        PaymentAmountInputState,
         ScrollableSinglePageBody,
         showModalAsyncFlow;
+import 'package:lexeapp/components/payment_amount_input.dart'
+    show PaymentAmountInput, PaymentAmountInputState;
 import 'package:lexeapp/prelude.dart';
 import 'package:lexeapp/style.dart' show LxIcons, Space;
 import 'package:lexeapp/url.dart' as url;

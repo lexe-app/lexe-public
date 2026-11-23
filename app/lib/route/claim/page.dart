@@ -13,12 +13,12 @@ import 'package:lexeapp/components.dart'
         LxCloseButton,
         LxCloseButtonKind,
         MultistepFlow,
-        PaymentAmountInput,
-        PaymentAmountInputState,
         PaymentNoteInput,
         ReceiptSeparator,
         ScrollableSinglePageBody,
         SubheadingText;
+import 'package:lexeapp/components/payment_amount_input.dart'
+    show PaymentAmountInput, PaymentAmountInputState;
 import 'package:lexeapp/currency_format.dart'
     as currency_format
     show formatFiat, formatSatsAmount, satsToBtc;

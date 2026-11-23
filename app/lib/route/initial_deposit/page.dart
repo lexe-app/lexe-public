@@ -17,11 +17,11 @@ import 'package:lexeapp/components.dart'
         LxCloseButtonKind,
         LxFilledButton,
         MultistepFlow,
-        PaymentAmountInput,
-        PaymentAmountInputState,
         PaymentQrCard,
         ScrollableSinglePageBody,
         SubheadingText;
+import 'package:lexeapp/components/payment_amount_input.dart'
+    show PaymentAmountInput, PaymentAmountInputState;
 import 'package:lexeapp/currency_format.dart' as currency_format;
 import 'package:lexeapp/route/initial_deposit/state.dart' show DepositMethod;
 import 'package:lexeapp/share.dart' show LxShare;

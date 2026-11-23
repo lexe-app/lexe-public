@@ -24,12 +24,12 @@ import 'package:lexeapp/components.dart'
         LxCloseButton,
         LxCloseButtonKind,
         MultistepFlow,
-        PaymentAmountInput,
-        PaymentAmountInputState,
         ReceiptSeparator,
         ScrollableSinglePageBody,
         SubBalanceRow,
         SubheadingText;
+import 'package:lexeapp/components/payment_amount_input.dart'
+    show PaymentAmountInput, PaymentAmountInputState;
 import 'package:lexeapp/currency_format.dart' as currency_format;
 import 'package:lexeapp/prelude.dart';
 import 'package:lexeapp/style.dart' show LxColors, LxIcons, Space;

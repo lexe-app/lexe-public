@@ -40,12 +40,12 @@ import 'package:lexeapp/components.dart'
         LxFilledButton,
         MAX_OFFER_PAYMENT_NOTE_CHARS,
         MultistepFlow,
-        PaymentAmountInput,
-        PaymentAmountInputState,
         PaymentNoteInput,
         ReceiptSeparator,
         ScrollableSinglePageBody,
         SubheadingText;
+import 'package:lexeapp/components/payment_amount_input.dart'
+    show PaymentAmountInput, PaymentAmountInputState;
 import 'package:lexeapp/currency_format.dart' as currency_format;
 import 'package:lexeapp/date_format.dart' as date_format;
 import 'package:lexeapp/prelude.dart';

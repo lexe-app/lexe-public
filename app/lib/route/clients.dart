@@ -37,14 +37,14 @@ import 'package:lexeapp/components.dart'
         LxFilledButton,
         LxOutlinedButton,
         LxRefreshButton,
-        PaymentAmountInput,
-        PaymentAmountInputState,
         ScrollableSinglePageBody,
         SheetDragHandle,
         SliverPullToRefresh,
         SubheadingText,
         baseInputDecoration,
         showModalAsyncFlow;
+import 'package:lexeapp/components/payment_amount_input.dart'
+    show PaymentAmountInput, PaymentAmountInputState;
 import 'package:lexeapp/currency_format.dart' as currency_format;
 import 'package:lexeapp/date_format.dart' as date_format;
 import 'package:lexeapp/date_time_ext.dart';

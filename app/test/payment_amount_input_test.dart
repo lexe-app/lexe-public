@@ -1,7 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:intl/intl.dart' show Intl;
-import 'package:lexeapp/components.dart'
+import 'package:lexeapp/components/payment_amount_input.dart'
     show PaymentAmountInput, PaymentAmountInputState;
 import 'package:lexeapp/result.dart' show Ok, Result;
 
