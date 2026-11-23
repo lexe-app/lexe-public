@@ -1105,12 +1105,7 @@ class PaymentAmountInputState extends State<PaymentAmountInput> {
       bitcoinSymbol: true,
     );
 
-    // Determine where the ₿ symbol appears based on locale formatting.
-    // If the formatted test doesn't clearly show the symbol at start or end
-    // (e.g., due to unexpected leading/trailing characters), we default to
-    // showing it as a prefix to ensure the symbol is always visible.
-    final showSuffix = formattedTest.endsWith("₿");
-    final showPrefix = !showSuffix;
+    final currencyOnRight = formattedTest.endsWith("₿");
 
     // Common text style for amount input and bitcoin symbol
     final amountTextStyle = Fonts.fontUI.copyWith(
@@ -1140,7 +1135,7 @@ class PaymentAmountInputState extends State<PaymentAmountInput> {
           mainAxisSize: MainAxisSize.min,
           children: [
             // Left bitcoin symbol (only if locale uses prefix)
-            if (showPrefix)
+            if (!currencyOnRight)
               Text(
                 "₿ ",
                 style: amountTextStyle.copyWith(color: LxColors.grey700),
@@ -1188,7 +1183,7 @@ class PaymentAmountInputState extends State<PaymentAmountInput> {
               ),
             ),
             // Right bitcoin symbol (only if locale uses suffix)
-            if (showSuffix)
+            if (currencyOnRight)
               Text(
                 " ₿",
                 style: amountTextStyle.copyWith(color: LxColors.grey700),
