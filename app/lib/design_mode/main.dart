@@ -708,7 +708,7 @@ class _LexeDesignPageState extends State<LexeDesignPage> {
           startNewFlow: true,
           claimCtx: ClaimState_NeedConfirm(
             app: mockApp,
-            fiatRate: mockFiatRate,
+            fiatRate: mockFiatRate.value,
             claimable: ClaimReady_LnurlWithdraw(
               httpUrl:
                   "https://send.laisee.really.long.org/withdraw/api/v1/lnurl/5AXKHMxBFNqFseJFFNSTye",
@@ -880,7 +880,7 @@ class _LexeDesignPageState extends State<LexeDesignPage> {
             configNetwork: this.widget.config.network,
             balance: mockApp.balance,
             clientPaymentId: clientPaymentId,
-            fiatRate: mockFiatRate,
+            fiatRate: mockFiatRate.value,
             preflightedPayment: const PreflightedPayment_Onchain(
               onchain: Onchain(
                 address: "bc1qw508d6qejxtdg4y5r3zarvary0c5xw7kv8f3t4",
@@ -902,7 +902,7 @@ class _LexeDesignPageState extends State<LexeDesignPage> {
                 configNetwork: this.widget.config.network,
                 balance: mockApp.balance,
                 clientPaymentId: clientPaymentId,
-                fiatRate: mockFiatRate,
+                fiatRate: mockFiatRate.value,
                 preflightedPayment: (() {
                   final invoice = mocks.dummyInvoiceOutboundPending01.invoice!;
                   final amountSats = invoice.amountSats!;
@@ -1136,12 +1136,7 @@ class _LexeDesignPageState extends State<LexeDesignPage> {
         "OpenChannelConfirmPage",
         (context) => OpenChannelConfirmPage(
           app: mockApp,
-          balanceState: ValueNotifier(
-            const BalanceState(
-              balanceSats: mocks.balanceOnchainOnly,
-              fiatRate: FiatRate(fiat: "USD", rate: 73111.19),
-            ),
-          ),
+          fiatRate: const FiatRate(fiat: "USD", rate: 73111.19),
           channelValueSats: 6500,
           userChannelId: UserChannelId(id: U8Array16.init()),
           preflight: const OpenChannelPreflightResponse(feeEstimateSats: 122),
@@ -1152,12 +1147,7 @@ class _LexeDesignPageState extends State<LexeDesignPage> {
             subtitle: "error",
             (context) => OpenChannelConfirmPage(
               app: mockAppErr,
-              balanceState: ValueNotifier(
-                const BalanceState(
-                  balanceSats: mocks.balanceOnchainOnly,
-                  fiatRate: FiatRate(fiat: "USD", rate: 73111.19),
-                ),
-              ),
+              fiatRate: const FiatRate(fiat: "USD", rate: 73111.19),
               channelValueSats: 6500,
               userChannelId: UserChannelId(id: U8Array16.init()),
               preflight: const OpenChannelPreflightResponse(
@@ -1595,7 +1585,7 @@ class _LexeDesignPageState extends State<LexeDesignPage> {
                 configNetwork: this.widget.config.network,
                 balance: mockApp.balance,
                 clientPaymentId: clientPaymentId,
-                fiatRate: mockFiatRate,
+                fiatRate: mockFiatRate.value,
                 preflightedPayment: PreflightedPayment_Invoice(
                   invoice: Invoice(
                     string: mocks.dummyInvoiceOutboundPending01.invoice!.string,
@@ -1799,12 +1789,7 @@ class _LexeDesignPageState extends State<LexeDesignPage> {
             "DocsGettingStarted12",
             (context) => OpenChannelConfirmPage(
               app: mockApp,
-              balanceState: ValueNotifier(
-                const BalanceState(
-                  balanceSats: mocks.balanceOnchainOnly,
-                  fiatRate: FiatRate(fiat: "USD", rate: 94439.00),
-                ),
-              ),
+              fiatRate: const FiatRate(fiat: "USD", rate: 94439.00),
               channelValueSats: 80000,
               userChannelId: UserChannelId(id: U8Array16.init()),
               preflight: const OpenChannelPreflightResponse(
@@ -1882,7 +1867,7 @@ class _LexeDesignPageState extends State<LexeDesignPage> {
                 configNetwork: this.widget.config.network,
                 balance: mockApp.balance,
                 clientPaymentId: clientPaymentId,
-                fiatRate: mockFiatRate,
+                fiatRate: mockFiatRate.value,
                 preflightedPayment: (() {
                   final invoice = mocks.dummyInvoiceOutboundPending01.invoice!;
                   final amountSats = invoice.amountSats!;

@@ -152,6 +152,7 @@ class _ClaimPaymentAmountPageState extends State<ClaimPaymentAmountPage> {
       // Advance state
       final needConfirmCtx = this.widget.claimCtx.withAmount(
         amountSats,
+        fiatRate: amountInput.fiatRate,
         // message: message,
       );
 
@@ -309,13 +310,9 @@ class _ClaimPaymentConfirmPageState extends State<ClaimPaymentConfirmPage> {
   final ValueNotifier<ErrorMessage?> claimError = ValueNotifier(null);
   final ValueNotifier<bool> isClaiming = ValueNotifier(false);
 
-  /// Frozen fiat rate captured when this page is shown.
-  /// Freezing prevents confusing rate changes while the user is confirming.
-  late final FiatRate? frozenFiatRate = this.widget.claimCtx.fiatRate.value;
-
   /// Format a sats amount as fiat, or null if no fiat rate is available.
   String? formatFiatAmount(int sats) {
-    final rate = this.frozenFiatRate;
+    final rate = this.widget.claimCtx.fiatRate;
     if (rate == null) return null;
     final fiatAmount = currency_format.satsToBtc(sats) * rate.rate;
     return "≈ ${currency_format.formatFiat(fiatAmount, rate.fiat)}";

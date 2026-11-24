@@ -278,7 +278,7 @@ void main() {
         paymentMethod: const PaymentMethod.onchain(onchain),
       );
 
-      final result = await state.preflight(10000);
+      final result = await state.preflight(10000, fiatRate: null);
 
       expect(result.isOk, true);
       expect(result.ok, isA<SendState_Preflighted>());
@@ -310,7 +310,7 @@ void main() {
         paymentMethod: const PaymentMethod.invoice(invoice),
       );
 
-      final result = await state.preflight(5000);
+      final result = await state.preflight(5000, fiatRate: null);
 
       expect(result.isOk, true);
       expect(result.ok, isA<SendState_Preflighted>());
@@ -350,7 +350,7 @@ void main() {
         paymentMethod: const PaymentMethod.invoice(invoice),
       );
 
-      final preflighted = (await state.preflight(1000)).ok!;
+      final preflighted = (await state.preflight(1000, fiatRate: null)).ok!;
       final result = await preflighted.pay(null, null);
 
       expect(result.isOk, true);
@@ -374,7 +374,11 @@ void main() {
         paymentMethod: const PaymentMethod.offer(offer),
       );
 
-      final result = await state.preflight(3000, message: 'payer note');
+      final result = await state.preflight(
+        3000,
+        fiatRate: null,
+        message: 'payer note',
+      );
 
       expect(result.isOk, true);
       expect(result.ok, isA<SendState_Preflighted>());
@@ -402,7 +406,7 @@ void main() {
         paymentMethod: const PaymentMethod.onchain(onchain),
       );
 
-      final result = await state.preflight(10000);
+      final result = await state.preflight(10000, fiatRate: null);
 
       expect(result.isErr, true);
       expect(result.err?.message, 'Network error');
@@ -418,7 +422,7 @@ void main() {
         ),
       );
 
-      final state = _createPreflightedOnchain(mockApp, fiatRate);
+      final state = _createPreflightedOnchain(mockApp);
 
       final result = await state.pay('Test note', ConfirmationPriority.normal);
 
@@ -434,7 +438,7 @@ void main() {
         ),
       );
 
-      final state = _createPreflightedInvoice(mockApp, fiatRate);
+      final state = _createPreflightedInvoice(mockApp);
 
       final result = await state.pay('Invoice payment', null);
 
@@ -449,11 +453,7 @@ void main() {
             PayOfferResponse(index: PaymentCreatedIndex(field0: 'test-index')),
       );
 
-      final state = _createPreflightedOffer(
-        mockApp,
-        fiatRate,
-        message: 'payer note',
-      );
+      final state = _createPreflightedOffer(mockApp, message: 'payer note');
 
       final result = await state.pay('Offer payment', null);
 
@@ -467,7 +467,7 @@ void main() {
         (_) async => throw AnyhowException('Transaction failed'),
       );
 
-      final state = _createPreflightedOnchain(mockApp, fiatRate);
+      final state = _createPreflightedOnchain(mockApp);
 
       final result = await state.pay('Test note', ConfirmationPriority.normal);
 
@@ -514,7 +514,10 @@ void main() {
         final needAmount = resolveResult.ok as SendState_NeedAmount;
 
         // Step 3: Preflight -> Preflighted
-        final preflightResult = await needAmount.preflight(10000);
+        final preflightResult = await needAmount.preflight(
+          10000,
+          fiatRate: null,
+        );
         expect(preflightResult.isOk, true);
         final preflighted = preflightResult.ok!;
 
@@ -533,14 +536,13 @@ void main() {
 /// Create a preflighted onchain state for testing pay().
 SendState_Preflighted _createPreflightedOnchain(
   MockAppHandleConfigurable mockApp,
-  ValueNotifier<FiatRate?> fiatRate,
 ) {
   return SendState_Preflighted(
     app: mockApp,
     configNetwork: Network.mainnet,
     balance: testBalance(),
     clientPaymentId: testClientPaymentId(),
-    fiatRate: fiatRate,
+    fiatRate: null,
     preflightedPayment: const PreflightedPayment_Onchain(
       onchain: Onchain(address: 'bc1qw508d6qejxtdg4y5r3zarvary0c5xw7kv8f3t4'),
       amountSats: 10000,
@@ -556,14 +558,13 @@ SendState_Preflighted _createPreflightedOnchain(
 /// Create a preflighted invoice state for testing pay().
 SendState_Preflighted _createPreflightedInvoice(
   MockAppHandleConfigurable mockApp,
-  ValueNotifier<FiatRate?> fiatRate,
 ) {
   return SendState_Preflighted(
     app: mockApp,
     configNetwork: Network.mainnet,
     balance: testBalance(),
     clientPaymentId: testClientPaymentId(),
-    fiatRate: fiatRate,
+    fiatRate: null,
     preflightedPayment: PreflightedPayment_Invoice(
       invoice: const Invoice(
         string: testInvoice,
@@ -584,8 +585,7 @@ SendState_Preflighted _createPreflightedInvoice(
 
 /// Create a preflighted offer state for testing pay().
 SendState_Preflighted _createPreflightedOffer(
-  MockAppHandleConfigurable mockApp,
-  ValueNotifier<FiatRate?> fiatRate, {
+  MockAppHandleConfigurable mockApp, {
   required String? message,
 }) {
   return SendState_Preflighted(
@@ -593,7 +593,7 @@ SendState_Preflighted _createPreflightedOffer(
     configNetwork: Network.mainnet,
     balance: testBalance(),
     clientPaymentId: testClientPaymentId(),
-    fiatRate: fiatRate,
+    fiatRate: null,
     preflightedPayment: PreflightedPayment_Offer(
       offer: Offer(string: testOffer),
       amountSats: 3000,

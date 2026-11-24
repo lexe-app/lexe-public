@@ -57,6 +57,7 @@ class ClaimState_NeedAmount extends ClaimState {
   /// Advance state to [ClaimState_NeedConfirm] with the given info
   ClaimState_NeedConfirm withAmount(
     int amountSats, {
+    required FiatRate? fiatRate,
     // String? message,
     String? personalNote,
   }) {
@@ -64,7 +65,7 @@ class ClaimState_NeedAmount extends ClaimState {
       case ClaimMethod_LnurlWithdraw(:final httpUrl, :final withdrawRequest):
         return ClaimState_NeedConfirm(
           app: this.app,
-          fiatRate: this.fiatRate,
+          fiatRate: fiatRate,
           claimable: ClaimReady_LnurlWithdraw(
             httpUrl: httpUrl,
             withdrawRequest: withdrawRequest,
@@ -88,7 +89,7 @@ class ClaimState_NeedConfirm extends ClaimState {
   });
 
   final AppHandle app;
-  final ValueListenable<FiatRate?> fiatRate;
+  final FiatRate? fiatRate;
 
   final ClaimReady claimable;
 

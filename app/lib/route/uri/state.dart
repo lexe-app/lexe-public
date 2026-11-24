@@ -119,7 +119,11 @@ class NeedUriState {
 
     // Preflight payment
     final int amountSats = maybePreflightableAmount;
-    return (await needAmountSendCtx.preflight(amountSats)).mapErr((err) {
+    final result = await needAmountSendCtx.preflight(
+      amountSats,
+      fiatRate: this.fiatRate.value,
+    );
+    return result.mapErr((err) {
       error("Error preflighting payment: $err");
       return err.message;
     });
@@ -144,6 +148,9 @@ class NeedUriState {
     // Otherwise, we can skip to the confirmation step
     // TODO(nicole): all we check for is amount, so for something like lnurl
     // which accepts messages, the message gets unconditionally skipped
-    return needAmountClaimCtx.withAmount(fixedAmount);
+    return needAmountClaimCtx.withAmount(
+      fixedAmount,
+      fiatRate: this.fiatRate.value,
+    );
   }
 }

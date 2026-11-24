@@ -114,6 +114,8 @@ class PaymentAmountInputState extends State<PaymentAmountInput>
   );
   ValueListenable<int?> get msat => this._msat;
 
+  FiatRate? get fiatRate => this._fiat?.rate;
+
   final ValueNotifier<String?> _errorText = ValueNotifier(null);
 
   /// Run validation, surfacing an error message on failure; returns whether the

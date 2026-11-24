@@ -197,7 +197,7 @@ class _OpenChannelNeedValuePageState extends State<OpenChannelNeedValuePage> {
           MaterialPageRoute(
             builder: (context) => OpenChannelConfirmPage(
               app: this.widget.app,
-              balanceState: this.widget.balanceState,
+              fiatRate: amountInput.fiatRate,
               channelValueSats: valueSats,
               userChannelId: UserChannelId.genNew(),
               preflight: resp,
@@ -285,7 +285,7 @@ class OpenChannelConfirmPage extends StatefulWidget {
   const OpenChannelConfirmPage({
     super.key,
     required this.app,
-    required this.balanceState,
+    required this.fiatRate,
     required this.channelValueSats,
     required this.userChannelId,
     required this.preflight,
@@ -293,8 +293,9 @@ class OpenChannelConfirmPage extends StatefulWidget {
 
   final AppHandle app;
 
-  /// The current top-level balance.
-  final ValueListenable<BalanceState> balanceState;
+  /// The rate fiat amounts show at. Fixed, so they can't change while the
+  /// user confirms.
+  final FiatRate? fiatRate;
 
   /// The channel value from the previous page.
   final int channelValueSats;
@@ -360,6 +361,12 @@ class _OpenChannelConfirmPageState extends State<OpenChannelConfirmPage> {
 
   @override
   Widget build(BuildContext context) {
+    final fiatRate = this.widget.fiatRate;
+    final channelSats = this.widget.channelValueSats;
+    final channelFiat = FiatAmount.maybeFromSats(fiatRate, channelSats);
+    final feeSats = this.widget.preflight.feeEstimateSats;
+    final feeFiat = FiatAmount.maybeFromSats(fiatRate, feeSats);
+
     return Scaffold(
       appBar: AppBar(
         leadingWidth: Space.appBarLeadingWidth,
@@ -383,56 +390,42 @@ class _OpenChannelConfirmPageState extends State<OpenChannelConfirmPage> {
           // Most importantly, the user needs to confirm the on-chain fee.
           // Secondly, we need to communicate that the on-chain balance is
           // getting "converted" into their lightning balance.
-          ValueListenableBuilder(
-            valueListenable: this.widget.balanceState,
-            builder: (context, balanceState, child) {
-              final fiatRate = balanceState.fiatRate;
-              final channelSats = this.widget.channelValueSats;
-              final channelFiat = FiatAmount.maybeFromSats(
-                fiatRate,
-                channelSats,
-              );
-              final feeSats = this.widget.preflight.feeEstimateSats;
-              final feeFiat = FiatAmount.maybeFromSats(fiatRate, feeSats);
+          Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              // In: On-chain balance
+              ItemizedAmountRow(
+                fiatAmount: channelFiat,
+                satsAmount: channelSats,
+                title: "On-chain",
+                // subtitle: "Channel deposit",
+                subtitle: "",
+                icon: const ListIcon.bitcoin(),
+              ),
 
-              return Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  // In: On-chain balance
-                  ItemizedAmountRow(
-                    fiatAmount: channelFiat,
-                    satsAmount: channelSats,
-                    title: "On-chain",
-                    // subtitle: "Channel deposit",
-                    subtitle: "",
-                    icon: const ListIcon.bitcoin(),
-                  ),
+              // In: Miner fee
+              ItemizedAmountRow(
+                fiatAmount: feeFiat,
+                satsAmount: feeSats,
+                title: "Miner fee",
+                subtitle: "",
+                // subtitle: "Paid to the BTC network",
+                icon: const SizedBox.square(dimension: Space.s650),
+                // icon: const ListIcon.bitcoin(),
+              ),
 
-                  // In: Miner fee
-                  ItemizedAmountRow(
-                    fiatAmount: feeFiat,
-                    satsAmount: feeSats,
-                    title: "Miner fee",
-                    subtitle: "",
-                    // subtitle: "Paid to the BTC network",
-                    icon: const SizedBox.square(dimension: Space.s650),
-                    // icon: const ListIcon.bitcoin(),
-                  ),
+              const ReceiptSeparator(),
 
-                  const ReceiptSeparator(),
-
-                  // Out: Lightning balance
-                  ItemizedAmountRow(
-                    fiatAmount: channelFiat,
-                    satsAmount: channelSats,
-                    title: "Lightning",
-                    subtitle: "",
-                    // subtitle: "New channel",
-                    icon: const ListIcon.lightning(),
-                  ),
-                ],
-              );
-            },
+              // Out: Lightning balance
+              ItemizedAmountRow(
+                fiatAmount: channelFiat,
+                satsAmount: channelSats,
+                title: "Lightning",
+                subtitle: "",
+                // subtitle: "New channel",
+                icon: const ListIcon.lightning(),
+              ),
+            ],
           ),
 
           const SizedBox(height: Space.s700),

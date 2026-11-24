@@ -111,6 +111,7 @@ class SendState_NeedAmount implements SendState {
   /// amount. An optional [message] can be sent to the recipient.
   Future<FfiResult<SendState_Preflighted>> preflight(
     final int amountSats, {
+    required final FiatRate? fiatRate,
     final String? message,
   }) async {
     final paymentMethod = this.paymentMethod;
@@ -250,7 +251,7 @@ class SendState_NeedAmount implements SendState {
         configNetwork: this.configNetwork,
         balance: this.balance,
         clientPaymentId: this.clientPaymentId,
-        fiatRate: this.fiatRate,
+        fiatRate: fiatRate,
         preflightedPayment: preflighted,
       ),
     );
@@ -274,7 +275,7 @@ class SendState_Preflighted implements SendState {
   final Network configNetwork;
   final Balance balance;
   final ClientPaymentId clientPaymentId;
-  final ValueListenable<FiatRate?> fiatRate;
+  final FiatRate? fiatRate;
 
   final PreflightedPayment preflightedPayment;
 

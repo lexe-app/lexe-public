@@ -149,6 +149,7 @@ class _SendPaymentAmountPageState extends State<SendPaymentAmountPage> {
     // for enough balance, if there's a route, fees, etc...
     final result = await this.widget.sendCtx.preflight(
       amountSats,
+      fiatRate: amountInput.fiatRate,
       message: message,
     );
 
@@ -574,13 +575,9 @@ class _SendPaymentConfirmPageState extends State<SendPaymentConfirmPage> {
     ConfirmationPriority.normal,
   );
 
-  /// Frozen fiat rate captured when this page is shown.
-  /// Freezing prevents confusing rate changes while the user is confirming.
-  late final FiatRate? frozenFiatRate = this.widget.sendCtx.fiatRate.value;
-
   /// Format a sats amount as fiat, or null if no fiat rate is available.
   String? formatFiatAmount(int sats) {
-    final rate = this.frozenFiatRate;
+    final rate = this.widget.sendCtx.fiatRate;
     if (rate == null) return null;
     final fiatAmount = currency_format.satsToBtc(sats) * rate.rate;
     return "≈ ${currency_format.formatFiat(fiatAmount, rate.fiat)}";
