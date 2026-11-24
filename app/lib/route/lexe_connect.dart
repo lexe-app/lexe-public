@@ -101,12 +101,9 @@ class _LexeConnectPageState extends State<LexeConnectPage> {
       };
 
   /// The credential's expiration in ms since the UNIX epoch, or null to never
-  /// expire. Prefilled from the request, else one year out.
+  /// expire. Prefilled from the request, else by [defaultExpiration].
   late final ValueNotifier<int?> expiresAtMs = ValueNotifier(
-    // TODO(max): Once budgets are supported, default spending credentials
-    // with a budget attached to never expire.
-    this.widget.request.expiresAt ??
-        DateTime.now().addMonths(12).millisecondsSinceEpoch,
+    this.widget.request.expiresAt ?? this.defaultExpiration(),
   );
 
   /// The decision being delivered, if any.
@@ -140,6 +137,13 @@ class _LexeConnectPageState extends State<LexeConnectPage> {
     final label = this.requesterName();
     return (label != null && utf8.encode(label).length <= 64) ? label : null;
   }
+
+  /// The expiration prefill when the request sets no expiration: never if it
+  /// requests a budget, which caps what a leaked credential can spend, else one
+  /// year out.
+  int? defaultExpiration() => (this.widget.request.budget != null)
+      ? null
+      : DateTime.now().addMonths(12).millisecondsSinceEpoch;
 
   /// The budget to approve the request with, if it can spend.
   Budget? budget() =>

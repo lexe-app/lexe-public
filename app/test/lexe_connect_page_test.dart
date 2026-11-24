@@ -85,5 +85,8 @@ void main() {
     await tester.pump();
     final approve = decision! as CredentialDecision_Approve;
     expect(approve.budget, isNull);
+    // The request asked for a budget, so the expiration was prefilled once, as
+    // never. Removing the budget doesn't change it.
+    expect(approve.expiresAt, isNull);
   });
 }
