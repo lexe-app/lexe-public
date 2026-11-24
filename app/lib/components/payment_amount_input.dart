@@ -580,10 +580,7 @@ class _InputCurrencySymbol extends StatelessWidget {
             shape: const StadiumBorder(),
             color: held ? heldColor : heldColor.withAlpha(0),
           ),
-          padding: const EdgeInsets.symmetric(
-            horizontal: Space.s100,
-            vertical: Space.s200,
-          ),
+          padding: const EdgeInsets.all(Space.s100),
           child: child,
         ),
         child: text,
@@ -643,13 +640,14 @@ class _ConversionAmountLine extends StatelessWidget {
     // halfway between the whole row and the amount alone.
     const counterweight = SizedBox(width: (iconSize + iconGap) / 2);
 
+    // Shorter than the field above, so a stray tap favors the field.
+    const height = Space.s500;
     // Centers the ink on the text, which sits at the top of the tap box.
-    const lift = (Space.s600 - fontSize * lineHeight) / 2;
+    const lift = (height - fontSize * lineHeight) / 2;
 
     return SizedBox(
       width: double.infinity,
-      // Shorter than the field above, so a stray tap favors the field.
-      height: Space.s600,
+      height: height,
       child: _LiftedInkWell(
         lift: lift,
         onTap: this.onToggle,

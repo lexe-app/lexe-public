@@ -1587,7 +1587,7 @@ class _ReceivePaymentEditPageState extends State<ReceivePaymentEditPage> {
             },
           ),
 
-          const SizedBox(height: Space.s600),
+          const SizedBox(height: Space.s500),
 
           Padding(
             padding: const EdgeInsets.only(bottom: 6.0),

@@ -316,7 +316,7 @@ class _SendPaymentAmountPageState extends State<SendPaymentAmountPage> {
         body: [
           const HeadingText(text: "How much?"),
           SubheadingText(text: "Send up to $balanceMaxSendableStr"),
-          const SizedBox(height: Space.s600),
+          const SizedBox(height: Space.s650),
 
           // "₿<amount>" (en_US)
           // "<amount> ₿" (fr_FR)
@@ -332,7 +332,7 @@ class _SendPaymentAmountPageState extends State<SendPaymentAmountPage> {
           ),
 
           // Description (if available)
-          const SizedBox(height: Space.s300),
+          const SizedBox(height: Space.s200),
           if (description != null)
             MetadataRow(title: "Description", value: description),
           if (this.extraDetails() != null) this.extraDetails()!,
