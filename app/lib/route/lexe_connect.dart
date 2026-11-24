@@ -40,7 +40,12 @@ import 'package:lexeapp/components.dart'
 import 'package:lexeapp/date_time_ext.dart';
 import 'package:lexeapp/prelude.dart';
 import 'package:lexeapp/route/clients.dart'
-    show AccessCard, CredentialDetailRows, ScopeExt, formatExpiration;
+    show
+        AccessCard,
+        BudgetCard,
+        CredentialDetailRows,
+        ScopeExt,
+        formatExpiration;
 import 'package:lexeapp/route/scan.dart' show QrScanner;
 import 'package:lexeapp/string_ext.dart';
 import 'package:lexeapp/style.dart'
@@ -260,6 +265,8 @@ class _LexeConnectPageState extends State<LexeConnectPage> {
 
           // Access
           AccessCard(items: this.accessItems),
+
+          if (request.canSpend) BudgetCard(budget: request.budget),
 
           // Details, read-only if the request can't be approved
           InfoCard(

@@ -8,7 +8,11 @@ import 'package:intl/intl.dart' show Intl;
 import 'package:lexeapp/components/payment_amount_input.dart'
     show PaymentAmountInput;
 import 'package:lexeapp/route/clients.dart'
-    show BudgetEditor, BudgetEditorController, BudgetEditorState;
+    show
+        BudgetEditor,
+        BudgetEditorController,
+        BudgetEditorState,
+        formatUtcOffset;
 import 'package:lexeapp/style.dart' show LxIcons;
 
 const usd = FiatRate(fiat: "USD", rate: 50000);
@@ -64,6 +68,13 @@ void main() {
     // An emptied field is not.
     await typeAmount(tester, '');
     expect(key.currentState!.validate(), isFalse);
+  });
+
+  test('a UTC offset is formatted in hours, and minutes if any', () {
+    expect(formatUtcOffset(0), "UTC");
+    expect(formatUtcOffset(-420), "UTC\u22127");
+    expect(formatUtcOffset(330), "UTC+5:30");
+    expect(formatUtcOffset(-705), "UTC\u221211:45");
   });
 }
 

@@ -2067,10 +2067,14 @@ class BudgetCard extends StatelessWidget {
                 ),
                 if (budget != null)
                   Text(
-                    formatBudgetPeriod(
-                      interval: budget.reset?.interval,
-                      intervalCount: budget.reset?.intervalCount ?? 1,
-                    ),
+                    [
+                      formatBudgetPeriod(
+                        interval: budget.reset?.interval,
+                        intervalCount: budget.reset?.intervalCount ?? 1,
+                      ),
+                      if (budget.reset?.utcOffsetMins case final utcOffsetMins?)
+                        formatUtcOffset(utcOffsetMins),
+                    ].join(" · "),
                     style: InfoRow.labelStyle,
                   ),
               ],
@@ -2444,4 +2448,17 @@ String formatBudgetUnit(BudgetResetInterval interval, int count) {
     BudgetResetInterval.yearly => "year",
   };
   return (count == 1) ? unit : "${unit}s";
+}
+
+/// Format a UTC offset in minutes, e.g. "UTC", "UTC+5:30", or "UTC−7" with a
+/// minus sign (U+2212).
+String formatUtcOffset(int utcOffsetMins) {
+  if (utcOffsetMins == 0) return "UTC";
+  final sign = (utcOffsetMins < 0) ? "\u2212" : "+";
+  final hours = utcOffsetMins.abs() ~/ 60;
+  final mins = utcOffsetMins.abs() % 60;
+  final time = (mins == 0)
+      ? "$hours"
+      : "$hours:${mins.toString().padLeft(2, "0")}";
+  return "UTC$sign$time";
 }

@@ -2245,7 +2245,11 @@ const CredentialRequest defaultCredentialRequest = CredentialRequest(
   canSpend: true,
   budget: Budget(
     limit: BitcoinOrFiat.fiat(amount: "20", currency: "USD"),
-    reset: BudgetReset(interval: BudgetResetInterval.monthly, intervalCount: 1),
+    reset: BudgetReset(
+      interval: BudgetResetInterval.monthly,
+      intervalCount: 1,
+      utcOffsetMins: -420,
+    ),
   ),
   label: "BillSplit App",
   expiresAt: 1821484800000,
