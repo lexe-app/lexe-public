@@ -1059,11 +1059,13 @@ pub(super) async fn create_nwc_client(
 
     // Grant only supported methods, each of which the caller could call
     // itself, plus those every client is granted
-    let methods =
-        nwc::grant_methods(req.methods).map_err(NodeApiError::command)?;
-    let notification_types =
-        nwc::grant_notification_types(req.notification_types, &methods)
-            .map_err(NodeApiError::command)?;
+    let methods = nwc::validate_grant_methods(req.methods)
+        .map_err(NodeApiError::command)?;
+    let notification_types = nwc::validate_grant_notification_types(
+        req.notification_types,
+        &methods,
+    )
+    .map_err(NodeApiError::command)?;
     auth.require_nwc_create_covered(
         &nwc::required_permissions(&methods),
         req.expires_at,

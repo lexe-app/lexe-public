@@ -781,9 +781,13 @@ impl NwcClient {
         if let Some(label) = &req.label {
             Self::check_label(label)?;
         }
-        let methods = req.methods.clone().map(grant_methods).transpose()?;
+        let methods = req
+            .methods
+            .clone()
+            .map(validate_grant_methods)
+            .transpose()?;
         // Check the resulting grant, since either may change
-        let notification_types = grant_notification_types(
+        let notification_types = validate_grant_notification_types(
             req.notification_types
                 .clone()
                 .unwrap_or_else(|| self.data.notification_types.clone()),
@@ -1162,7 +1166,7 @@ pub(crate) fn method_grant(method: &NwcMethod) -> MethodGrant {
 
 /// Validate the NWC methods a Lexe client requests to grant an NWC client.
 /// Returns them plus those every client is granted.
-pub(crate) fn grant_methods(
+pub(crate) fn validate_grant_methods(
     mut methods: BTreeSet<NwcMethod>,
 ) -> anyhow::Result<BTreeSet<NwcMethod>> {
     let mut grants_any = false;
@@ -1194,7 +1198,7 @@ pub(crate) fn grant_methods(
 /// client granted `methods`. A client is only notified of payments it could
 /// already read, so it must be granted a method that reads payments, which in
 /// turn requires the Lexe client to hold a permission to read them.
-pub(crate) fn grant_notification_types(
+pub(crate) fn validate_grant_notification_types(
     notification_types: BTreeSet<NwcNotificationType>,
     methods: &BTreeSet<NwcMethod>,
 ) -> anyhow::Result<BTreeSet<NwcNotificationType>> {
