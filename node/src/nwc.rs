@@ -1039,7 +1039,7 @@ pub(crate) fn extensions(
 
 /// The NIP-47 transaction for a payment, or `None` if NWC can't represent it,
 /// e.g. on-chain payments.
-pub(crate) fn nwc_transaction(
+pub(crate) fn into_nwc_transaction(
     pwm: PaymentWithMetadata,
 ) -> Option<NwcTransaction> {
     let payment = &pwm.payment;
@@ -1086,7 +1086,7 @@ pub(crate) fn nwc_transaction(
 }
 
 /// A client's budget as an NWC-13 budget.
-pub(crate) fn nwc_budget(info: BitcoinBudgetInfo) -> NwcBudget {
+pub(crate) fn into_nwc_budget(info: BitcoinBudgetInfo) -> NwcBudget {
     let (renews_at_secs, renewal_period) = match info.next_reset {
         Some(reset) => {
             let period = nearest_renewal_period(reset.unit, reset.n);
@@ -2284,8 +2284,8 @@ mod test {
         }
     }
 
-    /// [`nwc_budget`] reports how much of the limit is used, and the nearest
-    /// NWC renewal period by ratio to the time between resets.
+    /// [`into_nwc_budget`] reports how much of the limit is used, and the
+    /// nearest NWC renewal period by ratio to the time between resets.
     #[test]
     fn test_nwc_budget() {
         use CalendarUnit::*;
@@ -2302,7 +2302,7 @@ mod test {
             renews_at_secs: None,
             renewal_period: Never,
         };
-        assert_eq!(nwc_budget(info(None)), expected);
+        assert_eq!(into_nwc_budget(info(None)), expected);
 
         // (unit, n, nearest period)
         #[rustfmt::skip]
@@ -2319,7 +2319,7 @@ mod test {
         for (unit, n, period) in cases {
             let n = NonZeroU8::new(n).unwrap();
             let reset = NextBudgetReset { at, unit, n };
-            let budget = nwc_budget(info(Some(reset)));
+            let budget = into_nwc_budget(info(Some(reset)));
             assert_eq!(budget.renews_at_secs, Some(1_700_000_000));
             assert_eq!(budget.renewal_period, period, "{n} {unit:?}");
         }

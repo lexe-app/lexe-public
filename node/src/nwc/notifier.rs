@@ -101,7 +101,7 @@ async fn notify(
         .context("Payment not found")?;
     let payer = pwm.metadata.nwc_client_pk;
     // NWC can't represent e.g. on-chain payments
-    let Some(notification) = nwc::nwc_transaction(pwm) else {
+    let Some(notification) = nwc::into_nwc_transaction(pwm) else {
         return Ok(());
     };
     let notification_type = match notification.transaction_type {

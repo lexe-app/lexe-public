@@ -361,7 +361,7 @@ async fn get_budget(
         .bitcoin_budget_info(&client.client_pk())
         .await
         .map_err(NwcError::internal)?
-        .map(nwc::nwc_budget);
+        .map(nwc::into_nwc_budget);
     Ok(GetBudgetResponse { budget })
 }
 
@@ -567,7 +567,7 @@ async fn lookup_invoice(
         .await
         .map_err(NwcError::internal)?
         .ok_or_else(|| NwcError::not_found("Invoice not found"))?;
-    nwc::nwc_transaction(pwm)
+    nwc::into_nwc_transaction(pwm)
         .ok_or_else(|| NwcError::internal("Not a Lightning payment"))
 }
 
@@ -618,7 +618,7 @@ async fn list_transactions(
         .into_iter()
         .map(|pwm| {
             let id = pwm.payment.id();
-            nwc::nwc_transaction(pwm).ok_or_else(|| {
+            nwc::into_nwc_transaction(pwm).ok_or_else(|| {
                 NwcError::internal(format!("Payment {id} isn't a transaction"))
             })
         })
