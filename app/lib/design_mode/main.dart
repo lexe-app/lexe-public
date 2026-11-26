@@ -1351,28 +1351,51 @@ class _LexeDesignPageState extends State<LexeDesignPage> {
       }),
       Component(
         "SdkClientsPage",
-        (_) => ClientsPage(app: mockApp, network: this.widget.config.network),
+        (_) => ClientsPage(
+          app: mockApp,
+          fiatRate: mockFiatRate,
+          fiatRates: mockFiatRates,
+          network: this.widget.config.network,
+        ),
         sublist: [
           Component(
             "SdkClientsPage",
             subtitle: "error",
             (_) => ClientsPage(
               app: mockAppErr,
+              fiatRate: mockFiatRate,
+              fiatRates: mockFiatRates,
               network: this.widget.config.network,
             ),
           ),
         ],
       ),
-      Component("SdkCreateClientPage", (_) => CreateClientPage(app: mockApp)),
+      Component(
+        "SdkCreateClientPage",
+        (_) => CreateClientPage(
+          app: mockApp,
+          fiatRate: mockFiatRate,
+          fiatRates: mockFiatRates,
+        ),
+      ),
       Component(
         "SdkCreateClientScopesPage",
-        (_) => CreateClientScopesPage(app: mockApp, flow: CreateClientFlow()),
+        (_) => CreateClientScopesPage(
+          app: mockApp,
+          flow: CreateClientFlow(
+            fiatRate: mockFiatRate,
+            fiatRates: mockFiatRates,
+          ),
+        ),
       ),
       Component(
         "SdkCreateClientBudgetPage",
         (_) => CreateClientBudgetPage(
           app: mockApp,
-          flow: CreateClientFlow()..scopePicker.selectRole(ClientRole.spender),
+          flow: CreateClientFlow(
+            fiatRate: mockFiatRate,
+            fiatRates: mockFiatRates,
+          )..scopePicker.selectRole(ClientRole.spender),
         ),
         sublist: [
           Component(
@@ -1380,14 +1403,18 @@ class _LexeDesignPageState extends State<LexeDesignPage> {
             subtitle: "every 2 weeks",
             (_) => CreateClientBudgetPage(
               app: mockApp,
-              flow: CreateClientFlow()
-                ..scopePicker.selectRole(ClientRole.spender)
-                ..budgetLimitMsats.value = 20000000
-                ..budgetResets.value = true
-                ..budgetReset.value = const BudgetReset(
-                  interval: BudgetResetInterval.weekly,
-                  intervalCount: 2,
-                ),
+              flow:
+                  CreateClientFlow(
+                      fiatRate: mockFiatRate,
+                      fiatRates: mockFiatRates,
+                    )
+                    ..scopePicker.selectRole(ClientRole.spender)
+                    ..budgetLimitMsats.value = 20000000
+                    ..budgetResets.value = true
+                    ..budgetReset.value = const BudgetReset(
+                      interval: BudgetResetInterval.weekly,
+                      intervalCount: 2,
+                    ),
             ),
           ),
           Component(
@@ -1395,9 +1422,13 @@ class _LexeDesignPageState extends State<LexeDesignPage> {
             subtitle: "without limit",
             (_) => CreateClientBudgetPage(
               app: mockApp,
-              flow: CreateClientFlow()
-                ..scopePicker.selectRole(ClientRole.spender)
-                ..budgetLimited.value = false,
+              flow:
+                  CreateClientFlow(
+                      fiatRate: mockFiatRate,
+                      fiatRates: mockFiatRates,
+                    )
+                    ..scopePicker.selectRole(ClientRole.spender)
+                    ..budgetLimited.value = false,
             ),
           ),
         ],
@@ -1406,15 +1437,16 @@ class _LexeDesignPageState extends State<LexeDesignPage> {
         "SdkCreateClientSummaryPage",
         (_) => CreateClientSummaryPage(
           app: mockApp,
-          flow: CreateClientFlow()
-            ..labelController.text = "my-server"
-            ..scopePicker.selectRole(ClientRole.spender)
-            ..budgetLimitMsats.value = 20000000
-            ..budgetResets.value = true
-            ..budgetReset.value = const BudgetReset(
-              interval: BudgetResetInterval.monthly,
-              intervalCount: 1,
-            ),
+          flow:
+              CreateClientFlow(fiatRate: mockFiatRate, fiatRates: mockFiatRates)
+                ..labelController.text = "my-server"
+                ..scopePicker.selectRole(ClientRole.spender)
+                ..budgetLimitMsats.value = 20000000
+                ..budgetResets.value = true
+                ..budgetReset.value = const BudgetReset(
+                  interval: BudgetResetInterval.monthly,
+                  intervalCount: 1,
+                ),
         ),
       ),
       Component(

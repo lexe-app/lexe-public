@@ -2,7 +2,12 @@ import 'dart:async';
 import 'dart:math' show max, min;
 
 import 'package:app_rs_dart/ffi/api.dart'
-    show CreateClientRequest, CreateClientResponse, RevokeClientRequest;
+    show
+        CreateClientRequest,
+        CreateClientResponse,
+        FiatRate,
+        FiatRates,
+        RevokeClientRequest;
 import 'package:app_rs_dart/ffi/app.dart' show AppHandle;
 import 'package:app_rs_dart/ffi/types.dart'
     show
@@ -16,7 +21,7 @@ import 'package:app_rs_dart/ffi/types.dart'
         Network,
         RevocableClient,
         Scope;
-import 'package:flutter/foundation.dart' show setEquals;
+import 'package:flutter/foundation.dart' show ValueListenable, setEquals;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart' show FilteringTextInputFormatter;
 import 'package:lexeapp/clipboard.dart' show LxClipboard;
@@ -57,9 +62,17 @@ import 'package:lexeapp/style.dart' show Fonts, LxColors, LxIcons, Space;
 
 /// This page lets users add, edit, and revoke client credentials.
 class ClientsPage extends StatefulWidget {
-  const ClientsPage({super.key, required this.app, required this.network});
+  const ClientsPage({
+    super.key,
+    required this.app,
+    required this.fiatRate,
+    required this.fiatRates,
+    required this.network,
+  });
 
   final AppHandle app;
+  final ValueListenable<FiatRate?> fiatRate;
+  final ValueListenable<FiatRates?> fiatRates;
   final Network network;
 
   @override
@@ -92,7 +105,11 @@ class _ClientsPageState extends State<ClientsPage> {
     final CreateClientResponse? flowResult = await Navigator.of(this.context)
         .push(
           MaterialPageRoute(
-            builder: (context) => CreateClientPage(app: this.widget.app),
+            builder: (context) => CreateClientPage(
+              app: this.widget.app,
+              fiatRate: this.widget.fiatRate,
+              fiatRates: this.widget.fiatRates,
+            ),
           ),
         );
     if (!this.mounted || flowResult == null) return;
@@ -324,6 +341,11 @@ class ClientListEntry extends StatelessWidget {
 /// The create-client flow's inputs, shared by its pages so that going back
 /// and forth keeps them. Owned by [CreateClientPage], the flow's first page.
 class CreateClientFlow {
+  CreateClientFlow({required this.fiatRate, required this.fiatRates});
+
+  final ValueListenable<FiatRate?> fiatRate;
+  final ValueListenable<FiatRates?> fiatRates;
+
   final TextEditingController labelController = TextEditingController();
 
   /// In ms since the UNIX epoch, or null to never expire. Defaults to one
@@ -382,16 +404,26 @@ class CreateClientFlow {
 /// Create-client flow, page 1: collect an optional label and expiration for
 /// the new client.
 class CreateClientPage extends StatefulWidget {
-  const CreateClientPage({super.key, required this.app});
+  const CreateClientPage({
+    super.key,
+    required this.app,
+    required this.fiatRate,
+    required this.fiatRates,
+  });
 
   final AppHandle app;
+  final ValueListenable<FiatRate?> fiatRate;
+  final ValueListenable<FiatRates?> fiatRates;
 
   @override
   State<CreateClientPage> createState() => _CreateClientPageState();
 }
 
 class _CreateClientPageState extends State<CreateClientPage> {
-  final CreateClientFlow flow = CreateClientFlow();
+  late final CreateClientFlow flow = CreateClientFlow(
+    fiatRate: this.widget.fiatRate,
+    fiatRates: this.widget.fiatRates,
+  );
 
   @override
   void dispose() {
@@ -599,6 +631,12 @@ class _CreateClientBudgetPageState extends State<CreateClientBudgetPage> {
   final GlobalKey<PaymentAmountInputState> amountKey = GlobalKey();
   final FocusNode amountFocus = FocusNode();
 
+  /// The fiat rate when this page was shown.
+  late final FiatRate? frozenFiatRate = this.widget.flow.fiatRate.value;
+
+  /// All fiat rates when this page was shown.
+  late final FiatRates? frozenFiatRates = this.widget.flow.fiatRates.value;
+
   @override
   void dispose() {
     this.amountFocus.dispose();
@@ -692,7 +730,7 @@ class _CreateClientBudgetPageState extends State<CreateClientBudgetPage> {
               ),
             ],
           ),
-          const SizedBox(height: Space.s600),
+          const SizedBox(height: Space.s650),
 
           // Amount
           ValueListenableBuilder(
@@ -703,6 +741,8 @@ class _CreateClientBudgetPageState extends State<CreateClientBudgetPage> {
               key: this.amountKey,
               allowEmpty: false,
               allowZero: false,
+              fiatRate: this.frozenFiatRate,
+              fiatRates: this.frozenFiatRates,
               focusNode: this.amountFocus,
               initialMsatValue: flow.budgetLimitMsats.value,
               onMsatAmountChanged: (msats) =>
@@ -726,9 +766,8 @@ class _CreateClientBudgetPageState extends State<CreateClientBudgetPage> {
                 children: [
                   Padding(
                     padding: const EdgeInsets.only(
-                      top: Space.s500,
+                      top: Space.s200,
                       left: Space.s400,
-                      bottom: Space.s200,
                     ),
                     child: Text(
                       "Resets",

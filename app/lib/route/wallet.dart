@@ -790,6 +790,8 @@ class WalletPageState extends State<WalletPage> {
       MaterialPageRoute(
         builder: (context) => ClientsPage(
           app: this.widget.app,
+          fiatRate: this.fiatRateService.fiatRate,
+          fiatRates: this.fiatRateService.fiatRates,
           network: this.widget.config.network,
         ),
       ),
