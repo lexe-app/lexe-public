@@ -703,7 +703,6 @@ class _CreateClientBudgetPageState extends State<CreateClientBudgetPage> {
               key: this.amountKey,
               allowEmpty: false,
               allowZero: false,
-              compact: true,
               focusNode: this.amountFocus,
               initialMsatValue: flow.budgetLimitMsats.value,
               onMsatAmountChanged: (msats) =>
