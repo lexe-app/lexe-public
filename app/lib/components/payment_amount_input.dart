@@ -15,10 +15,9 @@ import 'package:lexeapp/style.dart' show Fonts, LxColors, LxIcons, Space;
 
 /// A large, auto-formatting payment amount input.
 ///
-/// The amount is BTC-denominated, but given a [fiatRate] it is also shown in
-/// fiat, and the user can switch the field to type in fiat instead. Given
-/// [fiatRates] too, the currency symbol opens a menu of every input currency:
-/// sats or any fiat currency.
+/// The amount is in BTC. Given a [fiatRate], it is also shown in fiat, and the
+/// user can switch the field to type in fiat instead. Given [fiatRates] too,
+/// the currency symbol opens a menu of every input currency, sats or any fiat.
 ///
 /// Read the entered amount (in msat) via a [GlobalKey]: pass a
 /// `GlobalKey<PaymentAmountInputState>` as [key], then read the live
@@ -81,19 +80,17 @@ class PaymentAmountInputState extends State<PaymentAmountInput>
     with SingleTickerProviderStateMixin {
   final GlobalKey<FormFieldState<String>> _fieldKey = GlobalKey();
 
-  /// BTC as an input currency, which the field starts in.
   late final _Btc _btc = _Btc(decimal: this.widget.decimal);
 
-  /// The fiat currency shown alongside BTC, or `null` without a rate.
+  /// The fiat currency offered alongside BTC.
   late _Fiat? _fiat = switch (this.widget.fiatRate) {
     null => null,
     final rate => _Fiat(rate, decimal: this.widget.decimal),
   };
 
-  /// The currency the field is denominated in.
   late _InputCurrency _inputCurrency = this._btc;
 
-  /// Whether the currency sheet is up, holding its symbol pressed.
+  /// Whether the currency sheet is up.
   final ValueNotifier<bool> _pickingInputCurrency = ValueNotifier(false);
 
   /// The hero row's vertical offset in points, toward the converted amount.
@@ -101,7 +98,6 @@ class PaymentAmountInputState extends State<PaymentAmountInput>
     vsync: this,
   );
 
-  /// The field's text. Written by the user, or by [_setInputCurrency].
   late final TextEditingController _controller = TextEditingController(
     // Prefill with 0 for style; doesn't affect input UX.
     text: this._btc.format(this.widget.initialMsatValue ?? 0),
@@ -114,6 +110,8 @@ class PaymentAmountInputState extends State<PaymentAmountInput>
   );
   ValueListenable<int?> get msat => this._msat;
 
+  /// The rate of the fiat currency offered alongside BTC, which the user may
+  /// have picked over [PaymentAmountInput.fiatRate].
   FiatRate? get fiatRate => this._fiat?.rate;
 
   final ValueNotifier<String?> _errorText = ValueNotifier(null);
@@ -123,9 +121,8 @@ class PaymentAmountInputState extends State<PaymentAmountInput>
   bool validate() => this._fieldKey.currentState?.validate() ?? false;
 
   /// Swap the field between BTC and [_fiat]. The hero row and the converted
-  /// amount wind up apart, fling toward each other, trade values at the apex
-  /// and snap back past rest. They never meet: the motion shows which way the
-  /// values go rather than carrying them.
+  /// amount move toward each other as they trade values, far enough to show
+  /// which way the values went but never enough to meet.
   Future<void> _toggleInputCurrency() async {
     final fiat = this._fiat;
     if (fiat == null || this._heroOffset.isAnimating) return;
@@ -137,7 +134,7 @@ class PaymentAmountInputState extends State<PaymentAmountInput>
       return this._setInputCurrency(other);
     }
 
-    // The hero row's stops, in points; the converted amount mirrors them.
+    // The hero row's stops, in points.
     const windUp = -3.0;
     const apex = 5.0;
     const overshoot = -2.5;
@@ -149,8 +146,8 @@ class PaymentAmountInputState extends State<PaymentAmountInput>
     );
     await offset.animateTo(apex, duration: const Duration(milliseconds: 72));
     this._setInputCurrency(other);
-    // Leaves the apex at the fling's speed (easeOut starts at 1.72x its mean)
-    // and rubber-bands past rest before settling.
+    // Leaves the apex at the fling's speed and overshoots past rest before
+    // settling.
     await offset.animateTo(
       overshoot,
       duration: const Duration(milliseconds: 116),
@@ -190,8 +187,8 @@ class PaymentAmountInputState extends State<PaymentAmountInput>
     this._setInputCurrency(fiat);
   }
 
-  /// Redenominate the field in [inputCurrency]. Only the text changes, not the
-  /// amount, so switching back and forth never rounds it.
+  /// Switch the field to [inputCurrency]. Only the text changes, not the
+  /// stored amount, so switching back and forth never rounds it.
   void _setInputCurrency(_InputCurrency inputCurrency) {
     final msat = this._msat.value;
     final text = (msat == null) ? "" : inputCurrency.format(msat);
@@ -228,8 +225,8 @@ class PaymentAmountInputState extends State<PaymentAmountInput>
       }
     }
 
-    // Check the amount itself, not the text: in fiat mode the text is a
-    // rounded rendering of it.
+    // In fiat mode the text is a rounded rendering of the amount, so check the
+    // amount itself, not the text.
     final msat = this._msat.value;
     if (msat == null) {
       return const Err("Amount must be a number.");
@@ -283,8 +280,6 @@ class PaymentAmountInputState extends State<PaymentAmountInput>
       textScaler: MediaQuery.textScalerOf(context),
     )..layout());
     final minWidth = textPainter.width;
-
-    // Clean up
     textPainter.dispose();
 
     // Measure the symbol in the field's style.
@@ -299,7 +294,6 @@ class PaymentAmountInputState extends State<PaymentAmountInput>
     final counterweight = (symbolPainter.width + 3 * Space.s100) / 2;
     symbolPainter.dispose();
 
-    // "₿ <amount>" or "<amount> ₿" depending on locale
     final onPickInputCurrency = (fiat == null || fiatRates == null)
         ? null
         : () => this._pickInputCurrency(fiatRates);
@@ -311,7 +305,8 @@ class PaymentAmountInputState extends State<PaymentAmountInput>
       Animatable.fromCallback((dy) => conversionAmountScale * dy),
     );
 
-    // The symbol and the field, which a swap moves as one piece.
+    // "₿ <amount>" or "<amount> ₿" depending on locale. Animated as one piece
+    // during a fiat/BTC input swap.
     final heroRow = Row(
       mainAxisAlignment: MainAxisAlignment.center,
       mainAxisSize: MainAxisSize.min,
@@ -334,9 +329,9 @@ class PaymentAmountInputState extends State<PaymentAmountInput>
             child: TextFormField(
               key: this._fieldKey,
               autofocus: true,
-              // iOS reads the keypad only when the field takes focus, so
-              // pick one that serves both currencies: the decimal pad,
-              // whose separator whole-sat BTC input rejects anyway.
+              // iOS reads the keypad type only when the field takes focus, so
+              // one keypad must serve both currencies. The decimal pad does,
+              // as whole-sat BTC input rejects its separator anyway.
               keyboardType: TextInputType.numberWithOptions(
                 signed: false,
                 decimal: fiat != null || inputCurrency.decimal,
@@ -548,7 +543,7 @@ class _InputCurrencySymbol extends StatelessWidget {
   final TextStyle style;
   final VoidCallback? onTap;
 
-  /// Whether to look pressed, as while the sheet a tap opened is up.
+  /// Whether to look pressed, as while the sheet it opened is up.
   final ValueListenable<bool> held;
 
   @override
@@ -653,8 +648,8 @@ class _ConversionAmountLine extends StatelessWidget {
       child: _LiftedInkWell(
         lift: lift,
         onTap: this.onToggle,
-        // Top-aligned, so the text sits right under the field; the band's
-        // unused height below extends the tap target.
+        // Top-aligned, so the text sits right under the field and the band's
+        // unused height extends the tap target below it.
         child: Align(
           alignment: Alignment.topCenter,
           child: Row(
@@ -695,8 +690,8 @@ class _InputCurrencySheet extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => SizedBox(
-    // A fixed height keeps the sheet in place whether or not the keyboard,
-    // which the picker's search field raises on open, is up.
+    // The picker's search field raises the keyboard on open. A fixed height
+    // keeps the sheet in place whether or not the keyboard is up.
     height: MediaQuery.sizeOf(context).height * 0.85,
     child: Padding(
       padding: EdgeInsets.only(
