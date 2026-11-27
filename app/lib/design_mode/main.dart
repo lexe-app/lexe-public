@@ -1,7 +1,7 @@
 // An alternate application entrypoint specifically for designing pages
 // and components in isolation, without actually touching any real backends.
 
-import 'dart:async' show unawaited;
+import 'dart:async' show Timer, unawaited;
 import 'dart:convert' show utf8;
 
 import 'package:app_rs_dart/app_rs_dart.dart' as app_rs_dart;
@@ -154,7 +154,7 @@ import 'package:lexeapp/route/signup.dart'
 import 'package:lexeapp/route/uri/page.dart' show NeedUriPage;
 import 'package:lexeapp/route/uri/state.dart' show NeedUriState;
 import 'package:lexeapp/route/wallet.dart'
-    show WalletActionButton, WalletBanner, WalletPage;
+    show WalletActionButton, WalletBanner, WalletPage, WalletPageState;
 import 'package:lexeapp/save_file.dart' as save_file;
 import 'package:lexeapp/service/fiat_rates.dart' show FiatRateService;
 import 'package:lexeapp/service/human_bitcoin_address.dart'
@@ -543,6 +543,46 @@ class _LexeDesignPageState extends State<LexeDesignPage> {
           gdriveAuth: GDriveAuth.mock,
         ),
         sublist: [
+          Component("WalletPage", subtitle: "fiat rates change every 6s", (_) {
+            // The page starts its own FiatRateService, so reach it through
+            // the page state and swap its rates every 6s: every fiat
+            // amount on the page then updates in place.
+            final key = GlobalKey<WalletPageState>();
+            final full = FiatRates.dummy();
+            // The alternate table keeps EUR, USD and CAD plus the first five,
+            // with every rate 1.1x, so both the list and the amounts change.
+            final keptCodes = {
+              "EUR",
+              "USD",
+              "CAD",
+              ...full.rates.take(5).map((rate) => rate.fiat),
+            };
+            final limited = FiatRates(
+              timestampMs: full.timestampMs,
+              rates: [
+                for (final rate in full.rates)
+                  if (keptCodes.contains(rate.fiat))
+                    FiatRate(fiat: rate.fiat, rate: rate.rate * 1.1),
+              ],
+            );
+            var swapped = false;
+            Timer.periodic(const Duration(seconds: 6), (_) {
+              final service = key.currentState?.fiatRateService;
+              if (service == null) return;
+              swapped = !swapped;
+              service.fiatRates.value = swapped ? limited : full;
+            });
+            return WalletPage(
+              key: key,
+              config: this.widget.config,
+              app: mockApp,
+              settings: LxSettings(mockApp.settingsDb()),
+              appData: LxAppData(mockApp.appDataDb()),
+              featureFlags: const FeatureFlags.all(),
+              uriEvents: this.widget.uriEvents,
+              gdriveAuth: GDriveAuth.mock,
+            );
+          }),
           Component(
             "WalletPage",
             subtitle: "fresh wallet with no payments",
@@ -863,6 +903,29 @@ class _LexeDesignPageState extends State<LexeDesignPage> {
                       ),
                     ),
                     lnurl: "lnurlp://lexe.app/.well-known/lnurlp/philip",
+                  ),
+                ),
+              ),
+            ),
+          ),
+          Component(
+            "SendPaymentAmountPage",
+            subtitle: "no fiat rates",
+            (context) => SendPaymentPage(
+              startNewFlow: true,
+              sendCtx: SendState_NeedAmount(
+                app: mockApp,
+                configNetwork: this.widget.config.network,
+                balance: mockApp.balance,
+                clientPaymentId: clientPaymentId,
+                fiatRate: ValueNotifier(null),
+                fiatRates: ValueNotifier(null),
+                paymentMethod: const PaymentMethod.onchain(
+                  Onchain(
+                    address: "bc1qw508d6qejxtdg4y5r3zarvary0c5xw7kv8f3t4",
+                    message:
+                        "Rocks, stones, and ancient old thrones; "
+                        "petals, blooms, and whispering tunes.",
                   ),
                 ),
               ),
