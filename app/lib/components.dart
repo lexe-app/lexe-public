@@ -1310,11 +1310,15 @@ class _FiatCurrencyPickerState extends State<FiatCurrencyPicker> {
                         ? "No matching currencies"
                         : null;
                     if (status != null) {
-                      return Padding(
-                        padding: const EdgeInsets.all(Space.s400),
-                        child: Text(
-                          status,
-                          style: const TextStyle(color: LxColors.fgTertiary),
+                      // Full width, so the card doesn't shrink to the text.
+                      return SizedBox(
+                        width: double.infinity,
+                        child: Padding(
+                          padding: const EdgeInsets.all(Space.s400),
+                          child: Text(
+                            status,
+                            style: const TextStyle(color: LxColors.fgTertiary),
+                          ),
                         ),
                       );
                     }
