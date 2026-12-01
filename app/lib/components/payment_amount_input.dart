@@ -31,6 +31,7 @@ class PaymentAmountInput extends StatefulWidget {
     required this.allowZero,
     this.fiatRates,
     this.initialFiatCurrency,
+    this.lockCurrency = false,
     this.validate,
     this.onMsatAmountChanged,
     this.onValueChanged,
@@ -54,6 +55,9 @@ class PaymentAmountInput extends StatefulWidget {
   /// The fiat currency offered alongside BTC at first, e.g. "USD". The field
   /// is BTC only if this is `null` or has no rate in [fiatRates].
   final String? initialFiatCurrency;
+
+  /// If true, the field stays in the currency it starts in.
+  final bool lockCurrency;
 
   /// Additional validation to perform on the value. We already validate that
   /// the value is a non-zero unsigned integer. Return `Err(null)` to prevent
@@ -334,7 +338,9 @@ class PaymentAmountInputState extends State<PaymentAmountInput>
     final counterweight = (symbolPainter.width + 3 * Space.s100) / 2;
     symbolPainter.dispose();
 
-    final onPickInputCurrency = (fiat == null || fiatRates == null)
+    final lockCurrency = this.widget.lockCurrency;
+    final onPickInputCurrency =
+        (lockCurrency || fiat == null || fiatRates == null)
         ? null
         : () => this._pickInputCurrency(fiatRates);
 
@@ -448,7 +454,7 @@ class PaymentAmountInputState extends State<PaymentAmountInput>
                 amountOffset: conversionAmountOffset,
                 // Mirror the hero row, whose light symbol may trail.
                 glyphTrails: currencyOnRight,
-                onToggle: this._toggleInputCurrency,
+                onToggle: lockCurrency ? null : this._toggleInputCurrency,
               );
             },
           ),
@@ -656,8 +662,9 @@ class _InputCurrencySymbol extends StatelessWidget {
   }
 }
 
-/// The amount in the other currency, e.g. "$1.34", below the field. The
-/// whole width is one tap target, which switches the field to that currency.
+/// The amount in the other currency, e.g. "$1.34", below the field. Given
+/// [onToggle], the whole width is one tap target, which switches the field to
+/// that currency.
 class _ConversionAmountLine extends StatelessWidget {
   const _ConversionAmountLine({
     required this.amount,
@@ -674,7 +681,7 @@ class _ConversionAmountLine extends StatelessWidget {
   /// Whether the swap glyph follows the amount rather than preceding it.
   final bool glyphTrails;
 
-  final VoidCallback onToggle;
+  final VoidCallback? onToggle;
 
   /// The amount's font size.
   static const double fontSize = Fonts.size300;
@@ -695,6 +702,11 @@ class _ConversionAmountLine extends StatelessWidget {
       ),
     );
     const glyphGap = SizedBox(width: iconGap);
+    // Without [onToggle], a space as wide as the glyph takes the glyph's
+    // place, which puts this amount's digits under the field's digits.
+    final List<Widget> glyphSide = (this.onToggle != null)
+        ? const [glyph, glyphGap]
+        : const [SizedBox(width: iconSize)];
     final text = AnimatedBuilder(
       animation: this.amountOffset,
       builder: (_, child) => Transform.translate(
@@ -725,8 +737,8 @@ class _ConversionAmountLine extends StatelessWidget {
           child: Row(
             mainAxisSize: MainAxisSize.min,
             children: this.glyphTrails
-                ? [counterweight, text, glyphGap, glyph]
-                : [glyph, glyphGap, text, counterweight],
+                ? [counterweight, text, ...glyphSide.reversed]
+                : [...glyphSide, text, counterweight],
           ),
         ),
       ),

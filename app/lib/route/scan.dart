@@ -84,7 +84,7 @@ class _ScanPageState extends State<ScanPage> {
       case (_, _, final authMethod?):
         flowResult = await pushAuthFlow(
           this.context,
-          this.widget.uriFlowCtx.app,
+          this.widget.uriFlowCtx,
           authMethod,
         );
 

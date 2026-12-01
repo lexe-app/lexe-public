@@ -23,6 +23,7 @@ import 'package:app_rs_dart/ffi/types.dart'
     show
         AppUserInfo,
         BitcoinOrFiat,
+        Budget,
         BudgetReset,
         BudgetResetInterval,
         ClaimMethod_LnurlWithdraw,
@@ -70,6 +71,7 @@ import 'package:lexeapp/components.dart'
         SplitAmountText,
         SubheadingText,
         SuccessCheckmarkModal,
+        satsCode,
         showModalAsyncFlow;
 import 'package:lexeapp/date_format.dart' as date_format;
 import 'package:lexeapp/design_mode/mocks.dart' as mocks;
@@ -96,13 +98,15 @@ import 'package:lexeapp/route/claim/state.dart'
         ClaimState_NeedConfirm;
 import 'package:lexeapp/route/clients.dart'
     show
+        BudgetEditorController,
         ClientRole,
         ClientsPage,
         CreateClientBudgetPage,
         CreateClientFlow,
         CreateClientPage,
         CreateClientScopesPage,
-        CreateClientSummaryPage;
+        CreateClientSummaryPage,
+        EditBudgetPage;
 import 'package:lexeapp/route/close_channel.dart'
     show CloseChannelConfirmPage, CloseChannelPage;
 import 'package:lexeapp/route/initial_deposit/page.dart'
@@ -1544,6 +1548,8 @@ class _LexeDesignPageState extends State<LexeDesignPage> {
         subtitle: "branded, can spend",
         (_) => LexeConnectPage(
           app: mockApp,
+          fiatRate: mockFiatRate,
+          fiatRates: mockFiatRates,
           request: mocks.zapriteCredentialRequest,
         ),
         sublist: [
@@ -1552,7 +1558,38 @@ class _LexeDesignPageState extends State<LexeDesignPage> {
             subtitle: "verified, can spend",
             (_) => LexeConnectPage(
               app: mockApp,
+              fiatRate: mockFiatRate,
+              fiatRates: mockFiatRates,
               request: mocks.defaultCredentialRequest,
+            ),
+          ),
+          Component(
+            "LexeConnectPage",
+            subtitle: "verified, weekly budget, no expiration",
+            (_) => LexeConnectPage(
+              app: mockApp,
+              fiatRate: mockFiatRate,
+              fiatRates: mockFiatRates,
+              request: const CredentialRequest(
+                connectionString: "https://lexe.app/connect",
+                requester: RequesterDisplay.verified(
+                  domain: "billsplit.com",
+                  branding: null,
+                ),
+                account: "@janedoe",
+                scopes: ["read_info", "receive", "spend"],
+                permissions: [],
+                canSpend: true,
+                budget: Budget(
+                  limit: BitcoinOrFiat.bitcoin(amountMsats: 50000000),
+                  reset: BudgetReset(
+                    interval: BudgetResetInterval.weekly,
+                    intervalCount: 1,
+                  ),
+                ),
+                label: null,
+                expiresAt: null,
+              ),
             ),
           ),
           Component(
@@ -1560,6 +1597,8 @@ class _LexeDesignPageState extends State<LexeDesignPage> {
             subtitle: "unverified (bitcoin-connect:), read-only",
             (_) => LexeConnectPage(
               app: mockApp,
+              fiatRate: mockFiatRate,
+              fiatRates: mockFiatRates,
               request: const CredentialRequest(
                 connectionString: "https://lexe.app/connect",
                 requester: RequesterDisplay.unverified(
@@ -1580,6 +1619,8 @@ class _LexeDesignPageState extends State<LexeDesignPage> {
             subtitle: "verified, many scopes, API permissions, no label",
             (_) => LexeConnectPage(
               app: mockApp,
+              fiatRate: mockFiatRate,
+              fiatRates: mockFiatRates,
               request: const CredentialRequest(
                 connectionString: "https://lexe.app/connect",
                 requester: RequesterDisplay.verified(
@@ -1608,6 +1649,8 @@ class _LexeDesignPageState extends State<LexeDesignPage> {
             subtitle: "verified, error on approve",
             (_) => LexeConnectPage(
               app: mockAppErr,
+              fiatRate: mockFiatRate,
+              fiatRates: mockFiatRates,
               request: mocks.defaultCredentialRequest,
             ),
           ),
@@ -1616,6 +1659,8 @@ class _LexeDesignPageState extends State<LexeDesignPage> {
             subtitle: "unverified (mailbox), unrecognized scopes",
             (_) => LexeConnectPage(
               app: mockApp,
+              fiatRate: mockFiatRate,
+              fiatRates: mockFiatRates,
               request: const CredentialRequest(
                 connectionString: "https://lexe.app/connect",
                 requester: RequesterDisplay.unverified(schemeHost: null),
@@ -1627,6 +1672,110 @@ class _LexeDesignPageState extends State<LexeDesignPage> {
                 label: "BillSplit App",
                 expiresAt: null,
               ),
+            ),
+          ),
+        ],
+      ),
+      Component(
+        "EditBudgetPage",
+        subtitle: "fixed monthly reset, sats",
+        (_) => EditBudgetPage(
+          controller: BudgetEditorController.fromBudget(
+            const Budget(
+              limit: BitcoinOrFiat.bitcoin(amountMsats: 20000000),
+              reset: BudgetReset(
+                interval: BudgetResetInterval.monthly,
+                intervalCount: 1,
+              ),
+            ),
+          ),
+          fiatRate: mockFiatRate.value,
+          fiatRates: mockFiatRates.value,
+          fixedCurrency: satsCode,
+          resetFixed: true,
+        ),
+        sublist: [
+          Component(
+            "EditBudgetPage",
+            subtitle: "fixed monthly reset, USD",
+            (_) => EditBudgetPage(
+              controller: BudgetEditorController.fromBudget(
+                const Budget(
+                  limit: BitcoinOrFiat.fiat(amount: "20.00", currency: "USD"),
+                  reset: BudgetReset(
+                    interval: BudgetResetInterval.monthly,
+                    intervalCount: 1,
+                  ),
+                ),
+              ),
+              fiatRate: mockFiatRate.value,
+              fiatRates: mockFiatRates.value,
+              fixedCurrency: "USD",
+              resetFixed: true,
+            ),
+          ),
+          Component(
+            "EditBudgetPage",
+            subtitle: "fixed 12-month reset",
+            (_) => EditBudgetPage(
+              controller: BudgetEditorController.fromBudget(
+                const Budget(
+                  limit: BitcoinOrFiat.bitcoin(amountMsats: 20000000),
+                  reset: BudgetReset(
+                    interval: BudgetResetInterval.monthly,
+                    intervalCount: 12,
+                  ),
+                ),
+              ),
+              fiatRate: mockFiatRate.value,
+              fiatRates: mockFiatRates.value,
+              fixedCurrency: satsCode,
+              resetFixed: true,
+            ),
+          ),
+          Component(
+            "EditBudgetPage",
+            subtitle: "fixed, never resets",
+            (_) => EditBudgetPage(
+              controller: BudgetEditorController.fromBudget(
+                const Budget(
+                  limit: BitcoinOrFiat.bitcoin(amountMsats: 20000000),
+                ),
+              ),
+              fiatRate: mockFiatRate.value,
+              fiatRates: mockFiatRates.value,
+              fixedCurrency: satsCode,
+              resetFixed: true,
+            ),
+          ),
+          Component(
+            "EditBudgetPage",
+            subtitle: "open reset",
+            (_) => EditBudgetPage(
+              controller: BudgetEditorController.fromBudget(
+                const Budget(
+                  limit: BitcoinOrFiat.bitcoin(amountMsats: 20000000),
+                  reset: BudgetReset(
+                    interval: BudgetResetInterval.weekly,
+                    intervalCount: 2,
+                  ),
+                ),
+              ),
+              fiatRate: mockFiatRate.value,
+              fiatRates: mockFiatRates.value,
+              fixedCurrency: satsCode,
+              resetFixed: false,
+            ),
+          ),
+          Component(
+            "EditBudgetPage",
+            subtitle: "no budget",
+            (_) => EditBudgetPage(
+              controller: BudgetEditorController.fromBudget(null),
+              fiatRate: mockFiatRate.value,
+              fiatRates: mockFiatRates.value,
+              fixedCurrency: null,
+              resetFixed: false,
             ),
           ),
         ],

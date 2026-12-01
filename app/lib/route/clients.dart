@@ -47,6 +47,7 @@ import 'package:lexeapp/components.dart'
         SliverPullToRefresh,
         SubheadingText,
         baseInputDecoration,
+        satsCode,
         showModalAsyncFlow;
 import 'package:lexeapp/components/payment_amount_input.dart'
     show PaymentAmountInput, PaymentAmountInputState;
@@ -130,6 +131,8 @@ class _ClientsPageState extends State<ClientsPage> {
           MaterialPageRoute(
             builder: (context) => LexeConnectScanPage(
               app: this.widget.app,
+              fiatRate: this.widget.fiatRate,
+              fiatRates: this.widget.fiatRates,
               network: this.widget.network,
             ),
           ),
@@ -658,6 +661,105 @@ class _CreateClientBudgetPageState extends State<CreateClientBudgetPage> {
   }
 }
 
+/// Edits a budget. Only saving writes the edits to [controller]; backing
+/// out leaves it as it was.
+class EditBudgetPage extends StatefulWidget {
+  const EditBudgetPage({
+    super.key,
+    required this.controller,
+    required this.fiatRate,
+    required this.fiatRates,
+    required this.fixedCurrency,
+    required this.resetFixed,
+  });
+
+  final BudgetEditorController controller;
+  final FiatRate? fiatRate;
+  final FiatRates? fiatRates;
+
+  /// See [BudgetEditor.fixedCurrency].
+  final String? fixedCurrency;
+
+  /// See [BudgetEditor.resetFixed].
+  final bool resetFixed;
+
+  /// Push the page. Completes once it's closed.
+  static Future<void> show({
+    required BuildContext context,
+    required BudgetEditorController controller,
+    required FiatRate? fiatRate,
+    required FiatRates? fiatRates,
+    required String? fixedCurrency,
+    required bool resetFixed,
+  }) => Navigator.of(context).push(
+    MaterialPageRoute(
+      builder: (_) => EditBudgetPage(
+        controller: controller,
+        fiatRate: fiatRate,
+        fiatRates: fiatRates,
+        fixedCurrency: fixedCurrency,
+        resetFixed: resetFixed,
+      ),
+    ),
+  );
+
+  @override
+  State<EditBudgetPage> createState() => _EditBudgetPageState();
+}
+
+class _EditBudgetPageState extends State<EditBudgetPage> {
+  final GlobalKey<BudgetEditorState> editorKey = GlobalKey();
+
+  late final BudgetEditorController edited = this.widget.controller.copy();
+
+  @override
+  void dispose() {
+    this.edited.dispose();
+    super.dispose();
+  }
+
+  void onSave() {
+    if (!this.editorKey.currentState!.validate()) return;
+
+    this.widget.controller.assign(this.edited);
+    unawaited(Navigator.of(this.context).maybePop());
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(
+        leadingWidth: Space.appBarLeadingWidth,
+        leading: const LxBackButton(isLeading: true),
+      ),
+      body: ScrollableSinglePageBody(
+        body: [
+          BudgetEditor(
+            key: this.editorKey,
+            controller: this.edited,
+            fiatRate: this.widget.fiatRate,
+            fiatRates: this.widget.fiatRates,
+            fixedCurrency: this.widget.fixedCurrency,
+            resetFixed: this.widget.resetFixed,
+            onEditingComplete: this.onSave,
+          ),
+        ],
+        // Save button
+        bottom: Padding(
+          padding: const EdgeInsets.only(top: Space.s500),
+          child: SizedBox(
+            width: double.infinity,
+            child: LxFilledButton.strong(
+              label: const Text("Save"),
+              onTap: this.onSave,
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
 /// Inputs for whether to limit spending, the limit, and how often it resets.
 class BudgetEditor extends StatefulWidget {
   const BudgetEditor({
@@ -665,12 +767,23 @@ class BudgetEditor extends StatefulWidget {
     required this.controller,
     required this.fiatRate,
     required this.fiatRates,
+    this.fixedCurrency,
+    this.resetFixed = false,
     this.onEditingComplete,
   });
 
   final BudgetEditorController controller;
   final FiatRate? fiatRate;
   final FiatRates? fiatRates;
+
+  /// The only currency the limit may be in: [satsCode] for bitcoin, else a
+  /// fiat code, e.g. "USD". Null lets the user switch currencies.
+  final String? fixedCurrency;
+
+  /// Whether the reset schedule can't be changed. The summary then states
+  /// it, on a card in place of the Resets controls.
+  final bool resetFixed;
+
   final VoidCallback? onEditingComplete;
 
   @override
@@ -791,6 +904,7 @@ class BudgetEditorState extends State<BudgetEditor> {
               allowZero: true,
               fiatRates: this.widget.fiatRates,
               initialFiatCurrency: fiatCode,
+              lockCurrency: this.widget.fixedCurrency != null,
               focusNode: this.amountFocus,
               initialMsatValue: msatValue,
               initialFiatValue: fiatValue,
@@ -809,63 +923,119 @@ class BudgetEditorState extends State<BudgetEditor> {
           valueListenable: controller.limited,
           builder: (context, limited, child) =>
               _Revealable(visible: limited, child: child!),
-          child: ListenableBuilder(
-            listenable: Listenable.merge([controller.resets, controller.reset]),
-            builder: (context, _) => Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Padding(
-                  padding: const EdgeInsets.only(
-                    top: Space.s200,
-                    left: Space.s400,
-                  ),
-                  child: Text(
-                    "Resets",
-                    style: Fonts.fontUI.copyWith(
-                      fontSize: Fonts.size200,
-                      color: LxColors.grey550,
+          child: this.widget.resetFixed
+              ? Padding(
+                  padding: const EdgeInsets.only(top: Space.s550),
+                  child: Container(
+                    width: double.infinity,
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: Space.s400,
+                      vertical: Space.s300,
                     ),
-                  ),
-                ),
-                _SegmentedControl<BudgetResetInterval?>(
-                  values: const [null, ...BudgetResetInterval.values],
-                  selected: controller.resets.value
-                      ? controller.reset.value.interval
-                      : null,
-                  label: (interval) => switch (interval) {
-                    null => "Never",
-                    BudgetResetInterval.daily => "Daily",
-                    BudgetResetInterval.weekly => "Weekly",
-                    BudgetResetInterval.monthly => "Monthly",
-                    BudgetResetInterval.yearly => "Yearly",
-                  },
-                  onSelected: this.onIntervalSelected,
-                ),
-                _Revealable(
-                  visible: controller.resets.value,
-                  child: Padding(
-                    padding: const EdgeInsets.only(top: Space.s200),
-                    child: _IntervalCountRow(
-                      budgetReset: controller.reset.value,
-                      onChanged: this.onIntervalCountChanged,
+                    decoration: ShapeDecoration(
+                      color: LxColors.grey1000,
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(12),
+                      ),
                     ),
+                    child: _BudgetSummary(controller: controller),
+                  ),
+                )
+              : ListenableBuilder(
+                  listenable: Listenable.merge([
+                    controller.resets,
+                    controller.reset,
+                  ]),
+                  builder: (context, _) => Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Padding(
+                        padding: const EdgeInsets.only(
+                          top: Space.s200,
+                          left: Space.s400,
+                        ),
+                        child: Text(
+                          "Resets",
+                          style: Fonts.fontUI.copyWith(
+                            fontSize: Fonts.size200,
+                            color: LxColors.grey550,
+                          ),
+                        ),
+                      ),
+                      _SegmentedControl<BudgetResetInterval?>(
+                        values: const [null, ...BudgetResetInterval.values],
+                        selected: controller.resets.value
+                            ? controller.reset.value.interval
+                            : null,
+                        label: (interval) => switch (interval) {
+                          null => "Never",
+                          BudgetResetInterval.daily => "Daily",
+                          BudgetResetInterval.weekly => "Weekly",
+                          BudgetResetInterval.monthly => "Monthly",
+                          BudgetResetInterval.yearly => "Yearly",
+                        },
+                        onSelected: this.onIntervalSelected,
+                      ),
+                      _Revealable(
+                        visible: controller.resets.value,
+                        child: Padding(
+                          padding: const EdgeInsets.only(top: Space.s200),
+                          child: _IntervalCountRow(
+                            budgetReset: controller.reset.value,
+                            onChanged: this.onIntervalCountChanged,
+                          ),
+                        ),
+                      ),
+                    ],
                   ),
                 ),
-              ],
-            ),
-          ),
         ),
-        const SizedBox(height: Space.s600),
 
-        // Summary
-        _BudgetSummary(controller: controller),
+        // Summary, unless it's on the card above.
+        if (!this.widget.resetFixed) ...[
+          const SizedBox(height: Space.s600),
+          _BudgetSummary(controller: controller),
+        ],
       ],
     );
   }
 }
 
-/// Owns the input state for a [BudgetEditor].
-class BudgetEditorController {
+/// Owns the input state for a [BudgetEditor]. Notifies its listeners when any
+/// input changes.
+class BudgetEditorController implements Listenable {
+  BudgetEditorController();
+
+  /// Starts with [budget]'s limit and reset, or with no limit if null. The
+  /// limit is rounded as the amount field shows it: down to whole sats, or
+  /// half up to the fiat's minor units.
+  BudgetEditorController.fromBudget(Budget? budget) {
+    if (budget == null) {
+      this.limited.value = false;
+      return;
+    }
+    switch (budget.limit) {
+      case BitcoinOrFiat_Bitcoin(:final amountMsats):
+        this.limit.value = BitcoinOrFiat.bitcoin(
+          amountMsats: amountMsats ~/ 1000 * 1000,
+        );
+      case BitcoinOrFiat_Fiat(:final amount, :final currency):
+        final places = currency_format.fiatDecimalDigits(currency);
+        final minor = currency_format.decimalToMinor(amount, places);
+        this.limit.value = (minor == null)
+            // Too large to round.
+            ? budget.limit
+            : BitcoinOrFiat.fiat(
+                amount: currency_format.minorToDecimal(minor, places),
+                currency: currency,
+              );
+    }
+    if (budget.reset case final reset?) {
+      this.resets.value = true;
+      this.reset.value = reset;
+    }
+  }
+
   /// Whether to limit spending at all. While false, the other inputs are kept
   /// but unused.
   final ValueNotifier<bool> limited = ValueNotifier(true);
@@ -885,11 +1055,36 @@ class BudgetEditorController {
     const BudgetReset(interval: BudgetResetInterval.monthly, intervalCount: 1),
   );
 
+  late final Listenable _inputs = Listenable.merge([
+    this.limited,
+    this.limit,
+    this.resets,
+    this.reset,
+  ]);
+
+  @override
+  void addListener(VoidCallback listener) => this._inputs.addListener(listener);
+
+  @override
+  void removeListener(VoidCallback listener) =>
+      this._inputs.removeListener(listener);
+
   void dispose() {
     this.limited.dispose();
     this.limit.dispose();
     this.resets.dispose();
     this.reset.dispose();
+  }
+
+  /// An independent controller with the same inputs.
+  BudgetEditorController copy() => BudgetEditorController()..assign(this);
+
+  /// Copy every input from [other].
+  void assign(BudgetEditorController other) {
+    this.limited.value = other.limited.value;
+    this.limit.value = other.limit.value;
+    this.resets.value = other.resets.value;
+    this.reset.value = other.reset.value;
   }
 
   /// The budget these inputs describe, or null for no limit.
@@ -1584,12 +1779,7 @@ class _BudgetSummary extends StatelessWidget {
     );
 
     return ListenableBuilder(
-      listenable: Listenable.merge([
-        this.controller.limited,
-        this.controller.limit,
-        this.controller.resets,
-        this.controller.reset,
-      ]),
+      listenable: this.controller,
       builder: (context, _) {
         final List<InlineSpan> spans;
         if (this.controller.limited.value) {
@@ -2027,56 +2217,71 @@ class _AccessCardState extends State<AccessCard> {
 
 /// The "Budget" card: what a credential can spend.
 class BudgetCard extends StatelessWidget {
-  const BudgetCard({super.key, required this.budget});
+  const BudgetCard({super.key, required this.budget, this.onTap});
 
   /// Null means no limit.
   final Budget? budget;
 
+  /// Edits the budget. Null leaves the card read-only.
+  final VoidCallback? onTap;
+
   @override
   Widget build(BuildContext context) {
     final budget = this.budget;
+    // Amount left and period right; the period wraps below a long amount.
+    final amountAndPeriod = Wrap(
+      alignment: WrapAlignment.spaceBetween,
+      crossAxisAlignment: WrapCrossAlignment.center,
+      spacing: Space.s400,
+      runSpacing: Space.s100,
+      children: [
+        Text(
+          (budget != null) ? formatBudgetAmount(budget.limit) : "No limit",
+          style: Fonts.fontUI.copyWith(
+            fontSize: Fonts.size300,
+            fontVariations: [Fonts.weightMedium],
+            color: LxColors.foreground,
+            height: 1.2,
+          ),
+        ),
+        if (budget != null)
+          Text(
+            [
+              formatBudgetPeriod(
+                interval: budget.reset?.interval,
+                intervalCount: budget.reset?.intervalCount ?? 1,
+              ),
+              if (budget.reset?.utcOffsetMins case final utcOffsetMins?)
+                formatUtcOffset(utcOffsetMins),
+            ].join(" · "),
+            style: InfoRow.labelStyle,
+          ),
+      ],
+    );
+
     return InfoCard(
       header: const Text("Budget"),
       bodyPadding: Space.s400,
       children: [
-        Padding(
-          padding: const EdgeInsets.symmetric(
-            horizontal: Space.s400,
-            vertical: Space.s300 / 2,
-          ),
-          // Amount left and period right; the period wraps below a long
-          // amount.
-          child: SizedBox(
-            width: double.infinity,
-            child: Wrap(
-              alignment: WrapAlignment.spaceBetween,
-              crossAxisAlignment: WrapCrossAlignment.center,
-              spacing: Space.s400,
-              runSpacing: Space.s100,
+        InkWell(
+          onTap: this.onTap,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(
+              horizontal: Space.s400,
+              vertical: Space.s300 / 2,
+            ),
+            child: Row(
               children: [
-                Text(
-                  (budget != null)
-                      ? formatBudgetAmount(budget.limit)
-                      : "No limit",
-                  style: Fonts.fontUI.copyWith(
-                    fontSize: Fonts.size300,
-                    fontVariations: [Fonts.weightMedium],
-                    color: LxColors.foreground,
-                    height: 1.2,
+                Expanded(child: amountAndPeriod),
+                // The edit affordance of an [EditableInfoRow].
+                if (this.onTap != null) ...[
+                  const SizedBox(width: Space.s400),
+                  const Icon(
+                    LxIcons.edit,
+                    size: Fonts.size300,
+                    color: LxColors.grey650,
                   ),
-                ),
-                if (budget != null)
-                  Text(
-                    [
-                      formatBudgetPeriod(
-                        interval: budget.reset?.interval,
-                        intervalCount: budget.reset?.intervalCount ?? 1,
-                      ),
-                      if (budget.reset?.utcOffsetMins case final utcOffsetMins?)
-                        formatUtcOffset(utcOffsetMins),
-                    ].join(" · "),
-                    style: InfoRow.labelStyle,
-                  ),
+                ],
               ],
             ),
           ),

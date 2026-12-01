@@ -460,11 +460,7 @@ class WalletPageState extends State<WalletPage> {
         case (_, final claimMethod?, _):
           flowResult = await this._handleClaimMethod(uriFlowCtx, claimMethod);
         case (_, _, final authMethod?):
-          flowResult = await pushAuthFlow(
-            this.context,
-            this.widget.app,
-            authMethod,
-          );
+          flowResult = await pushAuthFlow(this.context, uriFlowCtx, authMethod);
         case _:
           error(
             "WalletPage: unreachable: Resolve didn't return a payment, claim, "

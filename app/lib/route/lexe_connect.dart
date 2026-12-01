@@ -5,11 +5,16 @@ library;
 import 'dart:async' show unawaited;
 import 'dart:convert' show utf8;
 
+import 'package:app_rs_dart/ffi/api.dart' show FiatRate, FiatRates;
+import 'package:app_rs_dart/ffi/api.ext.dart' show FiatRatesExt;
 import 'package:app_rs_dart/ffi/app.dart' show AppHandle;
 import 'package:app_rs_dart/ffi/types.dart'
     show
         AuthMethod_LexeConnect,
         BestPaymentUriMethods,
+        BitcoinOrFiat_Bitcoin,
+        BitcoinOrFiat_Fiat,
+        Budget,
         CredentialDecision,
         CredentialDecision_Approve,
         CredentialDecision_Reject,
@@ -19,6 +24,7 @@ import 'package:app_rs_dart/ffi/types.dart'
         RequesterDisplay_Unverified,
         RequesterDisplay_Verified,
         Scope;
+import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:flutter/material.dart';
 import 'package:lexeapp/components.dart'
     show
@@ -36,6 +42,7 @@ import 'package:lexeapp/components.dart'
         LxOutlinedButton,
         ScrollableSinglePageBody,
         WarningCard,
+        satsCode,
         showModalAsyncFlow;
 import 'package:lexeapp/date_time_ext.dart';
 import 'package:lexeapp/prelude.dart';
@@ -43,7 +50,9 @@ import 'package:lexeapp/route/clients.dart'
     show
         AccessCard,
         BudgetCard,
+        BudgetEditorController,
         CredentialDetailRows,
+        EditBudgetPage,
         ScopeExt,
         formatExpiration;
 import 'package:lexeapp/route/scan.dart' show QrScanner;
@@ -58,9 +67,17 @@ enum LexeConnectFlowResult { approved, rejected }
 /// The LexeConnect approval screen. Pops with a [LexeConnectFlowResult] once
 /// the response is delivered, or with null if the user backs out.
 class LexeConnectPage extends StatefulWidget {
-  const LexeConnectPage({super.key, required this.app, required this.request});
+  const LexeConnectPage({
+    super.key,
+    required this.app,
+    required this.fiatRate,
+    required this.fiatRates,
+    required this.request,
+  });
 
   final AppHandle app;
+  final ValueListenable<FiatRate?> fiatRate;
+  final ValueListenable<FiatRates?> fiatRates;
   final CredentialRequest request;
 
   @override
@@ -71,6 +88,17 @@ class _LexeConnectPageState extends State<LexeConnectPage> {
   late final TextEditingController labelController = TextEditingController(
     text: this.widget.request.label ?? this.defaultLabel(),
   );
+
+  late final BudgetEditorController budgetEditor =
+      BudgetEditorController.fromBudget(this.widget.request.budget);
+
+  /// The requested budget's currency, which the user can't change.
+  late final String? fixedCurrency =
+      switch (this.widget.request.budget?.limit) {
+        null => null,
+        BitcoinOrFiat_Bitcoin() => satsCode,
+        BitcoinOrFiat_Fiat(:final currency) => currency,
+      };
 
   /// The credential's expiration in ms since the UNIX epoch, or null to never
   /// expire. Prefilled from the request, else one year out.
@@ -91,6 +119,7 @@ class _LexeConnectPageState extends State<LexeConnectPage> {
 
   @override
   void dispose() {
+    this.budgetEditor.dispose();
     this.errorMessage.dispose();
     this.expiresAtMs.dispose();
     this.labelController.dispose();
@@ -98,15 +127,50 @@ class _LexeConnectPageState extends State<LexeConnectPage> {
     super.dispose();
   }
 
-  /// The label prefill when the request sets none. Uses a verified
-  /// requester's name, else its domain, if it fits in a label.
+  /// A verified requester's name, else its domain, or null if unverified.
+  String? requesterName() => switch (this.widget.request.requester) {
+    RequesterDisplay_Verified(:final branding?) => branding.name,
+    RequesterDisplay_Verified(:final domain) => domain,
+    RequesterDisplay_Unverified() => null,
+  };
+
+  /// The label prefill when the request sets no label: the [requesterName],
+  /// if it fits in a label.
   String? defaultLabel() {
-    final label = switch (this.widget.request.requester) {
-      RequesterDisplay_Verified(:final branding?) => branding.name,
-      RequesterDisplay_Verified(:final domain) => domain,
-      RequesterDisplay_Unverified() => null,
-    };
+    final label = this.requesterName();
     return (label != null && utf8.encode(label).length <= 64) ? label : null;
+  }
+
+  /// The budget to approve the request with, if it can spend.
+  Budget? budget() =>
+      this.widget.request.canSpend ? this.budgetEditor.budget() : null;
+
+  /// Whether the budget's currency is bitcoin or a fiat with a rate in
+  /// [fiatRates]. The budget editor's amount field needs that rate to start in
+  /// the fiat.
+  bool hasBudgetRate(FiatRates? fiatRates) {
+    final currency =
+        this.fixedCurrency ??
+        switch (this.budgetEditor.limit.value) {
+          BitcoinOrFiat_Fiat(:final currency) => currency,
+          _ => satsCode,
+        };
+    return currency == satsCode || fiatRates?.findByFiat(currency) != null;
+  }
+
+  Future<void> onEditBudget() async {
+    // While a decision is pending, the card ignores taps rather than going
+    // read-only, which would remove the card's edit icon and shift the card.
+    if (this.pendingDecision.value != null) return;
+
+    await EditBudgetPage.show(
+      context: this.context,
+      controller: this.budgetEditor,
+      fiatRate: this.widget.fiatRate.value,
+      fiatRates: this.widget.fiatRates.value,
+      fixedCurrency: this.fixedCurrency,
+      resetFixed: this.widget.request.budget != null,
+    );
   }
 
   /// The requested scopes the app knows how to display, in canonical order.
@@ -179,7 +243,7 @@ class _LexeConnectPageState extends State<LexeConnectPage> {
     CredentialDecision.approve(
       label: this.labelController.text.trim().nonEmpty(),
       expiresAt: this.expiresAtMs.value,
-      budget: this.widget.request.budget,
+      budget: this.budget(),
     ),
   );
 
@@ -266,7 +330,21 @@ class _LexeConnectPageState extends State<LexeConnectPage> {
           // Access
           AccessCard(items: this.accessItems),
 
-          if (request.canSpend) BudgetCard(budget: request.budget),
+          if (request.canSpend)
+            ListenableBuilder(
+              listenable: Listenable.merge([
+                this.budgetEditor,
+                this.widget.fiatRates,
+              ]),
+              builder: (context, _) => BudgetCard(
+                budget: this.budget(),
+                onTap:
+                    (canApprove &&
+                        this.hasBudgetRate(this.widget.fiatRates.value))
+                    ? this.onEditBudget
+                    : null,
+              ),
+            ),
 
           // Details, read-only if the request can't be approved
           InfoCard(
@@ -389,10 +467,14 @@ class LexeConnectScanPage extends StatefulWidget {
   const LexeConnectScanPage({
     super.key,
     required this.app,
+    required this.fiatRate,
+    required this.fiatRates,
     required this.network,
   });
 
   final AppHandle app;
+  final ValueListenable<FiatRate?> fiatRate;
+  final ValueListenable<FiatRates?> fiatRates;
   final Network network;
 
   @override
@@ -422,8 +504,12 @@ class _LexeConnectScanPageState extends State<LexeConnectScanPage> {
     final LexeConnectFlowResult? flowResult = await Navigator.of(this.context)
         .push(
           MaterialPageRoute(
-            builder: (_) =>
-                LexeConnectPage(app: this.widget.app, request: request),
+            builder: (_) => LexeConnectPage(
+              app: this.widget.app,
+              fiatRate: this.widget.fiatRate,
+              fiatRates: this.widget.fiatRates,
+              request: request,
+            ),
           ),
         );
     if (!this.mounted || flowResult == null) return;

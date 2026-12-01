@@ -577,6 +577,54 @@ void main() {
     });
   });
 
+  group('lockCurrency keeps the starting currency', () {
+    testWidgets('the converted line has no swap and switches nothing', (
+      tester,
+    ) async {
+      await pumpAmountInput(
+        tester,
+        fiatRates: usdEur,
+        initialFiatCurrency: "USD",
+        lockCurrency: true,
+      );
+      await type(tester, '2000');
+      expect(find.text("\$1.00"), findsOneWidget);
+      expect(find.byIcon(LxIcons.swapCurrency), findsNothing);
+
+      await tester.tap(find.text("\$1.00"));
+      await tester.pumpAndSettle();
+      expect(find.text("₿"), findsOneWidget);
+      expect(fieldText(tester), "2,000");
+
+      // Starting in fiat: $1.00 is ₿2,000.
+      await pumpAmountInput(
+        tester,
+        fiatRates: usdEur,
+        initialFiatCurrency: "USD",
+        initialFiatValue: "1.00",
+        lockCurrency: true,
+      );
+      expect(find.byIcon(LxIcons.swapCurrency), findsNothing);
+
+      await tester.tap(find.text("₿2,000"));
+      await tester.pumpAndSettle();
+      expect(find.text("\$"), findsOneWidget);
+      expect(fieldText(tester), "1");
+    });
+
+    testWidgets('the symbol opens no menu', (tester) async {
+      await pumpAmountInput(
+        tester,
+        fiatRates: usdEur,
+        initialFiatCurrency: "USD",
+        lockCurrency: true,
+      );
+
+      await openInputCurrencyMenu(tester, "₿");
+      expect(find.byType(RadioListTile<String>), findsNothing);
+    });
+  });
+
   group('onValueChanged reports the value in the input currency', () {
     testWidgets("fiat with the currency's decimal places", (tester) async {
       BitcoinOrFiat? reportedValue;
@@ -795,6 +843,7 @@ Future<GlobalKey<PaymentAmountInputState>> pumpAmountInput(
   String? initialFiatCurrency,
   String? initialFiatValue,
   int? initialMsatValue,
+  bool lockCurrency = false,
   ValueChanged<int?>? onMsatAmountChanged,
   ValueChanged<BitcoinOrFiat?>? onValueChanged,
   Result<(), String> Function({required int msat})? validate,
@@ -812,6 +861,7 @@ Future<GlobalKey<PaymentAmountInputState>> pumpAmountInput(
           initialFiatCurrency: initialFiatCurrency,
           initialFiatValue: initialFiatValue,
           initialMsatValue: initialMsatValue,
+          lockCurrency: lockCurrency,
           onMsatAmountChanged: onMsatAmountChanged,
           onValueChanged: onValueChanged,
           validate: validate,

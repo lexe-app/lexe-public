@@ -17,7 +17,13 @@ import 'package:app_rs_dart/ffi/api.dart'
         PayOnchainResponse;
 import 'package:app_rs_dart/ffi/app.dart' show AppHandle;
 import 'package:app_rs_dart/ffi/types.dart'
-    show ClaimMethod, Invoice, LnurlPayRequest, Network, PaymentMethod;
+    show
+        ClaimMethod,
+        CredentialDecision,
+        Invoice,
+        LnurlPayRequest,
+        Network,
+        PaymentMethod;
 
 /// Represents an [AppHandle] method which can be mocked, carrying its request
 /// type [Req] and response type [Resp] so that stubbing is type-checked.
@@ -54,6 +60,13 @@ Object? _resolveLnurlPayRequestArgs(Invocation invocation) => (
   invocation.namedArguments[#comment] as String?,
 );
 
+/// `{connectionString: String, decision: CredentialDecision}`
+/// -> `(connectionString, decision)`.
+Object? _respondCredentialRequestArgs(Invocation invocation) => (
+  invocation.namedArguments[#connectionString] as String,
+  invocation.namedArguments[#decision] as CredentialDecision,
+);
+
 // If an AppHandle method needs to be mocked, add it here alphabetically.
 // dart format off
 const payInvoice = Stub<PayInvoiceRequest, PayInvoiceResponse>._(#payInvoice, _reqArg);
@@ -64,6 +77,7 @@ const payOfferPreflight = Stub<PayOfferPreflightRequest, PayOfferPreflightRespon
 const payOnchainPreflight = Stub<PayOnchainPreflightRequest, PayOnchainPreflightResponse>._(#payOnchainPreflight, _reqArg);
 const resolveBest = Stub<(Network, String), (PaymentMethod?, ClaimMethod?)>._(#resolveBest, _resolveBestArgs);
 const resolveLnurlPayRequest = Stub<(LnurlPayRequest, int, String?), Invoice>._(#resolveLnurlPayRequest, _resolveLnurlPayRequestArgs);
+const respondCredentialRequest = Stub<(String, CredentialDecision), String?>._(#respondCredentialRequest, _respondCredentialRequestArgs);
 // dart format on
 
 /// Mock [AppHandle] for unit tests.

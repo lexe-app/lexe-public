@@ -1,4 +1,3 @@
-import 'package:app_rs_dart/ffi/app.dart' show AppHandle;
 import 'package:app_rs_dart/ffi/types.dart'
     show
         AuthMethod,
@@ -226,7 +225,7 @@ class _NeedUriPageInnerState extends State<NeedUriPageInner> {
       case (_, _, final authMethod?):
         flowResult = await pushAuthFlow(
           this.context,
-          this.widget.uriFlowCtx.app,
+          this.widget.uriFlowCtx,
           authMethod,
         );
 
@@ -368,15 +367,21 @@ class _NeedUriPageInnerState extends State<NeedUriPageInner> {
 /// Opens the approval page for an [AuthMethod].
 Future<UriFlowResult?> pushAuthFlow(
   BuildContext context,
-  AppHandle app,
+  NeedUriState uriFlowCtx,
   AuthMethod authMethod,
 ) async {
   final navigator = Navigator.of(context);
+  final app = uriFlowCtx.app;
   switch (authMethod) {
     case AuthMethod_LexeConnect(:final field0):
       final LexeConnectFlowResult? flowResult = await navigator.push(
         MaterialPageRoute(
-          builder: (_) => LexeConnectPage(app: app, request: field0),
+          builder: (_) => LexeConnectPage(
+            app: app,
+            fiatRate: uriFlowCtx.fiatRate,
+            fiatRates: uriFlowCtx.fiatRates,
+            request: field0,
+          ),
         ),
       );
       info("pushAuthFlow: LexeConnect flowResult: $flowResult");
