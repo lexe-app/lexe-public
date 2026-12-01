@@ -1750,12 +1750,11 @@ where
                 let recv_info = wallet
                     .get_recv_info(txid)
                     .context("Could not get recv info")?;
-                let kind = PaymentKind::Onchain;
                 let amount = Amount::try_from(recv_info.received)
                     .context("Overflowed")?;
                 OnchainReceiveV2::new(
                     recv_info.tx,
-                    kind,
+                    recv_info.kind,
                     amount,
                     recv_info.address,
                 )

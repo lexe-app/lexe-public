@@ -179,6 +179,8 @@ pub struct OnchainRecvInfo {
     pub received: bitcoin::Amount,
     /// The receive address this tx pays.
     pub address: Option<bitcoin::Address<NetworkUnchecked>>,
+    /// The [`PaymentKind`] to use for this onchain receive.
+    pub kind: PaymentKind,
 }
 
 /// Various stats collected about an on-chain BDK wallet sync
@@ -1110,23 +1112,27 @@ impl OnchainWallet {
             .collect::<Vec<_>>();
         // A tx paying several of our receive addresses is still one payment,
         // so pick one: the first SingleUse output, else the first output.
-        let recv_spk = recv_outputs
+        let recv_output = recv_outputs
             .iter()
             .find(|(keychain, _)| *keychain == KeychainKind::SingleUse)
-            .or(recv_outputs.first())
-            .map(|(_, spk)| *spk);
-        let address = recv_spk
-            .map(|spk| {
+            .or(recv_outputs.first());
+        let address = recv_output
+            .map(|(_, spk)| {
                 bitcoin::Address::from_script(spk, locked_wallet.network())
             })
             .transpose()
             .context("Unaddressable wallet spk")?
             .map(bitcoin::Address::into_unchecked);
+        let kind = match recv_output {
+            Some((KeychainKind::SingleUse, _)) => PaymentKind::ExclusiveAddress,
+            _ => PaymentKind::Onchain,
+        };
 
         Ok(OnchainRecvInfo {
             tx,
             received,
             address,
+            kind,
         })
     }
 
@@ -3578,6 +3584,15 @@ mod test {
         let (int_tx, _, _) = h.ww().fund(Internal, sat!(5_000));
         assert!(!h.wallet.get_recv_txids().contains(&int_tx.compute_txid()));
 
+        // An External receive is a regular onchain receive.
+        let (ext_tx, ext_info, _) = h.ww().fund(External, sat!(8_000));
+        let ext_txid = ext_tx.compute_txid();
+        assert!(h.wallet.get_recv_txids().contains(&ext_txid));
+        let info = h.wallet.get_recv_info(ext_txid).unwrap();
+        assert_eq!(info.received.to_sat(), 8_000);
+        assert_eq!(info.address, Some(ext_info.address.into_unchecked()));
+        assert_eq!(info.kind, PaymentKind::Onchain);
+
         // A single-use receive is detected and carries its address.
         let su_addr = h.reveal_single_use().await;
         let (su_tx, _, su_spk) = h.ww().fund(SingleUse, sat!(12_000));
@@ -3587,6 +3602,7 @@ mod test {
         let info = h.wallet.get_recv_info(su_txid).unwrap();
         assert_eq!(info.received.to_sat(), 12_000);
         assert_eq!(info.address, Some(su_addr.into_unchecked()));
+        assert_eq!(info.kind, PaymentKind::ExclusiveAddress);
 
         // One tx paying both an External and a SingleUse address: one
         // deduped txid, total amount, and the single-use address.
@@ -3608,13 +3624,14 @@ mod test {
         let txid = tx.compute_txid();
         h.wallet.transactions_broadcasted_at(h.now(), vec![tx]);
 
-        // {su_txid, txid}: the two-keychain txid appears once; no internal.
+        // The two-keychain txid appears once; no internal.
         let txids = h.wallet.get_recv_txids();
-        assert_eq!(txids, BTreeSet::from([su_txid, txid]));
+        assert_eq!(txids, BTreeSet::from([ext_txid, su_txid, txid]));
 
         let info = h.wallet.get_recv_info(txid).unwrap();
         assert_eq!(info.received.to_sat(), 3_000);
         assert_eq!(info.address, Some(su_addr2.into_unchecked()));
+        assert_eq!(info.kind, PaymentKind::ExclusiveAddress);
 
         // One tx paying two SingleUse addresses: the first output's address.
         let su_addr3 = h.reveal_single_use().await;
