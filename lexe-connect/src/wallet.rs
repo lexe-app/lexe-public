@@ -29,6 +29,7 @@ pub const VERIFIED_REQUESTERS: &[&str] = &[
     "lexe.bot",
     "lexe.cloud",
     "lexerouter.ai",
+    "tipmeabeer.com",
     "zaprite.com",
     "zaptrain.com",
 ];
