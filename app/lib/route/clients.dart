@@ -788,7 +788,7 @@ class BudgetEditorState extends State<BudgetEditor> {
             child: PaymentAmountInput(
               key: this.amountKey,
               allowEmpty: false,
-              allowZero: false,
+              allowZero: true,
               fiatRates: this.widget.fiatRates,
               initialFiatCurrency: fiatCode,
               focusNode: this.amountFocus,
@@ -1594,10 +1594,6 @@ class _BudgetSummary extends StatelessWidget {
         final List<InlineSpan> spans;
         if (this.controller.limited.value) {
           final limit = this.controller.limit.value;
-          final positive = switch (limit) {
-            BitcoinOrFiat_Bitcoin(:final amountMsats) => amountMsats > 0,
-            BitcoinOrFiat_Fiat(:final amount) => double.parse(amount) > 0,
-          };
           final budgetReset = this.controller.reset.value;
           // Non-breaking spaces keep each value on one line.
           final amount = formatBudgetAmount(limit).replaceAll(" ", "\u00a0");
@@ -1609,12 +1605,7 @@ class _BudgetSummary extends StatelessWidget {
           ).replaceAll(" ", "\u00a0");
           spans = [
             const TextSpan(text: "This credential can spend "),
-            TextSpan(
-              text: amount,
-              style: positive
-                  ? valueStyle
-                  : valueStyle.copyWith(color: LxColors.grey700),
-            ),
+            TextSpan(text: amount, style: valueStyle),
             const TextSpan(text: " "),
             TextSpan(text: period, style: valueStyle),
             const TextSpan(text: "."),

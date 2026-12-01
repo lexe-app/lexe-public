@@ -47,6 +47,24 @@ void main() {
       ),
     );
   });
+
+  testWidgets('an untouched limit is a budget of zero', (tester) async {
+    final controller = BudgetEditorController();
+    addTearDown(controller.dispose);
+    final key = await pumpBudgetEditor(tester, controller);
+
+    // The field opens showing 0, which is a valid limit.
+    expect(amountText(tester), "0");
+    expect(key.currentState!.validate(), isTrue);
+    expect(
+      controller.budget(),
+      const Budget(limit: BitcoinOrFiat.bitcoin(amountMsats: 0)),
+    );
+
+    // An emptied field is not.
+    await typeAmount(tester, '');
+    expect(key.currentState!.validate(), isFalse);
+  });
 }
 
 /// Mount a [BudgetEditor] offering USD, returning the key its state is read
@@ -76,6 +94,10 @@ final Finder amountField = find.descendant(
   of: find.byType(PaymentAmountInput),
   matching: find.byType(TextField),
 );
+
+/// The text the amount field is currently displaying.
+String amountText(WidgetTester tester) =>
+    tester.widget<TextField>(amountField).controller!.text;
 
 /// Replace the amount field's contents, as a paste would.
 Future<void> typeAmount(WidgetTester tester, String text) async {
