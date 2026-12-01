@@ -4,6 +4,7 @@ library;
 import 'package:app_rs_dart/ffi/api.dart'
     show FiatCurrency, FiatRate, FiatRates;
 import 'package:app_rs_dart/ffi/api.ext.dart' show FiatRatesExt;
+import 'package:app_rs_dart/ffi/types.dart' show BitcoinOrFiat;
 import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:flutter/material.dart';
 import 'package:lexeapp/components.dart'
@@ -15,9 +16,10 @@ import 'package:lexeapp/style.dart' show Fonts, LxColors, LxIcons, Space;
 
 /// A large, auto-formatting payment amount input.
 ///
-/// The amount is in BTC. Given a [fiatRate], it is also shown in fiat, and the
-/// user can switch the field to type in fiat instead. Given [fiatRates] too,
-/// the currency symbol opens a menu of every input currency, sats or any fiat.
+/// The amount is in BTC. Given [fiatRates] and an [initialFiatCurrency], it is
+/// also shown in that fiat, and the user can switch the field to type in fiat
+/// instead, or tap the currency symbol for a menu of every input currency,
+/// sats or any fiat.
 ///
 /// Read the entered amount (in msat) via a [GlobalKey]: pass a
 /// `GlobalKey<PaymentAmountInputState>` as [key], then read the live
@@ -27,15 +29,18 @@ class PaymentAmountInput extends StatefulWidget {
     super.key,
     required this.allowEmpty,
     required this.allowZero,
-    this.fiatRate,
     this.fiatRates,
+    this.initialFiatCurrency,
     this.validate,
     this.onMsatAmountChanged,
+    this.onValueChanged,
     this.onEditingComplete,
     this.focusNode,
     this.initialMsatValue,
+    this.initialFiatValue,
     this.decimal = false,
-  });
+  }) : assert(initialMsatValue == null || initialFiatValue == null),
+       assert(initialFiatValue == null || initialFiatCurrency != null);
 
   /// If true, `.validate()` will allow an empty field value (`null`).
   final bool allowEmpty;
@@ -43,13 +48,12 @@ class PaymentAmountInput extends StatefulWidget {
   /// If true, `.validate()` will allow a zero field value (`0`).
   final bool allowZero;
 
-  /// The rate of the fiat currency offered alongside BTC, or `null` for BTC
-  /// only.
-  final FiatRate? fiatRate;
-
-  /// Rates for every fiat currency the user may switch to, or `null` to
-  /// disable switching.
+  /// Rates for every fiat currency the field can use, or `null` for BTC only.
   final FiatRates? fiatRates;
+
+  /// The fiat currency offered alongside BTC at first, e.g. "USD". The field
+  /// is BTC only if this is `null` or has no rate in [fiatRates].
+  final String? initialFiatCurrency;
 
   /// Additional validation to perform on the value. We already validate that
   /// the value is a non-zero unsigned integer. Return `Err(null)` to prevent
@@ -57,8 +61,13 @@ class PaymentAmountInput extends StatefulWidget {
   final Result<(), String> Function({required int msat})? validate;
 
   /// Called with the parsed amount in msat whenever the input changes; `null`
-  /// when the field is empty or invalid.
+  /// when the field is empty or invalid. See also [onValueChanged].
   final ValueChanged<int?>? onMsatAmountChanged;
+
+  /// Called with the amount in the input currency whenever the input or that
+  /// currency changes; `null` when the field is empty or invalid. See also
+  /// [onMsatAmountChanged].
+  final ValueChanged<BitcoinOrFiat?>? onValueChanged;
 
   final VoidCallback? onEditingComplete;
 
@@ -66,6 +75,11 @@ class PaymentAmountInput extends StatefulWidget {
 
   /// Initial amount to prefill the field with, in msat.
   final int? initialMsatValue;
+
+  /// Initial amount to prefill the field with, as a decimal string in
+  /// [initialFiatCurrency], e.g. "20.50". Starts the field in that currency,
+  /// rounded half up to its minor units. Requires a rate in [fiatRates].
+  final String? initialFiatValue;
 
   /// When true, accept sub-sat (msat) precision via a decimal keyboard (up to
   /// 3 decimal places). When false, only whole sats can be entered, and the
@@ -83,12 +97,18 @@ class PaymentAmountInputState extends State<PaymentAmountInput>
   late final _Btc _btc = _Btc(decimal: this.widget.decimal);
 
   /// The fiat currency offered alongside BTC.
-  late _Fiat? _fiat = switch (this.widget.fiatRate) {
+  late _Fiat? _fiat = switch (this.widget.initialFiatCurrency) {
     null => null,
-    final rate => _Fiat(rate, decimal: this.widget.decimal),
+    final code => switch (this.widget.fiatRates?.findByFiat(code)) {
+      null => null,
+      final rate => _Fiat(rate, decimal: this.widget.decimal),
+    },
   };
 
-  late _InputCurrency _inputCurrency = this._btc;
+  late _InputCurrency _inputCurrency = switch (this._fiat) {
+    final fiat? when this.widget.initialFiatValue != null => fiat,
+    _ => this._btc,
+  };
 
   /// Whether the currency sheet is up.
   final ValueNotifier<bool> _pickingInputCurrency = ValueNotifier(false);
@@ -99,19 +119,27 @@ class PaymentAmountInputState extends State<PaymentAmountInput>
   );
 
   late final TextEditingController _controller = TextEditingController(
-    // Prefill with 0 for style; doesn't affect input UX.
-    text: this._btc.format(this.widget.initialMsatValue ?? 0),
+    text: switch ((this._inputCurrency, this.widget.initialFiatValue)) {
+      (final _Fiat fiat, final fiatValue?) => fiat.formatDecimal(fiatValue),
+      // Prefill with 0 for style; doesn't affect input UX.
+      _ => this._btc.format(this.widget.initialMsatValue ?? 0),
+    },
   );
 
   /// The entered amount in msat, or `null` when the field is empty or invalid.
   late final ValueNotifier<int?> _msat = ValueNotifier(
     // Seed by reading the initial text back, to ensure agreement
-    this._btc.parseIntoMsat(this._controller.text),
+    this._inputCurrency.parseIntoMsat(this._controller.text),
   );
   ValueListenable<int?> get msat => this._msat;
 
+  /// The entered amount in the input currency, or `null` when the field is
+  /// empty or invalid.
+  BitcoinOrFiat? get value =>
+      this._inputCurrency.parseValue(this._controller.text);
+
   /// The rate of the fiat currency offered alongside BTC, which the user may
-  /// have picked over [PaymentAmountInput.fiatRate].
+  /// have picked over [PaymentAmountInput.initialFiatCurrency].
   FiatRate? get fiatRate => this._fiat?.rate;
 
   final ValueNotifier<String?> _errorText = ValueNotifier(null);
@@ -199,15 +227,18 @@ class PaymentAmountInputState extends State<PaymentAmountInput>
         selection: TextSelection.collapsed(offset: text.length),
       );
     });
+    this.widget.onValueChanged?.call(inputCurrency.parseValue(text));
   }
 
   // Parse the input field [text] into msat, store it in [_msat], and notify
-  // [PaymentAmountInput.onMsatAmountChanged] (this is the text field's
-  // `onChanged` hook).
+  // [PaymentAmountInput.onMsatAmountChanged] and
+  // [PaymentAmountInput.onValueChanged] (this is the text field's `onChanged`
+  // hook).
   void _inputValueToMsat(String text) {
     final msat = this._inputCurrency.parseIntoMsat(text);
     this._msat.value = msat;
     this.widget.onMsatAmountChanged?.call(msat);
+    this.widget.onValueChanged?.call(this._inputCurrency.parseValue(text));
   }
 
   // Capture the validation output and store the error message as state.
@@ -242,6 +273,15 @@ class PaymentAmountInputState extends State<PaymentAmountInput>
 
     final validate = this.widget.validate;
     return (validate != null) ? validate(msat: msat) : const Ok(());
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    assert(
+      this.widget.initialFiatValue == null || this._fiat != null,
+      "initialFiatValue needs a rate for initialFiatCurrency in fiatRates",
+    );
   }
 
   @override
@@ -450,6 +490,10 @@ sealed class _InputCurrency {
   /// The msat amount the field [text] denotes, or `null` if it isn't one.
   int? parseIntoMsat(String text);
 
+  /// The amount the field [text] denotes in this currency, or `null` if
+  /// [text] isn't a valid amount.
+  BitcoinOrFiat? parseValue(String text);
+
   /// [msat] as a display amount, e.g. "₿2,000" or "$1.34".
   String displayFromMsat(int msat);
 }
@@ -477,6 +521,12 @@ class _Btc extends _InputCurrency {
   @override
   int? parseIntoMsat(String text) =>
       this.formatter.tryParse(text, numDecimalPlaces: _msatDecimalPlaces).ok;
+
+  @override
+  BitcoinOrFiat? parseValue(String text) => switch (this.parseIntoMsat(text)) {
+    null => null,
+    final msat => BitcoinOrFiat.bitcoin(amountMsats: msat),
+  };
 
   @override
   String displayFromMsat(int msat) => currency_format.formatMsatAmount(msat);
@@ -511,8 +561,28 @@ class _Fiat extends _InputCurrency {
   }
 
   @override
+  BitcoinOrFiat? parseValue(String text) {
+    final minor = this.formatter.tryParse(text).ok;
+    if (minor == null) return null;
+
+    final places = this.formatter.maxDecimalPlaces;
+    final amount = currency_format.minorToDecimal(minor, places);
+    return BitcoinOrFiat.fiat(amount: amount, currency: this.rate.fiat);
+  }
+
+  @override
   String displayFromMsat(int msat) =>
       currency_format.formatFiat(this._toFiat(msat), this.rate.fiat);
+
+  /// The field text for a decimal [amount], e.g. "20.129", rounded half up to
+  /// minor units, or empty if too large.
+  String formatDecimal(String amount) {
+    final places = this.formatter.maxDecimalPlaces;
+    return switch (currency_format.decimalToMinor(amount, places)) {
+      null => "",
+      final minor => this.formatter.formatInt(minor),
+    };
+  }
 
   double _toFiat(int msat) => currency_format.msatToBtc(msat) * this.rate.rate;
 

@@ -1,5 +1,7 @@
 // Currency formatting utilities
 
+import 'dart:math' show pow;
+
 import 'package:app_rs_dart/ffi/types.dart' show PaymentDirection;
 import 'package:intl/intl.dart' show NumberFormat;
 
@@ -198,6 +200,28 @@ String fiatSymbol(String fiatName) =>
 /// The decimal places [fiatName] is quoted in: 2 for USD, 0 for JPY.
 int fiatDecimalDigits(String fiatName) =>
     NumberFormat.simpleCurrency(name: fiatName).decimalDigits ?? 2;
+
+/// [decimal], a decimal string, as an int with [places] decimal places,
+/// rounded half up, or `null` if too large: ("20.129", 2) gives 2013.
+int? decimalToMinor(String decimal, int places) {
+  final [whole, ...fraction] = decimal.split(".");
+  // One place past the minor units, to round on.
+  final digits = fraction
+      .join()
+      .padRight(places + 1, "0")
+      .substring(0, places + 1);
+  final tenths = int.tryParse("$whole$digits");
+  return (tenths == null) ? null : (tenths + 5) ~/ 10;
+}
+
+/// The inverse of [decimalToMinor], with exactly [places] decimal places:
+/// (2000, 2) gives "20.00".
+String minorToDecimal(int minor, int places) {
+  final (whole, fraction) = divRem(minor, pow(10, places) as int);
+  return (places == 0)
+      ? "$whole"
+      : "$whole.${fraction.toString().padLeft(places, "0")}";
+}
 
 /// Format a fiat currency amount, but return the whole and fractional values
 /// separately.

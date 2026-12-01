@@ -120,7 +120,7 @@ Make sure to set up Cash App on this device before you proceed.
 
           PaymentAmountInput(
             key: this.amountKey,
-            fiatRate: this.frozenFiatRate,
+            initialFiatCurrency: this.frozenFiatRate?.fiat,
             fiatRates: this.frozenFiatRates,
             allowEmpty: false,
             allowZero: false,

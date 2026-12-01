@@ -240,7 +240,7 @@ class _OpenChannelNeedValuePageState extends State<OpenChannelNeedValuePage> {
           // <amount> sats
           PaymentAmountInput(
             key: this.amountKey,
-            fiatRate: this.frozenFiatRate,
+            initialFiatCurrency: this.frozenFiatRate?.fiat,
             fiatRates: this.frozenFiatRates,
             onEditingComplete: this.onNext,
             validate: this.validateMsatAmount,

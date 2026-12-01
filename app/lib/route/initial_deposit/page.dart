@@ -390,7 +390,7 @@ class _InitialDepositAmountPageState extends State<InitialDepositAmountPage> {
 
           PaymentAmountInput(
             key: this.amountKey,
-            fiatRate: this.frozenFiatRate,
+            initialFiatCurrency: this.frozenFiatRate?.fiat,
             fiatRates: this.frozenFiatRates,
             onMsatAmountChanged: this.onMsatAmountChanged,
             onEditingComplete: this.onNext,

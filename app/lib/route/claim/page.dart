@@ -208,7 +208,7 @@ class _ClaimPaymentAmountPageState extends State<ClaimPaymentAmountPage> {
           //                              "<amount> ₿" (fr_FR)
           PaymentAmountInput(
             key: this.amountKey,
-            fiatRate: this.frozenFiatRate,
+            initialFiatCurrency: this.frozenFiatRate?.fiat,
             fiatRates: this.frozenFiatRates,
             // TODO(nicole): for LNURL-withdraw and pay, if we can't pay msat amounts,
             // we could run into an impossible request with bounds eg [1.4, 1.6] sat

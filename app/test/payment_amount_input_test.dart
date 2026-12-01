@@ -1,5 +1,6 @@
 import 'package:app_rs_dart/app_rs_dart.dart' as app_rs_dart;
 import 'package:app_rs_dart/ffi/api.dart' show FiatRate, FiatRates;
+import 'package:app_rs_dart/ffi/types.dart' show BitcoinOrFiat;
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:intl/intl.dart' show Intl;
@@ -211,22 +212,34 @@ void main() {
 
   group('shows the amount in fiat', () {
     testWidgets('no fiat line if no given rate', (tester) async {
-      await pumpAmountInput(tester, fiatRate: null);
+      await pumpAmountInput(
+        tester,
+        fiatRates: usdEur,
+        initialFiatCurrency: "GBP",
+      );
       await type(tester, '2000');
 
-      expect(find.textContaining("\$"), findsNothing);
+      expect(find.textContaining("£"), findsNothing);
       expect(find.byIcon(LxIcons.swapCurrency), findsNothing);
     });
 
     testWidgets('converts the typed amount', (tester) async {
-      await pumpAmountInput(tester, fiatRate: usd);
+      await pumpAmountInput(
+        tester,
+        fiatRates: usdEur,
+        initialFiatCurrency: "USD",
+      );
       await type(tester, '2000');
 
       expect(find.text("\$1.00"), findsOneWidget);
     });
 
     testWidgets('an empty field shows zero', (tester) async {
-      await pumpAmountInput(tester, fiatRate: usd);
+      await pumpAmountInput(
+        tester,
+        fiatRates: usdEur,
+        initialFiatCurrency: "USD",
+      );
       await type(tester, '');
 
       expect(find.text("\$0.00"), findsOneWidget);
@@ -235,7 +248,11 @@ void main() {
 
   group('switches the field to fiat', () {
     testWidgets('the field takes fiat and msat follows', (tester) async {
-      final key = await pumpAmountInput(tester, fiatRate: usd);
+      final key = await pumpAmountInput(
+        tester,
+        fiatRates: usdEur,
+        initialFiatCurrency: "USD",
+      );
       await type(tester, '2000');
 
       // Trailing decimal zeros are trimmed, like the BTC field does for msat.
@@ -254,20 +271,65 @@ void main() {
     });
 
     testWidgets('switching never changes the amount', (tester) async {
+      const rates = FiatRates(
+        timestampMs: 0,
+        rates: [FiatRate(fiat: "USD", rate: 67086.57)],
+      );
+
       // ₿2,000 is $1.3417, shown as "1.34", which reads back as ₿1,997.
-      final key = await pumpAmountInput(
+      final btcKey = await pumpAmountInput(
         tester,
-        fiatRate: const FiatRate(fiat: "USD", rate: 67086.57),
+        fiatRates: rates,
+        initialFiatCurrency: "USD",
         initialMsatValue: 2000000,
       );
 
       await toggleInputCurrency(tester);
       expect(fieldText(tester), "1.34");
-      expect(key.currentState!.msat.value, 2000000);
+      expect(btcKey.currentState!.msat.value, 2000000);
+      expect(
+        btcKey.currentState!.value,
+        const BitcoinOrFiat.fiat(amount: "1.34", currency: "USD"),
+      );
 
       await toggleInputCurrency(tester);
       expect(fieldText(tester), "2,000");
-      expect(key.currentState!.msat.value, 2000000);
+      expect(btcKey.currentState!.msat.value, 2000000);
+      expect(
+        btcKey.currentState!.value,
+        const BitcoinOrFiat.bitcoin(amountMsats: 2000000),
+      );
+
+      // Starting in fiat, $1.34 is ₿1,997.42, stored as ₿1,997, which is
+      // $1.3397.
+      final fiatKey = await pumpAmountInput(
+        tester,
+        fiatRates: rates,
+        initialFiatCurrency: "USD",
+        initialFiatValue: "1.34",
+      );
+      expect(fieldText(tester), "1.34");
+      expect(fiatKey.currentState!.msat.value, 1997000);
+      expect(
+        fiatKey.currentState!.value,
+        const BitcoinOrFiat.fiat(amount: "1.34", currency: "USD"),
+      );
+
+      await toggleInputCurrency(tester);
+      expect(fieldText(tester), "1,997");
+      expect(fiatKey.currentState!.msat.value, 1997000);
+      expect(
+        fiatKey.currentState!.value,
+        const BitcoinOrFiat.bitcoin(amountMsats: 1997000),
+      );
+
+      await toggleInputCurrency(tester);
+      expect(fieldText(tester), "1.34");
+      expect(fiatKey.currentState!.msat.value, 1997000);
+      expect(
+        fiatKey.currentState!.value,
+        const BitcoinOrFiat.fiat(amount: "1.34", currency: "USD"),
+      );
     });
 
     testWidgets('validate checks the amount, not the fiat text', (
@@ -277,7 +339,11 @@ void main() {
       int? validateMsatAmount;
       final key = await pumpAmountInput(
         tester,
-        fiatRate: const FiatRate(fiat: "USD", rate: 67086.57),
+        fiatRates: const FiatRates(
+          timestampMs: 0,
+          rates: [FiatRate(fiat: "USD", rate: 67086.57)],
+        ),
+        initialFiatCurrency: "USD",
         initialMsatValue: 2000000,
         validate: ({required int msat}) {
           validateMsatAmount = msat;
@@ -293,7 +359,11 @@ void main() {
     testWidgets('typed fiat rounds to whole sats', (tester) async {
       final key = await pumpAmountInput(
         tester,
-        fiatRate: const FiatRate(fiat: "USD", rate: 30000),
+        fiatRates: const FiatRates(
+          timestampMs: 0,
+          rates: [FiatRate(fiat: "USD", rate: 30000)],
+        ),
+        initialFiatCurrency: "USD",
       );
       await toggleInputCurrency(tester);
 
@@ -306,7 +376,11 @@ void main() {
       final key = await pumpAmountInput(
         tester,
         decimal: true,
-        fiatRate: const FiatRate(fiat: "USD", rate: 30000),
+        fiatRates: const FiatRates(
+          timestampMs: 0,
+          rates: [FiatRate(fiat: "USD", rate: 30000)],
+        ),
+        initialFiatCurrency: "USD",
       );
       await toggleInputCurrency(tester);
 
@@ -319,7 +393,11 @@ void main() {
     ) async {
       final key = await pumpAmountInput(
         tester,
-        fiatRate: const FiatRate(fiat: "JPY", rate: 7000000),
+        fiatRates: const FiatRates(
+          timestampMs: 0,
+          rates: [FiatRate(fiat: "JPY", rate: 7000000)],
+        ),
+        initialFiatCurrency: "JPY",
       );
       await toggleInputCurrency(tester);
 
@@ -337,7 +415,8 @@ void main() {
       int? reportedMsat;
       final key = await pumpAmountInput(
         tester,
-        fiatRate: usd,
+        fiatRates: usdEur,
+        initialFiatCurrency: "USD",
         onMsatAmountChanged: (msat) => reportedMsat = msat,
         validate: ({required int msat}) {
           validateMsatAmount = msat;
@@ -357,7 +436,11 @@ void main() {
       final key = await pumpAmountInput(
         tester,
         allowZero: false,
-        fiatRate: const FiatRate(fiat: "USD", rate: 50000000),
+        fiatRates: const FiatRates(
+          timestampMs: 0,
+          rates: [FiatRate(fiat: "USD", rate: 50000000)],
+        ),
+        initialFiatCurrency: "USD",
       );
       await toggleInputCurrency(tester);
 
@@ -368,15 +451,19 @@ void main() {
   });
 
   group('picks the input currency from the symbol', () {
-    testWidgets('the symbol opens nothing without all rates', (tester) async {
-      await pumpAmountInput(tester, fiatRate: usd);
+    testWidgets('the symbol opens nothing without a fiat', (tester) async {
+      await pumpAmountInput(tester, fiatRates: usdEur);
 
       await openInputCurrencyMenu(tester, "₿");
       expect(find.byType(RadioListTile<String>), findsNothing);
     });
 
     testWidgets('the symbol opens the menu with all rates', (tester) async {
-      await pumpAmountInput(tester, fiatRate: usd, fiatRates: usdEur);
+      await pumpAmountInput(
+        tester,
+        fiatRates: usdEur,
+        initialFiatCurrency: "USD",
+      );
 
       await openInputCurrencyMenu(tester, "₿");
       expect(find.byType(RadioListTile<String>), findsWidgets);
@@ -385,7 +472,11 @@ void main() {
     testWidgets('the menu lists sats, then the currencies with a rate', (
       tester,
     ) async {
-      await pumpAmountInput(tester, fiatRate: usd, fiatRates: usdEur);
+      await pumpAmountInput(
+        tester,
+        fiatRates: usdEur,
+        initialFiatCurrency: "USD",
+      );
       await openInputCurrencyMenu(tester, "₿");
 
       expect(inputCurrencyCodes(tester), ["BTC", "USD", "EUR"]);
@@ -394,7 +485,11 @@ void main() {
     });
 
     testWidgets('the menu marks the current input currency', (tester) async {
-      await pumpAmountInput(tester, fiatRate: usd, fiatRates: usdEur);
+      await pumpAmountInput(
+        tester,
+        fiatRates: usdEur,
+        initialFiatCurrency: "USD",
+      );
       await type(tester, '2000');
       await openInputCurrencyMenu(tester, "₿");
       expect(selectedInputCurrency(tester), "BTC");
@@ -411,8 +506,8 @@ void main() {
       // ₿2,000 is $1.00, or €0.80.
       final key = await pumpAmountInput(
         tester,
-        fiatRate: usd,
         fiatRates: usdEur,
+        initialFiatCurrency: "USD",
       );
       await type(tester, '2000');
 
@@ -449,8 +544,8 @@ void main() {
     testWidgets('picking sats switches the field back', (tester) async {
       final key = await pumpAmountInput(
         tester,
-        fiatRate: usd,
         fiatRates: usdEur,
+        initialFiatCurrency: "USD",
       );
       await type(tester, '2000');
       await toggleInputCurrency(tester);
@@ -468,8 +563,8 @@ void main() {
     ) async {
       final key = await pumpAmountInput(
         tester,
-        fiatRate: usd,
         fiatRates: usdEur,
+        initialFiatCurrency: "USD",
       );
       await type(tester, '2000');
       await toggleInputCurrency(tester);
@@ -481,6 +576,213 @@ void main() {
       expect(key.currentState!.msat.value, 2000000);
     });
   });
+
+  group('onValueChanged reports the value in the input currency', () {
+    testWidgets("fiat with the currency's decimal places", (tester) async {
+      BitcoinOrFiat? reportedValue;
+      await pumpAmountInput(
+        tester,
+        fiatRates: usdEur,
+        initialFiatCurrency: "USD",
+        onValueChanged: (value) => reportedValue = value,
+      );
+      await toggleInputCurrency(tester);
+
+      await type(tester, '20');
+      expect(
+        reportedValue,
+        const BitcoinOrFiat.fiat(amount: "20.00", currency: "USD"),
+      );
+
+      await type(tester, '0.05');
+      expect(
+        reportedValue,
+        const BitcoinOrFiat.fiat(amount: "0.05", currency: "USD"),
+      );
+    });
+
+    testWidgets('a currency with no decimals has no decimal point', (
+      tester,
+    ) async {
+      BitcoinOrFiat? reportedValue;
+      await pumpAmountInput(
+        tester,
+        fiatRates: const FiatRates(
+          timestampMs: 0,
+          rates: [FiatRate(fiat: "JPY", rate: 7000000)],
+        ),
+        initialFiatCurrency: "JPY",
+        onValueChanged: (value) => reportedValue = value,
+      );
+      await toggleInputCurrency(tester);
+
+      await type(tester, '500');
+      expect(
+        reportedValue,
+        const BitcoinOrFiat.fiat(amount: "500", currency: "JPY"),
+      );
+    });
+
+    testWidgets('a currency switch reports the value in the new currency', (
+      tester,
+    ) async {
+      // ₿2,000 is $1.00, or €0.80.
+      BitcoinOrFiat? reportedValue;
+      await pumpAmountInput(
+        tester,
+        fiatRates: usdEur,
+        initialFiatCurrency: "USD",
+        onValueChanged: (value) => reportedValue = value,
+      );
+      await type(tester, '2000');
+
+      // BTC → USD, via the swap line.
+      await toggleInputCurrency(tester);
+      expect(
+        reportedValue,
+        const BitcoinOrFiat.fiat(amount: "1.00", currency: "USD"),
+      );
+
+      // USD → EUR, via the menu.
+      await openInputCurrencyMenu(tester, "\$");
+      await pickInputCurrency(tester, "EUR");
+      expect(
+        reportedValue,
+        const BitcoinOrFiat.fiat(amount: "0.80", currency: "EUR"),
+      );
+
+      // EUR → BTC, via the swap line.
+      await toggleInputCurrency(tester);
+      expect(reportedValue, const BitcoinOrFiat.bitcoin(amountMsats: 2000000));
+    });
+
+    testWidgets('a currency switch with an empty field reports null', (
+      tester,
+    ) async {
+      final reports = <BitcoinOrFiat?>[];
+      await pumpAmountInput(
+        tester,
+        fiatRates: usdEur,
+        initialFiatCurrency: "USD",
+        onValueChanged: reports.add,
+      );
+      await type(tester, '2000');
+      await type(tester, '');
+
+      await toggleInputCurrency(tester);
+      expect(reports, [
+        const BitcoinOrFiat.bitcoin(amountMsats: 2000000),
+        null,
+        null,
+      ]);
+    });
+
+    testWidgets('nothing is reported at mount', (tester) async {
+      final reports = <BitcoinOrFiat?>[];
+
+      // No prefill. The starting amount is read from `value`.
+      final btcKey = await pumpAmountInput(tester, onValueChanged: reports.add);
+      expect(reports, isEmpty);
+      expect(
+        btcKey.currentState!.value,
+        const BitcoinOrFiat.bitcoin(amountMsats: 0),
+      );
+
+      // A fiat prefill.
+      final fiatKey = await pumpAmountInput(
+        tester,
+        fiatRates: usdEur,
+        initialFiatCurrency: "USD",
+        initialFiatValue: "20",
+        onValueChanged: reports.add,
+      );
+      expect(reports, isEmpty);
+      expect(
+        fiatKey.currentState!.value,
+        const BitcoinOrFiat.fiat(amount: "20.00", currency: "USD"),
+      );
+    });
+  });
+
+  group('seeds from initialFiatValue', () {
+    testWidgets('starts the field in that fiat, rounded', (tester) async {
+      // $20.13 is ₿40,260.
+      final key = await pumpAmountInput(
+        tester,
+        fiatRates: usdEur,
+        initialFiatCurrency: "USD",
+        initialFiatValue: "20.129",
+      );
+      expect(find.text("\$"), findsOneWidget);
+      expect(fieldText(tester), "20.13");
+      expect(key.currentState!.msat.value, 40260000);
+      expect(find.text("₿40,260"), findsOneWidget);
+    });
+
+    testWidgets('rounds half up', (tester) async {
+      // Floats read "1.005" as 1.00499..., which would round down.
+      await pumpAmountInput(
+        tester,
+        fiatRates: usdEur,
+        initialFiatCurrency: "USD",
+        initialFiatValue: "1.005",
+      );
+      expect(fieldText(tester), "1.01");
+
+      // Below half rounds down.
+      await pumpAmountInput(
+        tester,
+        fiatRates: usdEur,
+        initialFiatCurrency: "USD",
+        initialFiatValue: "1.014",
+      );
+      expect(fieldText(tester), "1.01");
+
+      const jpy = FiatRates(
+        timestampMs: 0,
+        rates: [FiatRate(fiat: "JPY", rate: 7000000)],
+      );
+      await pumpAmountInput(
+        tester,
+        fiatRates: jpy,
+        initialFiatCurrency: "JPY",
+        initialFiatValue: "500.5",
+      );
+      expect(fieldText(tester), "501");
+
+      await pumpAmountInput(
+        tester,
+        fiatRates: jpy,
+        initialFiatCurrency: "JPY",
+        initialFiatValue: "500.4",
+      );
+      expect(fieldText(tester), "500");
+    });
+
+    testWidgets('an oversized value leaves the field empty', (tester) async {
+      final key = await pumpAmountInput(
+        tester,
+        allowEmpty: false,
+        fiatRates: usdEur,
+        initialFiatCurrency: "USD",
+        initialFiatValue: "10000000000000000000000",
+      );
+      expect(find.text("\$"), findsOneWidget);
+      expect(fieldText(tester), "");
+      expect(key.currentState!.msat.value, isNull);
+      expect(key.currentState!.validate(), isFalse);
+    });
+
+    testWidgets('a value with no rate is rejected', (tester) async {
+      await pumpAmountInput(
+        tester,
+        fiatRates: usdEur,
+        initialFiatCurrency: "GBP",
+        initialFiatValue: "20",
+      );
+      expect(tester.takeException(), isAssertionError);
+    });
+  });
 }
 
 /// Mount a [PaymentAmountInput], returning the key its state is read through.
@@ -489,10 +791,12 @@ Future<GlobalKey<PaymentAmountInputState>> pumpAmountInput(
   bool decimal = false,
   bool allowEmpty = true,
   bool allowZero = true,
-  FiatRate? fiatRate,
   FiatRates? fiatRates,
+  String? initialFiatCurrency,
+  String? initialFiatValue,
   int? initialMsatValue,
   ValueChanged<int?>? onMsatAmountChanged,
+  ValueChanged<BitcoinOrFiat?>? onValueChanged,
   Result<(), String> Function({required int msat})? validate,
 }) async {
   final key = GlobalKey<PaymentAmountInputState>();
@@ -504,10 +808,12 @@ Future<GlobalKey<PaymentAmountInputState>> pumpAmountInput(
           allowEmpty: allowEmpty,
           allowZero: allowZero,
           decimal: decimal,
-          fiatRate: fiatRate,
           fiatRates: fiatRates,
+          initialFiatCurrency: initialFiatCurrency,
+          initialFiatValue: initialFiatValue,
           initialMsatValue: initialMsatValue,
           onMsatAmountChanged: onMsatAmountChanged,
+          onValueChanged: onValueChanged,
           validate: validate,
         ),
       ),

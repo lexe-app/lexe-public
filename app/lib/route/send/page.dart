@@ -324,7 +324,7 @@ class _SendPaymentAmountPageState extends State<SendPaymentAmountPage> {
           // "<amount> ₿" (fr_FR)
           PaymentAmountInput(
             key: this.amountKey,
-            fiatRate: this.frozenFiatRate,
+            initialFiatCurrency: this.frozenFiatRate?.fiat,
             fiatRates: this.frozenFiatRates,
             onEditingComplete: this.onNext,
             validate: this.validateMsatAmount,

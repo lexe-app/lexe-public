@@ -1577,7 +1577,7 @@ class _ReceivePaymentEditPageState extends State<ReceivePaymentEditPage> {
           // <amount> sats
           PaymentAmountInput(
             key: this.amountKey,
-            fiatRate: this.frozenFiatRate,
+            initialFiatCurrency: this.frozenFiatRate?.fiat,
             fiatRates: this.frozenFiatRates,
             allowEmpty: true,
             allowZero: true,
