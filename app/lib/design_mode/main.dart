@@ -22,6 +22,7 @@ import 'package:app_rs_dart/ffi/settings.dart' show WalletFundingState;
 import 'package:app_rs_dart/ffi/types.dart'
     show
         AppUserInfo,
+        BitcoinOrFiat,
         BudgetReset,
         BudgetResetInterval,
         ClaimMethod_LnurlWithdraw,
@@ -1472,11 +1473,35 @@ class _LexeDesignPageState extends State<LexeDesignPage> {
                       fiatRates: mockFiatRates,
                     )
                     ..scopePicker.selectRole(ClientRole.spender)
-                    ..budgetEditor.limitMsats.value = 20000000
+                    ..budgetEditor.limit.value = const BitcoinOrFiat.bitcoin(
+                      amountMsats: 20000000,
+                    )
                     ..budgetEditor.resets.value = true
                     ..budgetEditor.reset.value = const BudgetReset(
                       interval: BudgetResetInterval.weekly,
                       intervalCount: 2,
+                    ),
+            ),
+          ),
+          Component(
+            "SdkCreateClientBudgetPage",
+            subtitle: "fiat limit",
+            (_) => CreateClientBudgetPage(
+              app: mockApp,
+              flow:
+                  CreateClientFlow(
+                      fiatRate: mockFiatRate,
+                      fiatRates: mockFiatRates,
+                    )
+                    ..scopePicker.selectRole(ClientRole.spender)
+                    ..budgetEditor.limit.value = const BitcoinOrFiat.fiat(
+                      amount: "20.00",
+                      currency: "USD",
+                    )
+                    ..budgetEditor.resets.value = true
+                    ..budgetEditor.reset.value = const BudgetReset(
+                      interval: BudgetResetInterval.monthly,
+                      intervalCount: 1,
                     ),
             ),
           ),
@@ -1504,7 +1529,9 @@ class _LexeDesignPageState extends State<LexeDesignPage> {
               CreateClientFlow(fiatRate: mockFiatRate, fiatRates: mockFiatRates)
                 ..labelController.text = "my-server"
                 ..scopePicker.selectRole(ClientRole.spender)
-                ..budgetEditor.limitMsats.value = 20000000
+                ..budgetEditor.limit.value = const BitcoinOrFiat.bitcoin(
+                  amountMsats: 20000000,
+                )
                 ..budgetEditor.resets.value = true
                 ..budgetEditor.reset.value = const BudgetReset(
                   interval: BudgetResetInterval.monthly,

@@ -687,13 +687,19 @@ class BudgetEditorState extends State<BudgetEditor> {
     super.dispose();
   }
 
-  /// Whether the inputs are valid. If not, focuses the amount.
+  /// Whether the inputs are valid. If so, the controller's limit is the
+  /// amount now in the field. If not, focuses the amount.
   bool validate() {
-    final limited = this.widget.controller.limited.value;
-    if (limited && !this.amountKey.currentState!.validate()) {
+    final controller = this.widget.controller;
+    if (!controller.limited.value) return true;
+
+    final amountInput = this.amountKey.currentState!;
+    final limit = amountInput.value;
+    if (!amountInput.validate() || limit == null) {
       this.amountFocus.requestFocus();
       return false;
     }
+    controller.limit.value = limit;
     return true;
   }
 
@@ -726,6 +732,14 @@ class BudgetEditorState extends State<BudgetEditor> {
   @override
   Widget build(BuildContext context) {
     final controller = this.widget.controller;
+
+    // The amount field starts with the limit, in the limit's currency.
+    final fiat = this.widget.fiatRate?.fiat;
+    final (msatValue, fiatValue, fiatCode) = switch (controller.limit.value) {
+      BitcoinOrFiat_Bitcoin(:final amountMsats) => (amountMsats, null, fiat),
+      final BitcoinOrFiat_Fiat limit => (null, limit.amount, limit.currency),
+    };
+
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       mainAxisSize: MainAxisSize.min,
@@ -776,11 +790,15 @@ class BudgetEditorState extends State<BudgetEditor> {
               allowEmpty: false,
               allowZero: false,
               fiatRates: this.widget.fiatRates,
-              initialFiatCurrency: this.widget.fiatRate?.fiat,
+              initialFiatCurrency: fiatCode,
               focusNode: this.amountFocus,
-              initialMsatValue: controller.limitMsats.value,
-              onMsatAmountChanged: (msats) =>
-                  controller.limitMsats.value = msats,
+              initialMsatValue: msatValue,
+              initialFiatValue: fiatValue,
+              // Null while the field is empty or invalid, which keeps the
+              // last limit.
+              onValueChanged: (value) {
+                if (value != null) controller.limit.value = value;
+              },
               onEditingComplete: this.widget.onEditingComplete,
             ),
           ),
@@ -852,8 +870,11 @@ class BudgetEditorController {
   /// but unused.
   final ValueNotifier<bool> limited = ValueNotifier(true);
 
-  /// The spending limit, once entered.
-  final ValueNotifier<int?> limitMsats = ValueNotifier(null);
+  /// The spending limit, in the currency it was entered in. Starts at zero,
+  /// like the amount field.
+  final ValueNotifier<BitcoinOrFiat> limit = ValueNotifier(
+    const BitcoinOrFiat.bitcoin(amountMsats: 0),
+  );
 
   /// Whether the limit resets every [reset], rather than applying in total.
   /// While false, [reset] is kept but unused.
@@ -866,19 +887,17 @@ class BudgetEditorController {
 
   void dispose() {
     this.limited.dispose();
-    this.limitMsats.dispose();
+    this.limit.dispose();
     this.resets.dispose();
     this.reset.dispose();
   }
 
   /// The budget these inputs describe, or null for no limit.
   Budget? budget() {
-    final limitMsats = this.limitMsats.value;
-    if (!this.limited.value || limitMsats == null) return null;
+    if (!this.limited.value) return null;
 
-    final limit = BitcoinOrFiat.bitcoin(amountMsats: limitMsats);
     final reset = this.resets.value ? this.reset.value : null;
-    return Budget(limit: limit, reset: reset);
+    return Budget(limit: this.limit.value, reset: reset);
   }
 }
 
@@ -1567,16 +1586,21 @@ class _BudgetSummary extends StatelessWidget {
     return ListenableBuilder(
       listenable: Listenable.merge([
         this.controller.limited,
-        this.controller.limitMsats,
+        this.controller.limit,
         this.controller.resets,
         this.controller.reset,
       ]),
       builder: (context, _) {
         final List<InlineSpan> spans;
         if (this.controller.limited.value) {
-          final msats = this.controller.limitMsats.value ?? 0;
+          final limit = this.controller.limit.value;
+          final positive = switch (limit) {
+            BitcoinOrFiat_Bitcoin(:final amountMsats) => amountMsats > 0,
+            BitcoinOrFiat_Fiat(:final amount) => double.parse(amount) > 0,
+          };
           final budgetReset = this.controller.reset.value;
           // Non-breaking spaces keep each value on one line.
+          final amount = formatBudgetAmount(limit).replaceAll(" ", "\u00a0");
           final period = formatBudgetPeriod(
             interval: this.controller.resets.value
                 ? budgetReset.interval
@@ -1586,8 +1610,8 @@ class _BudgetSummary extends StatelessWidget {
           spans = [
             const TextSpan(text: "This credential can spend "),
             TextSpan(
-              text: currency_format.formatMsatAmount(msats),
-              style: (msats > 0)
+              text: amount,
+              style: positive
                   ? valueStyle
                   : valueStyle.copyWith(color: LxColors.grey700),
             ),
