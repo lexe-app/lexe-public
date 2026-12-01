@@ -2967,6 +2967,7 @@ Application-level kind for a payment.
 - **PARTNER_FEE_PAYOUT** -- Revenue share paid out to a partner for the
   partner fees they charged.
 - **AUTO_WITHDRAW_ONCHAIN** -- An auto-withdrawal sent as an on-chain sweep.
+- **EXCLUSIVE_ADDRESS** -- An on-chain receive to an exclusive address.
 - **UNKNOWN** -- Unknown kind from a newer node version.
 """
 

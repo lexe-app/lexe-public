@@ -86,6 +86,7 @@ import 'package:app_rs_dart/ffi/types.dart'
         PaymentDirection,
         PaymentKind_AutoWithdrawOnchain,
         PaymentKind_BuyCashApp,
+        PaymentKind_ExclusiveAddress,
         PaymentKind_HumanBitcoinAddress,
         PaymentKind_Invoice,
         PaymentKind_LightningAddress,
@@ -1465,6 +1466,27 @@ const Payment dummyOnchainInboundCompleted02 = Payment(
   replacement: null,
 );
 
+const Payment dummyExclusiveAddressInboundCompleted01 = Payment(
+  index: PaymentCreatedIndex(
+    field0:
+        "0000001739486001000-or_948361e207017d2ecb7301e6c15d2fe4658284412b85cb35fef7175e18164bc0",
+  ),
+  kind: PaymentKind_ExclusiveAddress(),
+  direction: PaymentDirection.inbound,
+  txid: "948361e207017d2ecb7301e6c15d2fe4658284412b85cb35fef7175e18164bc0",
+  amountSats: 125000,
+  feesSats: 0,
+  amountMsats: 125000 * 1000,
+  feesMsats: 0,
+  status: PaymentStatus.completed,
+  statusStr: "fully confirmed (6+ confirmations)",
+  personalNote: "Order #1042",
+  createdAt: 1739486001000,
+  updatedAt: 1739486501000,
+  finalizedAt: 1739486501000,
+  replacement: null,
+);
+
 const Payment dummyOnchainOutboundCompleted01 = Payment(
   index: PaymentCreatedIndex(
     field0:
@@ -2004,6 +2026,7 @@ const Payment dummyHumanBitcoinAddressInbound01 = Payment(
 List<Payment> defaultDummyPayments = [
   dummyOnchainInboundPending01,
   dummyOnchainInboundCompleted01,
+  dummyExclusiveAddressInboundCompleted01,
   dummyOnchainOutboundFailed01,
   dummyLnInvoiceInboundPendingToComplete,
   dummyInvoiceInboundPending02,

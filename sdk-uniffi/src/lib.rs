@@ -3638,6 +3638,8 @@ pub enum PaymentKind {
     PartnerFeePayout,
     /// An auto-withdrawal sent as an on-chain sweep.
     AutoWithdrawOnchain,
+    /// An on-chain receive to an exclusive address.
+    ExclusiveAddress,
     /// Unknown kind from a newer version of node.
     Unknown { inner: String },
 }
@@ -3656,6 +3658,7 @@ impl From<SdkPaymentKind> for PaymentKind {
             SdkPaymentKind::HumanBitcoinAddress => Self::HumanBitcoinAddress,
             SdkPaymentKind::PartnerFeePayout => Self::PartnerFeePayout,
             SdkPaymentKind::AutoWithdrawOnchain => Self::AutoWithdrawOnchain,
+            SdkPaymentKind::ExclusiveAddress => Self::ExclusiveAddress,
             SdkPaymentKind::Unknown(s) => Self::Unknown {
                 inner: String::from(s),
             },

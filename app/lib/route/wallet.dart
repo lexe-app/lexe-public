@@ -19,6 +19,7 @@ import 'package:app_rs_dart/ffi/types.dart'
         PaymentDirection,
         PaymentKind_AutoWithdrawOnchain,
         PaymentKind_BuyCashApp,
+        PaymentKind_ExclusiveAddress,
         PaymentKind_HumanBitcoinAddress,
         PaymentKind_Invoice,
         PaymentKind_LightningAddress,
@@ -2585,6 +2586,7 @@ class PaymentsListEntry extends StatelessWidget {
         PaymentKind_HumanBitcoinAddress() ||
         PaymentKind_PartnerFeePayout() ||
         PaymentKind_AutoWithdrawOnchain() ||
+        PaymentKind_ExclusiveAddress() ||
         PaymentKind_Unknown() => "(invalid)",
       },
     };

@@ -351,6 +351,7 @@ pub enum PaymentKind {
     HumanBitcoinAddress,
     PartnerFeePayout,
     AutoWithdrawOnchain,
+    ExclusiveAddress,
     Unknown(String),
 }
 
@@ -368,6 +369,7 @@ impl From<PaymentKindRs> for PaymentKind {
             PaymentKindRs::HumanBitcoinAddress => Self::HumanBitcoinAddress,
             PaymentKindRs::PartnerFeePayout => Self::PartnerFeePayout,
             PaymentKindRs::AutoWithdrawOnchain => Self::AutoWithdrawOnchain,
+            PaymentKindRs::ExclusiveAddress => Self::ExclusiveAddress,
             PaymentKindRs::Unknown(s) => Self::Unknown(String::from(s)),
         }
     }
@@ -387,6 +389,7 @@ impl From<PaymentKind> for PaymentKindRs {
             PaymentKind::HumanBitcoinAddress => Self::HumanBitcoinAddress,
             PaymentKind::PartnerFeePayout => Self::PartnerFeePayout,
             PaymentKind::AutoWithdrawOnchain => Self::AutoWithdrawOnchain,
+            PaymentKind::ExclusiveAddress => Self::ExclusiveAddress,
             PaymentKind::Unknown(s) => Self::Unknown(Box::from(s)),
         }
     }

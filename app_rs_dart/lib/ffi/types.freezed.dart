@@ -1387,6 +1387,38 @@ String toString() {
 /// @nodoc
 
 
+class PaymentKind_ExclusiveAddress extends PaymentKind {
+  const PaymentKind_ExclusiveAddress(): super._();
+  
+
+
+
+
+
+
+@override
+bool operator ==(Object other) {
+  return identical(this, other) || (other.runtimeType == runtimeType&&other is PaymentKind_ExclusiveAddress);
+}
+
+
+@override
+int get hashCode => runtimeType.hashCode;
+
+@override
+String toString() {
+  return 'PaymentKind.exclusiveAddress()';
+}
+
+
+}
+
+
+
+
+/// @nodoc
+
+
 class PaymentKind_Unknown extends PaymentKind {
   const PaymentKind_Unknown(this.field0): super._();
   

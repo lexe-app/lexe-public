@@ -5637,6 +5637,8 @@ class AppRsApiImpl extends AppRsApiImplPlatform implements AppRsApi {
       case 10:
         return PaymentKind_AutoWithdrawOnchain();
       case 11:
+        return PaymentKind_ExclusiveAddress();
+      case 12:
         return PaymentKind_Unknown(dco_decode_String(raw[1]));
       default:
         throw Exception("unreachable");
@@ -8152,6 +8154,8 @@ class AppRsApiImpl extends AppRsApiImplPlatform implements AppRsApi {
       case 10:
         return PaymentKind_AutoWithdrawOnchain();
       case 11:
+        return PaymentKind_ExclusiveAddress();
+      case 12:
         var var_field0 = sse_decode_String(deserializer);
         return PaymentKind_Unknown(var_field0);
       default:
@@ -10504,8 +10508,10 @@ class AppRsApiImpl extends AppRsApiImplPlatform implements AppRsApi {
         sse_encode_i_32(9, serializer);
       case PaymentKind_AutoWithdrawOnchain():
         sse_encode_i_32(10, serializer);
-      case PaymentKind_Unknown(field0: final field0):
+      case PaymentKind_ExclusiveAddress():
         sse_encode_i_32(11, serializer);
+      case PaymentKind_Unknown(field0: final field0):
+        sse_encode_i_32(12, serializer);
         sse_encode_String(field0, serializer);
     }
   }
