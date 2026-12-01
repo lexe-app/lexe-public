@@ -1399,16 +1399,18 @@ impl PaymentRail {
         }
     }
 
+    /// The [`PaymentKind`]s corresponding to this rail.
+    pub fn child_kinds(&self) -> impl Iterator<Item = &'static PaymentKind> {
+        PaymentKind::KNOWN_VARIANTS
+            .iter()
+            .filter(move |kind| kind.rail() == *self)
+    }
+
     /// Returns a strategy generating [`PaymentKind`] variants matching this
     /// payment rail, uniformly distributed (weight 1 each).
     #[cfg(any(test, feature = "test-utils"))]
     pub fn any_child_kind(self) -> Union<Just<PaymentKind>> {
-        let kinds = PaymentKind::KNOWN_VARIANTS
-            .iter()
-            .filter(|c| c.rail() == self)
-            .cloned()
-            .map(Just);
-        Union::new(kinds)
+        Union::new(self.child_kinds().cloned().map(Just))
     }
 }
 
