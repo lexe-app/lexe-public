@@ -358,30 +358,13 @@ class CreateClientFlow {
     ClientRole.receiver.scopes()!,
   );
 
-  /// Whether to limit spending at all. While false, the other budget inputs
-  /// are kept but unused.
-  final ValueNotifier<bool> budgetLimited = ValueNotifier(true);
-
-  /// The spending limit, once entered.
-  final ValueNotifier<int?> budgetLimitMsats = ValueNotifier(null);
-
-  /// Whether the limit resets every [budgetReset], rather than applying
-  /// in total. While false, [budgetReset] is kept but unused.
-  final ValueNotifier<bool> budgetResets = ValueNotifier(false);
-
-  /// How often the limit resets, if it does.
-  final ValueNotifier<BudgetReset> budgetReset = ValueNotifier(
-    const BudgetReset(interval: BudgetResetInterval.monthly, intervalCount: 1),
-  );
+  final BudgetEditorController budgetEditor = BudgetEditorController();
 
   void dispose() {
     this.labelController.dispose();
     this.expiresAtMs.dispose();
     this.scopePicker.dispose();
-    this.budgetLimited.dispose();
-    this.budgetLimitMsats.dispose();
-    this.budgetResets.dispose();
-    this.budgetReset.dispose();
+    this.budgetEditor.dispose();
   }
 
   /// Whether the selected scopes can spend funds.
@@ -389,16 +372,7 @@ class CreateClientFlow {
 
   /// The budget to create the client with, or null for no limit. Only
   /// scopes that can spend get a budget.
-  Budget? budget() {
-    final limitMsats = this.budgetLimitMsats.value;
-    if (!this.canSpend() || !this.budgetLimited.value || limitMsats == null) {
-      return null;
-    }
-
-    final limit = BitcoinOrFiat.bitcoin(amountMsats: limitMsats);
-    final reset = this.budgetResets.value ? this.budgetReset.value : null;
-    return Budget(limit: limit, reset: reset);
-  }
+  Budget? budget() => this.canSpend() ? this.budgetEditor.budget() : null;
 }
 
 /// Create-client flow, page 1: collect an optional label and expiration for
@@ -628,8 +602,7 @@ class CreateClientBudgetPage extends StatefulWidget {
 }
 
 class _CreateClientBudgetPageState extends State<CreateClientBudgetPage> {
-  final GlobalKey<PaymentAmountInputState> amountKey = GlobalKey();
-  final FocusNode amountFocus = FocusNode();
+  final GlobalKey<BudgetEditorState> editorKey = GlobalKey();
 
   /// The fiat rate when this page was shown.
   late final FiatRate? frozenFiatRate = this.widget.flow.fiatRate.value;
@@ -637,45 +610,10 @@ class _CreateClientBudgetPageState extends State<CreateClientBudgetPage> {
   /// All fiat rates when this page was shown.
   late final FiatRates? frozenFiatRates = this.widget.flow.fiatRates.value;
 
-  @override
-  void dispose() {
-    this.amountFocus.dispose();
-    super.dispose();
-  }
-
-  void onLimitedChanged(bool limited) {
-    _dismissKeyboard();
-    this.widget.flow.budgetLimited.value = limited;
-  }
-
-  /// Selects an interval, or "Never" for null.
-  void onIntervalSelected(BudgetResetInterval? interval) {
-    _dismissKeyboard();
-    final flow = this.widget.flow;
-    if (interval != null) {
-      flow.budgetReset.value = BudgetReset(
-        interval: interval,
-        intervalCount: flow.budgetReset.value.intervalCount,
-      );
-    }
-    flow.budgetResets.value = interval != null;
-  }
-
-  void onIntervalCountChanged(int intervalCount) {
-    final budgetReset = this.widget.flow.budgetReset;
-    budgetReset.value = BudgetReset(
-      interval: budgetReset.value.interval,
-      intervalCount: intervalCount,
-    );
-  }
-
   Future<void> onNext() async {
-    final flow = this.widget.flow;
-    if (flow.budgetLimited.value && !this.amountKey.currentState!.validate()) {
-      this.amountFocus.requestFocus();
-      return;
-    }
+    if (!this.editorKey.currentState!.validate()) return;
 
+    final flow = this.widget.flow;
     final CreateClientResponse? flowResult = await Navigator.of(this.context)
         .push(
           MaterialPageRoute(
@@ -691,7 +629,6 @@ class _CreateClientBudgetPageState extends State<CreateClientBudgetPage> {
 
   @override
   Widget build(BuildContext context) {
-    final flow = this.widget.flow;
     return Scaffold(
       appBar: AppBar(
         leadingWidth: Space.appBarLeadingWidth,
@@ -699,120 +636,13 @@ class _CreateClientBudgetPageState extends State<CreateClientBudgetPage> {
       ),
       body: ScrollableSinglePageBody(
         body: [
-          // Heading, and whether to limit spending at all
-          Row(
-            children: [
-              const Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    HeadingText(text: "Set a budget"),
-                    SubheadingText(text: "Fees count toward the limit."),
-                  ],
-                ),
-              ),
-              const SizedBox(width: Space.s400),
-              Padding(
-                padding: const EdgeInsets.only(top: Space.s300),
-                child: ValueListenableBuilder(
-                  valueListenable: flow.budgetLimited,
-                  builder: (context, limited, _) => Semantics(
-                    label: "Set a budget",
-                    child: Switch(
-                      value: limited,
-                      onChanged: this.onLimitedChanged,
-                      inactiveTrackColor: LxColors.grey1000,
-                      activeTrackColor: LxColors.moneyGoUp,
-                      inactiveThumbColor: LxColors.grey850,
-                    ),
-                  ),
-                ),
-              ),
-            ],
+          BudgetEditor(
+            key: this.editorKey,
+            controller: this.widget.flow.budgetEditor,
+            fiatRate: this.frozenFiatRate,
+            fiatRates: this.frozenFiatRates,
+            onEditingComplete: this.onNext,
           ),
-          const SizedBox(height: Space.s600),
-
-          // Amount
-          ValueListenableBuilder(
-            valueListenable: flow.budgetLimited,
-            builder: (context, limited, child) =>
-                _LimitAmount(limited: limited, amount: child!),
-            child: Padding(
-              // Lower than "No limit", to balance the converted amount under it.
-              padding: const EdgeInsets.only(top: Space.s200),
-              child: PaymentAmountInput(
-                key: this.amountKey,
-                allowEmpty: false,
-                allowZero: false,
-                fiatRates: this.frozenFiatRates,
-                initialFiatCurrency: this.frozenFiatRate?.fiat,
-                focusNode: this.amountFocus,
-                initialMsatValue: flow.budgetLimitMsats.value,
-                onMsatAmountChanged: (msats) =>
-                    flow.budgetLimitMsats.value = msats,
-                onEditingComplete: this.onNext,
-              ),
-            ),
-          ),
-
-          // Reset period
-          ValueListenableBuilder(
-            valueListenable: flow.budgetLimited,
-            builder: (context, limited, child) =>
-                _Revealable(visible: limited, child: child!),
-            child: ListenableBuilder(
-              listenable: Listenable.merge([
-                flow.budgetResets,
-                flow.budgetReset,
-              ]),
-              builder: (context, _) => Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  Padding(
-                    padding: const EdgeInsets.only(
-                      top: Space.s200,
-                      left: Space.s400,
-                    ),
-                    child: Text(
-                      "Resets",
-                      style: Fonts.fontUI.copyWith(
-                        fontSize: Fonts.size200,
-                        color: LxColors.grey550,
-                      ),
-                    ),
-                  ),
-                  _SegmentedControl<BudgetResetInterval?>(
-                    values: const [null, ...BudgetResetInterval.values],
-                    selected: flow.budgetResets.value
-                        ? flow.budgetReset.value.interval
-                        : null,
-                    label: (interval) => switch (interval) {
-                      null => "Never",
-                      BudgetResetInterval.daily => "Daily",
-                      BudgetResetInterval.weekly => "Weekly",
-                      BudgetResetInterval.monthly => "Monthly",
-                      BudgetResetInterval.yearly => "Yearly",
-                    },
-                    onSelected: this.onIntervalSelected,
-                  ),
-                  _Revealable(
-                    visible: flow.budgetResets.value,
-                    child: Padding(
-                      padding: const EdgeInsets.only(top: Space.s200),
-                      child: _IntervalCountRow(
-                        budgetReset: flow.budgetReset.value,
-                        onChanged: this.onIntervalCountChanged,
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ),
-          const SizedBox(height: Space.s600),
-
-          // Summary
-          _BudgetSummary(flow: flow),
         ],
         // Next button
         bottom: Padding(
@@ -825,6 +655,230 @@ class _CreateClientBudgetPageState extends State<CreateClientBudgetPage> {
         ),
       ),
     );
+  }
+}
+
+/// Inputs for whether to limit spending, the limit, and how often it resets.
+class BudgetEditor extends StatefulWidget {
+  const BudgetEditor({
+    super.key,
+    required this.controller,
+    required this.fiatRate,
+    required this.fiatRates,
+    this.onEditingComplete,
+  });
+
+  final BudgetEditorController controller;
+  final FiatRate? fiatRate;
+  final FiatRates? fiatRates;
+  final VoidCallback? onEditingComplete;
+
+  @override
+  State<BudgetEditor> createState() => BudgetEditorState();
+}
+
+class BudgetEditorState extends State<BudgetEditor> {
+  final GlobalKey<PaymentAmountInputState> amountKey = GlobalKey();
+  final FocusNode amountFocus = FocusNode();
+
+  @override
+  void dispose() {
+    this.amountFocus.dispose();
+    super.dispose();
+  }
+
+  /// Whether the inputs are valid. If not, focuses the amount.
+  bool validate() {
+    final limited = this.widget.controller.limited.value;
+    if (limited && !this.amountKey.currentState!.validate()) {
+      this.amountFocus.requestFocus();
+      return false;
+    }
+    return true;
+  }
+
+  void onLimitedChanged(bool limited) {
+    _dismissKeyboard();
+    this.widget.controller.limited.value = limited;
+  }
+
+  /// Selects an interval, or "Never" for null.
+  void onIntervalSelected(BudgetResetInterval? interval) {
+    _dismissKeyboard();
+    final controller = this.widget.controller;
+    if (interval != null) {
+      controller.reset.value = BudgetReset(
+        interval: interval,
+        intervalCount: controller.reset.value.intervalCount,
+      );
+    }
+    controller.resets.value = interval != null;
+  }
+
+  void onIntervalCountChanged(int intervalCount) {
+    final reset = this.widget.controller.reset;
+    reset.value = BudgetReset(
+      interval: reset.value.interval,
+      intervalCount: intervalCount,
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final controller = this.widget.controller;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        // Heading, and whether to limit spending at all
+        Row(
+          children: [
+            const Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  HeadingText(text: "Set a budget"),
+                  SubheadingText(text: "Fees count toward the limit."),
+                ],
+              ),
+            ),
+            const SizedBox(width: Space.s400),
+            Padding(
+              padding: const EdgeInsets.only(top: Space.s300),
+              child: ValueListenableBuilder(
+                valueListenable: controller.limited,
+                builder: (context, limited, _) => Semantics(
+                  label: "Set a budget",
+                  child: Switch(
+                    value: limited,
+                    onChanged: this.onLimitedChanged,
+                    inactiveTrackColor: LxColors.grey1000,
+                    activeTrackColor: LxColors.moneyGoUp,
+                    inactiveThumbColor: LxColors.grey850,
+                  ),
+                ),
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: Space.s600),
+
+        // Amount
+        ValueListenableBuilder(
+          valueListenable: controller.limited,
+          builder: (context, limited, child) =>
+              _LimitAmount(limited: limited, amount: child!),
+          child: Padding(
+            // Lower than "No limit", to balance the converted amount under it.
+            padding: const EdgeInsets.only(top: Space.s200),
+            child: PaymentAmountInput(
+              key: this.amountKey,
+              allowEmpty: false,
+              allowZero: false,
+              fiatRates: this.widget.fiatRates,
+              initialFiatCurrency: this.widget.fiatRate?.fiat,
+              focusNode: this.amountFocus,
+              initialMsatValue: controller.limitMsats.value,
+              onMsatAmountChanged: (msats) =>
+                  controller.limitMsats.value = msats,
+              onEditingComplete: this.widget.onEditingComplete,
+            ),
+          ),
+        ),
+
+        // Reset period
+        ValueListenableBuilder(
+          valueListenable: controller.limited,
+          builder: (context, limited, child) =>
+              _Revealable(visible: limited, child: child!),
+          child: ListenableBuilder(
+            listenable: Listenable.merge([controller.resets, controller.reset]),
+            builder: (context, _) => Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Padding(
+                  padding: const EdgeInsets.only(
+                    top: Space.s200,
+                    left: Space.s400,
+                  ),
+                  child: Text(
+                    "Resets",
+                    style: Fonts.fontUI.copyWith(
+                      fontSize: Fonts.size200,
+                      color: LxColors.grey550,
+                    ),
+                  ),
+                ),
+                _SegmentedControl<BudgetResetInterval?>(
+                  values: const [null, ...BudgetResetInterval.values],
+                  selected: controller.resets.value
+                      ? controller.reset.value.interval
+                      : null,
+                  label: (interval) => switch (interval) {
+                    null => "Never",
+                    BudgetResetInterval.daily => "Daily",
+                    BudgetResetInterval.weekly => "Weekly",
+                    BudgetResetInterval.monthly => "Monthly",
+                    BudgetResetInterval.yearly => "Yearly",
+                  },
+                  onSelected: this.onIntervalSelected,
+                ),
+                _Revealable(
+                  visible: controller.resets.value,
+                  child: Padding(
+                    padding: const EdgeInsets.only(top: Space.s200),
+                    child: _IntervalCountRow(
+                      budgetReset: controller.reset.value,
+                      onChanged: this.onIntervalCountChanged,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+        const SizedBox(height: Space.s600),
+
+        // Summary
+        _BudgetSummary(controller: controller),
+      ],
+    );
+  }
+}
+
+/// Owns the input state for a [BudgetEditor].
+class BudgetEditorController {
+  /// Whether to limit spending at all. While false, the other inputs are kept
+  /// but unused.
+  final ValueNotifier<bool> limited = ValueNotifier(true);
+
+  /// The spending limit, once entered.
+  final ValueNotifier<int?> limitMsats = ValueNotifier(null);
+
+  /// Whether the limit resets every [reset], rather than applying in total.
+  /// While false, [reset] is kept but unused.
+  final ValueNotifier<bool> resets = ValueNotifier(false);
+
+  /// How often the limit resets, if it does.
+  final ValueNotifier<BudgetReset> reset = ValueNotifier(
+    const BudgetReset(interval: BudgetResetInterval.monthly, intervalCount: 1),
+  );
+
+  void dispose() {
+    this.limited.dispose();
+    this.limitMsats.dispose();
+    this.resets.dispose();
+    this.reset.dispose();
+  }
+
+  /// The budget these inputs describe, or null for no limit.
+  Budget? budget() {
+    final limitMsats = this.limitMsats.value;
+    if (!this.limited.value || limitMsats == null) return null;
+
+    final limit = BitcoinOrFiat.bitcoin(amountMsats: limitMsats);
+    final reset = this.resets.value ? this.reset.value : null;
+    return Budget(limit: limit, reset: reset);
   }
 }
 
@@ -1490,12 +1544,12 @@ class _StepButton extends StatelessWidget {
   );
 }
 
-/// The flow's budget as a sentence, e.g. "This credential can spend ₿20,000
+/// The edited budget as a sentence, e.g. "This credential can spend ₿20,000
 /// every 2 weeks."
 class _BudgetSummary extends StatelessWidget {
-  const _BudgetSummary({required this.flow});
+  const _BudgetSummary({required this.controller});
 
-  final CreateClientFlow flow;
+  final BudgetEditorController controller;
 
   @override
   Widget build(BuildContext context) {
@@ -1512,19 +1566,19 @@ class _BudgetSummary extends StatelessWidget {
 
     return ListenableBuilder(
       listenable: Listenable.merge([
-        this.flow.budgetLimited,
-        this.flow.budgetLimitMsats,
-        this.flow.budgetResets,
-        this.flow.budgetReset,
+        this.controller.limited,
+        this.controller.limitMsats,
+        this.controller.resets,
+        this.controller.reset,
       ]),
       builder: (context, _) {
         final List<InlineSpan> spans;
-        if (this.flow.budgetLimited.value) {
-          final msats = this.flow.budgetLimitMsats.value ?? 0;
-          final budgetReset = this.flow.budgetReset.value;
+        if (this.controller.limited.value) {
+          final msats = this.controller.limitMsats.value ?? 0;
+          final budgetReset = this.controller.reset.value;
           // Non-breaking spaces keep each value on one line.
           final period = formatBudgetPeriod(
-            interval: this.flow.budgetResets.value
+            interval: this.controller.resets.value
                 ? budgetReset.interval
                 : null,
             intervalCount: budgetReset.intervalCount,

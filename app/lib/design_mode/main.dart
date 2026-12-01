@@ -1472,9 +1472,9 @@ class _LexeDesignPageState extends State<LexeDesignPage> {
                       fiatRates: mockFiatRates,
                     )
                     ..scopePicker.selectRole(ClientRole.spender)
-                    ..budgetLimitMsats.value = 20000000
-                    ..budgetResets.value = true
-                    ..budgetReset.value = const BudgetReset(
+                    ..budgetEditor.limitMsats.value = 20000000
+                    ..budgetEditor.resets.value = true
+                    ..budgetEditor.reset.value = const BudgetReset(
                       interval: BudgetResetInterval.weekly,
                       intervalCount: 2,
                     ),
@@ -1491,7 +1491,7 @@ class _LexeDesignPageState extends State<LexeDesignPage> {
                       fiatRates: mockFiatRates,
                     )
                     ..scopePicker.selectRole(ClientRole.spender)
-                    ..budgetLimited.value = false,
+                    ..budgetEditor.limited.value = false,
             ),
           ),
         ],
@@ -1504,9 +1504,9 @@ class _LexeDesignPageState extends State<LexeDesignPage> {
               CreateClientFlow(fiatRate: mockFiatRate, fiatRates: mockFiatRates)
                 ..labelController.text = "my-server"
                 ..scopePicker.selectRole(ClientRole.spender)
-                ..budgetLimitMsats.value = 20000000
-                ..budgetResets.value = true
-                ..budgetReset.value = const BudgetReset(
+                ..budgetEditor.limitMsats.value = 20000000
+                ..budgetEditor.resets.value = true
+                ..budgetEditor.reset.value = const BudgetReset(
                   interval: BudgetResetInterval.monthly,
                   intervalCount: 1,
                 ),
