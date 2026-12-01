@@ -186,7 +186,7 @@ pub enum Scope {
     // LSP: Also run partner payout rounds.
     Spend,
     /// (LSP only) LSP operations: `read` + `manage_channels`;
-    /// resync and update channel configs.
+    /// resync, update channel configs, and archive closed channels.
     LspOps,
     /// Full admin access: every permission granted by other scopes, plus
     /// signing with the identity pubkey, managing and revoking SDK clients,
@@ -277,6 +277,7 @@ impl Scope {
                 .union(PermissionSet::from_slice(&[
                     Resync,
                     UpdateChannelConfig,
+                    ArchiveChannel,
                 ])),
             Scope::Full => Scope::Read
                 .permissions()
@@ -290,6 +291,7 @@ impl Scope {
                 // `full_covers_all` test detects an uncovered permission.
                 .union(PermissionSet::from_slice(&[
                     UpdateChannelConfig,
+                    ArchiveChannel,
                     SignMessage,
                     CreateRevocableClient,
                     UpdateRevocableClient,
@@ -300,7 +302,6 @@ impl Scope {
                     UpdateHumanBitcoinAddress,
                     UpdateUserSettings,
                     GetFile,
-                    ArchiveChannel,
                 ])),
         }
     }
@@ -551,6 +552,7 @@ pub enum Permission {
 
     // --- lsp_ops --- //
     UpdateChannelConfig,
+    ArchiveChannel,
 
     // --- full only --- //
     SignMessage,
@@ -563,7 +565,6 @@ pub enum Permission {
     UpdateHumanBitcoinAddress,
     UpdateUserSettings,
     GetFile,
-    ArchiveChannel,
 }
 
 impl Permission {
@@ -609,6 +610,7 @@ impl Permission {
             Permission::UpdatePersonalNote => "update_personal_note",
             Permission::RunPartnerPayoutRound => "run_partner_payout_round",
             Permission::UpdateChannelConfig => "update_channel_config",
+            Permission::ArchiveChannel => "archive_channel",
             Permission::SignMessage => "sign_message",
             Permission::CreateRevocableClient => "create_revocable_client",
             Permission::UpdateRevocableClient => "update_revocable_client",
@@ -620,7 +622,6 @@ impl Permission {
                 "update_human_bitcoin_address",
             Permission::UpdateUserSettings => "update_user_settings",
             Permission::GetFile => "get_file",
-            Permission::ArchiveChannel => "archive_channel",
         }
     }
 
@@ -737,7 +738,6 @@ mod test {
             Permission::UpdateHumanBitcoinAddress,
             Permission::UpdateUserSettings,
             Permission::GetFile,
-            Permission::ArchiveChannel,
         ]);
         assert_eq!(PermissionSet::ALL.difference(non_full), expected);
     }
@@ -800,7 +800,7 @@ mod test {
     ///   snapshot.
     #[test]
     fn json_backwards_compat() {
-        let permissions_ser = r#"["node_info","list_channels","get_human_bitcoin_address","get_user_settings","get_payments_by_indexes","get_new_payments","get_updated_payments","get_payment_by_id","list_broadcasted_txs","backup_info","debug_info","list_revocable_clients","list_nwc_clients","list_peers","get_network_graph","get_prob_scorer","get_utxos","get_next_unused_address","get_exclusive_address","create_invoice","create_offer","resync","cancel_payment","open_channel","open_channel_preflight","close_channel","close_channel_preflight","connect_peer","disconnect_peer","pay_invoice","pay_invoice_preflight","pay_offer","pay_offer_preflight","pay_onchain","pay_onchain_preflight","create_payer_proof","update_personal_note","run_partner_payout_round","update_channel_config","sign_message","create_revocable_client","update_revocable_client","create_nwc_client","update_nwc_client","delete_nwc_client","setup_gdrive","update_human_bitcoin_address","update_user_settings","get_file","archive_channel"]"#;
+        let permissions_ser = r#"["node_info","list_channels","get_human_bitcoin_address","get_user_settings","get_payments_by_indexes","get_new_payments","get_updated_payments","get_payment_by_id","list_broadcasted_txs","backup_info","debug_info","list_revocable_clients","list_nwc_clients","list_peers","get_network_graph","get_prob_scorer","get_utxos","get_next_unused_address","get_exclusive_address","create_invoice","create_offer","resync","cancel_payment","open_channel","open_channel_preflight","close_channel","close_channel_preflight","connect_peer","disconnect_peer","pay_invoice","pay_invoice_preflight","pay_offer","pay_offer_preflight","pay_onchain","pay_onchain_preflight","create_payer_proof","update_personal_note","run_partner_payout_round","update_channel_config","archive_channel","sign_message","create_revocable_client","update_revocable_client","create_nwc_client","update_nwc_client","delete_nwc_client","setup_gdrive","update_human_bitcoin_address","update_user_settings","get_file"]"#;
         roundtrip::json_unit_enum_backwards_compat::<Permission>(
             permissions_ser,
         );
