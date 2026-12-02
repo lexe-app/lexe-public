@@ -127,10 +127,19 @@ impl SealedSeed {
 
     pub fn unseal_and_validate(
         self,
-        expected_measurement: &Measurement,
-        expected_machine_id: &MachineId,
+        expected_id: &SealedSeedId,
     ) -> anyhow::Result<(RootSeed, DeployEnv, Network)> {
-        // Validate SGX fields
+        let SealedSeedId {
+            user_pk: expected_user_pk,
+            measurement: expected_measurement,
+            machine_id: expected_machine_id,
+        } = expected_id;
+
+        // Validate ID fields before unsealing
+        ensure!(
+            &self.id.user_pk == expected_user_pk,
+            "Saved user pk doesn't match expected user pk",
+        );
         ensure!(
             &self.id.measurement == expected_measurement,
             "Saved measurement doesn't match current measurement",
@@ -252,8 +261,13 @@ mod test {
             )
             .unwrap();
 
+            let expected_id = SealedSeedId {
+                user_pk: root_seed1.derive_user_pk(),
+                measurement,
+                machine_id,
+            };
             let (root_seed2, env2, network2) = sealed_seed
-                .unseal_and_validate(&measurement, &machine_id)
+                .unseal_and_validate(&expected_id)
                 .unwrap();
 
             assert_eq!(env1, env2);
@@ -263,6 +277,51 @@ mod test {
                 root_seed2.expose_secret(),
             );
         });
+    }
+
+    #[test]
+    fn test_unseal_and_validate_rejects_mismatched_id() {
+        let mut rng = FastRng::default();
+        let measurement = enclave::measurement();
+        let machine_id = enclave::machine_id();
+
+        let root_seed = RootSeed::from_rng(&mut rng);
+        let other_seed = RootSeed::from_rng(&mut rng);
+        let sealed_seed = SealedSeed::seal_from_root_seed(
+            &mut rng,
+            &root_seed,
+            DeployEnv::Dev,
+            Network::Regtest,
+            measurement,
+            machine_id,
+        )
+        .unwrap();
+
+        let expected_id = sealed_seed.id.clone();
+
+        let wrong_user = SealedSeedId {
+            user_pk: other_seed.derive_user_pk(),
+            ..expected_id.clone()
+        };
+        sealed_seed
+            .clone()
+            .unseal_and_validate(&wrong_user)
+            .unwrap_err();
+
+        let wrong_measurement = SealedSeedId {
+            measurement: Measurement::new([0x11; 32]),
+            ..expected_id.clone()
+        };
+        sealed_seed
+            .clone()
+            .unseal_and_validate(&wrong_measurement)
+            .unwrap_err();
+
+        let wrong_machine = SealedSeedId {
+            machine_id: MachineId::new([0x22; 16]),
+            ..expected_id
+        };
+        sealed_seed.unseal_and_validate(&wrong_machine).unwrap_err();
     }
 
     #[test]

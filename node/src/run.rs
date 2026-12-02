@@ -1371,7 +1371,7 @@ async fn fetch_provisioned_secrets(
             );
 
             let (root_seed, deploy_env, unsealed_network) = sealed_seed
-                .unseal_and_validate(&measurement, &machine_id)
+                .unseal_and_validate(&sealed_seed_id)
                 .context("Could not validate or unseal sealed seed")?;
 
             let user_key_pair = root_seed.derive_user_key_pair();
