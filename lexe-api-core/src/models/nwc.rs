@@ -132,10 +132,13 @@ pub struct ListNwcClientResponse {
     pub clients: Vec<NwcClientInfo>,
 }
 
-/// Request to create a new NWC client.
+/// Request to create an NWC client, or replace an existing one with the same
+/// `client_nostr_pk`.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[cfg_attr(any(test, feature = "test-utils"), derive(PartialEq, Arbitrary))]
 pub struct CreateNwcClientRequest {
+    /// Client-generated Nostr public key.
+    pub client_nostr_pk: NostrPk,
     /// Human-readable label for this client, at most 64 bytes.
     #[cfg_attr(
         any(test, feature = "test-utils"),
@@ -198,33 +201,31 @@ impl UpdateNwcClientRequest {
     }
 }
 
-/// Response for creating a new NWC client.
+/// Response for creating an NWC client.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(any(test, feature = "test-utils"), derive(Arbitrary))]
 pub struct CreateNwcClientResponse {
-    /// The wallet service public key for this wallet.
-    pub wallet_nostr_pk: NostrPk,
-    /// The client public key for this client.
-    pub client_nostr_pk: NostrPk,
-    /// Human-readable label for this client.
+    /// Information about the created client.
+    pub client_info: NwcClientInfo,
+    /// Signed NIP-47 `13194` info event, which callers may publish to the
+    /// client's relays.
+    pub info_event: NostrSignedEvent,
+    /// Relay URL where the wallet serves this client, e.g. for a
+    /// `nostr+walletconnect://` URI.
     #[cfg_attr(
         any(test, feature = "test-utils"),
         proptest(strategy = "arbitrary::any_string()")
     )]
-    pub label: String,
-    /// The NWC connection string (nostr+walletconnect://..).
+    pub relay_url: String,
+    /// The user's Lightning Address, if shared with this client.
     #[cfg_attr(
         any(test, feature = "test-utils"),
-        proptest(strategy = "arbitrary::any_string()")
+        proptest(strategy = "arbitrary::any_option_string()")
     )]
-    pub connection_string: String,
-    /// The created client's budget. [`None`] means no spending limit.
-    pub budget: Option<BudgetInfo>,
+    pub lud16: Option<String>,
 }
 
 /// Response for updating an existing NWC client.
-///
-/// NOTE: this response does not contain the connection string.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(any(test, feature = "test-utils"), derive(Arbitrary))]
 pub struct UpdateNwcClientResponse {

@@ -565,7 +565,6 @@ pub trait UserNodeRunApi {
     ) -> Result<HumanBitcoinAddressV1, NodeApiError>;
 
     /// List NWC clients for the current user.
-    /// Returns client info without sensitive data (no connection strings).
     ///
     /// GET /user/v1/nwc_clients [`ListNwcClients`]
     ///                       -> [`ListNwcClientResponse`]
@@ -574,8 +573,8 @@ pub trait UserNodeRunApi {
         req: ListNwcClients,
     ) -> Result<ListNwcClientResponse, NodeApiError>;
 
-    /// Create a new NWC client.
-    /// Generates new keys and returns the connection string.
+    /// Create an NWC client, or replace an existing client with the same
+    /// `client_nostr_pk`.
     ///
     /// POST /user/v1/nwc_clients [`CreateNwcClientRequest`]
     ///                        -> [`CreateNwcClientResponse`]

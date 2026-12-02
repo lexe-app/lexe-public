@@ -1,5 +1,4 @@
 use std::{
-    borrow::Cow,
     collections::{BTreeSet, HashMap},
     num::NonZeroU8,
     sync::Arc,
@@ -27,7 +26,6 @@ use lexe_api::{
     types::{
         invoice::Invoice,
         payments::{PaymentDirection, PaymentStatus},
-        username::Username,
     },
 };
 use lexe_byte_array::ByteArray;
@@ -40,10 +38,8 @@ use lexe_crypto::{
     hkdf,
     rng::{Crng, SysRng},
 };
-use lexe_hex::hex;
 use lexe_ln::payments::PaymentWithMetadata;
 use lexe_std::array;
-use lexe_uri::Uri;
 use nostr::nips::{nip04, nip44};
 use secrecy::{ExposeSecret, Zeroize};
 use serde::{Deserialize, Serialize};
@@ -309,7 +305,8 @@ impl LockedNwcClients<'_> {
         self.clients.values()
     }
 
-    /// Persist a new `client` to the backend, then cache it.
+    /// Persist a new `client`, or one replacing the client with its pk, to
+    /// the backend, then cache it.
     pub(crate) async fn insert(
         &mut self,
         rng: &mut impl Crng,
@@ -354,13 +351,18 @@ impl LockedNwcClients<'_> {
         self.persister.delete_nwc_client(*client_nostr_pk).await
     }
 
-    /// Make room for another client within `limit` by removing the oldest
-    /// invalid clients, if needed. Returns the removed clients' pks.
+    /// Make room for a client with `client_nostr_pk` within `limit` by
+    /// removing the oldest invalid clients, if it's new and needs room.
+    /// Returns the removed clients' pks.
     pub(crate) async fn evict_invalid(
         &mut self,
+        client_nostr_pk: &NostrPk,
         now: TimestampMs,
         limit: usize,
     ) -> anyhow::Result<Vec<NostrPk>> {
+        if self.clients.contains_key(client_nostr_pk) {
+            return Ok(Vec::new());
+        }
         let evictions = select_evictions(self.clients.values(), now, limit)?;
         for client_nostr_pk in &evictions {
             self.remove(client_nostr_pk).await?;
@@ -492,44 +494,28 @@ impl NwcClient {
         Ok(())
     }
 
-    /// Generate a new NWC client and its connection string.
-    ///
-    /// Generates a random client keypair and derives the node's wallet keypair
-    /// from it. Returns the client and the connection string, which contains
-    /// the client secret key needed by the NWC app, and advertises the user's
-    /// HBA `username` as the `lud16` Lightning Address.
+    /// Create a client for `client_nostr_pk` and derive its wallet keys.
+    /// Rejects invalid x-only public keys up front instead of failing later
+    /// during encryption.
     pub(crate) fn new(
         rng: &mut impl Crng,
         nwc_master_key: &NwcMasterKey,
-        deploy_env: DeployEnv,
-        username: &Username,
+        client_nostr_pk: NostrPk,
         data: NwcClientData,
         now: TimestampMs,
-    ) -> (Self, String) {
-        let client_nostr_keys = nostr::Keys::generate_with_rng(rng);
-        let client_nostr_pk =
-            NostrPk::from_array(client_nostr_keys.public_key().to_bytes());
+    ) -> anyhow::Result<Self> {
+        secp256k1::XOnlyPublicKey::from_slice(client_nostr_pk.as_slice())
+            .context("Invalid client Nostr pk")?;
         let keys = nwc_master_key.derive_keys(client_nostr_pk);
-
-        let connection_string = Self::build_connection_string(
-            deploy_env,
-            keys.wallet_nostr_pk(),
-            client_nostr_keys.secret_key(),
-            username,
-        );
-
         let info_event =
             Self::build_info_event_json(rng, &keys.wallet_keys, &data, now);
-
-        let client = Self {
+        Ok(Self {
             keys,
             data,
             info_event,
             created_at: now,
             updated_at: now,
-        };
-
-        (client, connection_string)
+        })
     }
 
     /// Decrypt an [`NwcClient`] from an encrypted [`DbNwcClient`] record,
@@ -564,25 +550,6 @@ impl NwcClient {
         })
     }
 
-    fn build_connection_string(
-        deploy_env: DeployEnv,
-        wallet_nostr_pk: &NostrPk,
-        client_nostr_sk: &nostr::SecretKey,
-        username: &Username,
-    ) -> String {
-        let mut uri = Uri {
-            scheme: "nostr+walletconnect",
-            authority: true,
-            body: Cow::Owned(hex::encode(wallet_nostr_pk.as_array())),
-            query: None,
-            fragment: None,
-        };
-        uri.push_param("relay", relay_url(deploy_env));
-        uri.push_param("secret", client_nostr_sk.to_secret_hex());
-        uri.push_param("lud16", username.lightning_address());
-        uri.to_string()
-    }
-
     /// Convert to the public client info struct (for API responses).
     pub(crate) fn to_nwc_client_info(
         &self,
@@ -600,6 +567,11 @@ impl NwcClient {
             is_revoked: self.data.is_revoked,
             updated_at: self.updated_at,
         }
+    }
+
+    /// This client's signed `13194` info event JSON.
+    pub(crate) fn info_event(&self) -> &[u8] {
+        &self.info_event
     }
 
     /// The client public key identifying this client.
@@ -1350,10 +1322,6 @@ mod test {
         NwcMasterKey::from_root_seed(&RootSeed::from_u64(20261014))
     }
 
-    fn test_username() -> Username {
-        Username::parse("satoshi").unwrap()
-    }
-
     fn test_data(label: &str) -> NwcClientData {
         NwcClientData {
             label: label.to_owned(),
@@ -1367,19 +1335,19 @@ mod test {
         }
     }
 
-    /// The value of the `key` param in `uri`.
-    fn uri_param(uri: &Uri<'_>, key: &str) -> Option<String> {
-        uri.params()
-            .find(|param| param.key == key)
-            .map(|param| param.value.into_owned())
-    }
-
-    /// Parse the client keys from a connection string.
-    fn parse_client_keys(connection_string: &str) -> nostr::Keys {
-        let uri = Uri::parse(connection_string).unwrap();
-        let secret_hex = uri_param(&uri, "secret")
-            .expect("connection string should contain secret");
-        nostr::Keys::parse(&secret_hex).expect("secret should be a secret key")
+    fn new_test_client(
+        rng: &mut impl Crng,
+        nwc_master_key: &NwcMasterKey,
+        data: NwcClientData,
+        now: TimestampMs,
+    ) -> (NwcClient, nostr::Keys) {
+        let client_keys = nostr::Keys::generate_with_rng(rng);
+        let client_nostr_pk =
+            NostrPk::from_array(client_keys.public_key().to_bytes());
+        let client =
+            NwcClient::new(rng, nwc_master_key, client_nostr_pk, data, now)
+                .unwrap();
+        (client, client_keys)
     }
 
     #[test]
@@ -1388,16 +1356,9 @@ mod test {
         let mut rng = FastRng::from_u64(2026100801);
         let now = TimestampMs::from_secs_u32(2026100801);
         let supplier = FixedTimestampMsSupplier(now);
-        let (client, connection_string) = NwcClient::new(
-            &mut rng,
-            &nwc_master_key,
-            DeployEnv::Dev,
-            &test_username(),
-            test_data("test"),
-            now,
-        );
+        let (client, keys) =
+            new_test_client(&mut rng, &nwc_master_key, test_data("test"), now);
 
-        let keys = parse_client_keys(&connection_string);
         let stranger = nostr::Keys::generate_with_rng(&mut rng);
         let wallet_pk = convert::to_nostr_pk(client.keys.wallet_nostr_pk());
         let now = TimestampMs::from_secs_u32(1_000_000);
@@ -1477,15 +1438,8 @@ mod test {
         let nwc_master_key = test_nwc_master_key();
         let mut rng = FastRng::from_u64(2026100802);
         let now = TimestampMs::from_secs_u32(2026100802);
-        let (client, connection_string) = NwcClient::new(
-            &mut rng,
-            &nwc_master_key,
-            DeployEnv::Dev,
-            &test_username(),
-            test_data("test"),
-            now,
-        );
-        let keys = parse_client_keys(&connection_string);
+        let (client, keys) =
+            new_test_client(&mut rng, &nwc_master_key, test_data("test"), now);
         let wallet_pk = convert::to_nostr_pk(client.keys.wallet_nostr_pk());
         let now = 1_000_000;
         let skew = constants::NWC_REQUEST_MAX_CLOCK_SKEW.as_secs();
@@ -1533,15 +1487,12 @@ mod test {
     fn test_open_request_verifies_first() {
         let mut rng = FastRng::from_u64(2026111903);
         let now = TimestampMs::from_secs_u32(2026111903);
-        let (client, connection_string) = NwcClient::new(
+        let (client, keys) = new_test_client(
             &mut rng,
             &test_nwc_master_key(),
-            DeployEnv::Dev,
-            &test_username(),
             test_data("test"),
             now,
         );
-        let keys = parse_client_keys(&connection_string);
         let wallet_pk = convert::to_nostr_pk(client.keys.wallet_nostr_pk());
 
         // Undecryptable NIP-04 content
@@ -1625,49 +1576,17 @@ mod test {
         let now = TimestampMs::from_secs_u32(2025121303);
         let label = "My NWC Connection".to_string();
 
-        let (client, _conn_str) = NwcClient::new(
-            &mut rng,
-            &test_nwc_master_key(),
-            DeployEnv::Prod,
-            &test_username(),
-            test_data(&label),
-            now,
-        );
-
+        let nwc_master_key = test_nwc_master_key();
+        let (client, _) =
+            new_test_client(&mut rng, &nwc_master_key, test_data(&label), now);
         assert_eq!(client.data.label, label);
-    }
 
-    #[test]
-    fn test_connection_string_format() {
-        let mut rng = FastRng::from_u64(2025121304);
-        let now = TimestampMs::from_secs_u32(2025121304);
-        let (client, conn_str) = NwcClient::new(
-            &mut rng,
-            &test_nwc_master_key(),
-            DeployEnv::Prod,
-            &test_username(),
-            test_data("test"),
-            now,
-        );
-
-        // Relay URL should be percent-encoded
-        assert!(conn_str.contains("relay=wss%3A%2F%2Frelay.lexe.app"));
-
-        let uri = Uri::parse(&conn_str).unwrap();
-        assert_eq!(uri.scheme, "nostr+walletconnect");
-        assert!(uri.authority);
-        let wallet_pk = hex::encode(client.keys.wallet_nostr_pk().as_array());
-        assert_eq!(uri.body, wallet_pk);
-        let relay = uri_param(&uri, "relay");
-        assert_eq!(relay.as_deref(), Some("wss://relay.lexe.app"));
-        let lud16 = uri_param(&uri, "lud16");
-        assert_eq!(lud16.as_deref(), Some("satoshi@lexe.app"));
-
-        let client_keys = parse_client_keys(&conn_str);
-        assert_eq!(
-            client_keys.public_key().to_bytes(),
-            client.keys.client_nostr_pk().to_array(),
-        );
+        // A client pk must be a valid x-only public key
+        let not_a_point = NostrPk::from_array([0xff; 32]);
+        let data = test_data(&label);
+        let result =
+            NwcClient::new(&mut rng, &nwc_master_key, not_a_point, data, now);
+        assert!(result.is_err());
     }
 
     #[test]
@@ -1678,14 +1597,8 @@ mod test {
         let master_key = test_vfs_master_key();
         let label = "Test Label".to_string();
 
-        let (client, _conn_str) = NwcClient::new(
-            &mut rng,
-            &nwc_master_key,
-            DeployEnv::Prod,
-            &test_username(),
-            test_data(&label),
-            now,
-        );
+        let (client, _) =
+            new_test_client(&mut rng, &nwc_master_key, test_data(&label), now);
 
         let client_pk = *client.keys.client_nostr_pk();
         let db_client = DbNwcClient {
@@ -1728,14 +1641,8 @@ mod test {
         let now = TimestampMs::from_secs_u32(2026101401);
         let master_key = test_vfs_master_key();
         let nwc_master_key = test_nwc_master_key();
-        let (client, _) = NwcClient::new(
-            &mut rng,
-            &nwc_master_key,
-            DeployEnv::Prod,
-            &test_username(),
-            test_data("test"),
-            now,
-        );
+        let (client, _) =
+            new_test_client(&mut rng, &nwc_master_key, test_data("test"), now);
         let fields = client.encrypt(&mut rng, &master_key);
         let attacker_pk = NostrPk::from_array([0x69; 32]);
         let attacker_wallet_pk =
@@ -1770,11 +1677,9 @@ mod test {
     fn test_update() {
         let mut rng = FastRng::from_u64(2025121306);
         let now = TimestampMs::from_secs_u32(2025121306);
-        let (mut client, _) = NwcClient::new(
+        let (mut client, _) = new_test_client(
             &mut rng,
             &test_nwc_master_key(),
-            DeployEnv::Prod,
-            &test_username(),
             test_data("Original Label"),
             now,
         );
@@ -1877,15 +1782,7 @@ mod test {
                 expires_at,
                 ..test_data("test")
             };
-            NwcClient::new(
-                &mut rng,
-                &test_nwc_master_key(),
-                DeployEnv::Prod,
-                &test_username(),
-                data,
-                now,
-            )
-            .0
+            new_test_client(&mut rng, &test_nwc_master_key(), data, now).0
         };
 
         // A client with `lookup_invoice` sees its own payments, but not
@@ -1925,15 +1822,9 @@ mod test {
                 is_revoked,
                 ..test_data("test")
             };
-            NwcClient::new(
-                &mut rng,
-                &test_nwc_master_key(),
-                DeployEnv::Prod,
-                &test_username(),
-                data,
-                TimestampMs::from_secs_u32(created_secs),
-            )
-            .0
+            let created_at = TimestampMs::from_secs_u32(created_secs);
+            new_test_client(&mut rng, &test_nwc_master_key(), data, created_at)
+                .0
         };
         let expired = Some(TimestampMs::from_secs_u32(1));
         let valid = client(1, None, false);
@@ -1960,11 +1851,9 @@ mod test {
     fn test_refresh_info_event() {
         let mut rng = FastRng::from_u64(2025121310);
         let now = TimestampMs::from_secs_u32(2025121310);
-        let (mut client, _) = NwcClient::new(
+        let (mut client, _) = new_test_client(
             &mut rng,
             &test_nwc_master_key(),
-            DeployEnv::Prod,
-            &test_username(),
             test_data("test"),
             now,
         );
@@ -2031,14 +1920,8 @@ mod test {
                 expires_at: None,
                 is_revoked: false,
             };
-            let (client, _) = NwcClient::new(
-                rng,
-                &test_nwc_master_key(),
-                DeployEnv::Prod,
-                &test_username(),
-                data,
-                now,
-            );
+            let (client, _) =
+                new_test_client(rng, &test_nwc_master_key(), data, now);
             serde_json::from_slice::<nostr::Event>(&client.info_event).unwrap()
         };
         let tag = |event: &nostr::Event, kind| {
@@ -2083,11 +1966,9 @@ mod test {
         let mut rng = FastRng::from_u64(2025121307);
         let label = "Test Connection".to_string();
         let now = TimestampMs::from_secs_u32(2025121307);
-        let (client, _) = NwcClient::new(
+        let (client, _) = new_test_client(
             &mut rng,
             &test_nwc_master_key(),
-            DeployEnv::Prod,
-            &test_username(),
             test_data(&label),
             now,
         );
@@ -2108,14 +1989,8 @@ mod test {
         let label = "Test".to_string();
         let now = TimestampMs::from_secs_u32(2025121308);
 
-        let (client, _) = NwcClient::new(
-            &mut rng,
-            &nwc_master_key,
-            DeployEnv::Prod,
-            &test_username(),
-            test_data(&label),
-            now,
-        );
+        let (client, _) =
+            new_test_client(&mut rng, &nwc_master_key, test_data(&label), now);
 
         let keys = nwc_master_key.derive_keys(*client.keys.client_nostr_pk());
         let db_client = DbNwcClient {
@@ -2176,15 +2051,12 @@ mod test {
     fn test_build_notifications() {
         let mut rng = FastRng::from_u64(2026111902);
         let now = TimestampMs::from_secs_u32(2026111902);
-        let (client, connection_string) = NwcClient::new(
+        let (client, client_keys) = new_test_client(
             &mut rng,
             &test_nwc_master_key(),
-            DeployEnv::Prod,
-            &test_username(),
             test_data("test"),
             now,
         );
-        let client_keys = parse_client_keys(&connection_string);
         let client_sk = client_keys.secret_key();
         let wallet_pk = client.keys.wallet_keys.public_key;
 
@@ -2212,11 +2084,9 @@ mod test {
     fn test_max_response_len() {
         let mut rng = FastRng::from_u64(2026103001);
         let now = TimestampMs::from_secs_u32(2026103001);
-        let (client, _) = NwcClient::new(
+        let (client, _) = new_test_client(
             &mut rng,
             &test_nwc_master_key(),
-            DeployEnv::Prod,
-            &test_username(),
             test_data("test"),
             now,
         );
@@ -2232,16 +2102,12 @@ mod test {
     fn test_request_response_encryption_roundtrip() {
         let mut rng = FastRng::from_u64(2025121309);
         let now = TimestampMs::from_secs_u32(2025121309);
-        let (nwc_wallet, connection_string) = NwcClient::new(
+        let (nwc_wallet, client_keys) = new_test_client(
             &mut rng,
             &test_nwc_master_key(),
-            DeployEnv::Prod,
-            &test_username(),
             test_data("Test Wallet"),
             now,
         );
-
-        let client_keys = parse_client_keys(&connection_string);
         let client_sk = client_keys.secret_key();
         let wallet_pk = convert::to_nostr_pk(nwc_wallet.keys.wallet_nostr_pk());
 

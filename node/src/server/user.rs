@@ -31,8 +31,8 @@ use lexe_api::{
         },
         nwc::{
             CreateNwcClientRequest, CreateNwcClientResponse,
-            ListNwcClientResponse, ListNwcClients, UpdateNwcClientRequest,
-            UpdateNwcClientResponse,
+            ListNwcClientResponse, ListNwcClients, NostrSignedEvent,
+            UpdateNwcClientRequest, UpdateNwcClientResponse,
         },
     },
     revocable_clients::{
@@ -1016,8 +1016,6 @@ async fn build_upsert_custom_hba_request(
 }
 
 /// List the current user's NWC clients.
-///
-/// Returns client info without the connection string URI.
 pub(super) async fn list_nwc_clients(
     State(state): State<Arc<RouterState>>,
     LxQuery(req): LxQuery<ListNwcClients>,
@@ -1046,9 +1044,8 @@ pub(super) async fn list_nwc_clients(
     Ok(LxJson(ListNwcClientResponse { clients }))
 }
 
-/// Create a new NWC client.
-///
-/// Generates keys and returns the connection string.
+/// Create an NWC client, or replace an existing client with the same
+/// `client_nostr_pk` and upsert its budget.
 pub(super) async fn create_nwc_client(
     auth: VerifiedClientAuthorization,
     State(state): State<Arc<RouterState>>,
@@ -1086,11 +1083,10 @@ pub(super) async fn create_nwc_client(
 
     let now = TimestampMs::now();
     let mut rng = SysRng::new();
-    let (nwc_client, connection_string) = NwcClient::new(
+    let nwc_client = NwcClient::new(
         &mut rng,
         state.nwc_clients.master_key(),
-        state.deploy_env,
-        &username,
+        req.client_nostr_pk,
         NwcClientData {
             label: req.label,
             methods,
@@ -1099,7 +1095,8 @@ pub(super) async fn create_nwc_client(
             is_revoked: false,
         },
         now,
-    );
+    )
+    .map_err(NodeApiError::command)?;
 
     // Check the budget before persisting anything, so that an invalid budget
     // leaves no client behind.
@@ -1121,8 +1118,14 @@ pub(super) async fn create_nwc_client(
     // client(s). Hold the lock through the persist, so that concurrent
     // creates can't exceed the limit.
     let mut nwc_clients = state.nwc_clients.lock().await;
+    // Replacing an existing client modifies its grant, so require update
+    // permission.
+    if nwc_clients.get(&req.client_nostr_pk).is_some() {
+        auth.require(Permission::UpdateNwcClient)
+            .map_err(NodeApiError::from)?;
+    }
     let evicted = nwc_clients
-        .evict_invalid(now, NwcClient::MAX_CLIENTS)
+        .evict_invalid(&req.client_nostr_pk, now, NwcClient::MAX_CLIENTS)
         .await
         .map_err(NodeApiError::command)?;
 
@@ -1149,13 +1152,13 @@ pub(super) async fn create_nwc_client(
         .await
         .map_err(NodeApiError::command)?;
 
-    let info = nwc_client.to_nwc_client_info(budget);
     Ok(LxJson(CreateNwcClientResponse {
-        wallet_nostr_pk: info.wallet_nostr_pk,
-        client_nostr_pk: info.client_nostr_pk,
-        label: info.label,
-        connection_string,
-        budget: info.budget,
+        client_info: nwc_client.to_nwc_client_info(budget),
+        info_event: NostrSignedEvent {
+            event: nwc_client.info_event().to_vec(),
+        },
+        relay_url: nwc::relay_url(state.deploy_env).to_owned(),
+        lud16: Some(username.lightning_address()),
     }))
 }
 
