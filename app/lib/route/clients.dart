@@ -730,24 +730,28 @@ class _CreateClientBudgetPageState extends State<CreateClientBudgetPage> {
               ),
             ],
           ),
-          const SizedBox(height: Space.s650),
+          const SizedBox(height: Space.s600),
 
           // Amount
           ValueListenableBuilder(
             valueListenable: flow.budgetLimited,
             builder: (context, limited, child) =>
                 _LimitAmount(limited: limited, amount: child!),
-            child: PaymentAmountInput(
-              key: this.amountKey,
-              allowEmpty: false,
-              allowZero: false,
-              fiatRate: this.frozenFiatRate,
-              fiatRates: this.frozenFiatRates,
-              focusNode: this.amountFocus,
-              initialMsatValue: flow.budgetLimitMsats.value,
-              onMsatAmountChanged: (msats) =>
-                  flow.budgetLimitMsats.value = msats,
-              onEditingComplete: this.onNext,
+            child: Padding(
+              // Lower than "No limit", to balance the converted amount under it.
+              padding: const EdgeInsets.only(top: Space.s200),
+              child: PaymentAmountInput(
+                key: this.amountKey,
+                allowEmpty: false,
+                allowZero: false,
+                fiatRate: this.frozenFiatRate,
+                fiatRates: this.frozenFiatRates,
+                focusNode: this.amountFocus,
+                initialMsatValue: flow.budgetLimitMsats.value,
+                onMsatAmountChanged: (msats) =>
+                    flow.budgetLimitMsats.value = msats,
+                onEditingComplete: this.onNext,
+              ),
             ),
           ),
 
@@ -967,8 +971,8 @@ const int _maxIntervalCount = 255;
 void _dismissKeyboard() => FocusManager.instance.primaryFocus?.unfocus();
 
 /// Shows [amount], or "No limit" in its place while not [limited], rolling one
-/// up and out as the other rolls in from below. [amount] stays mounted, so it
-/// keeps what was typed.
+/// up and out as the other rolls in from below, and taking the height of the
+/// one shown. [amount] stays mounted, so it keeps what was typed.
 class _LimitAmount extends StatefulWidget {
   const _LimitAmount({required this.limited, required this.amount});
 
@@ -994,11 +998,10 @@ class _LimitAmountState extends State<_LimitAmount>
       end: const Offset(0, -0.7),
     ).chain(CurveTween(curve: Curves.easeInOutCubic)),
   );
-  late final Animation<Offset> noLimitSlide = this.roll.drive(
-    Tween(
-      begin: const Offset(0, 0.7),
-      end: Offset.zero,
-    ).chain(CurveTween(curve: Curves.easeInOutCubic)),
+
+  /// From 0 at the amount's height to 1 at the height of "No limit".
+  late final Animation<double> resize = this.roll.drive(
+    CurveTween(curve: Curves.easeInOutCubic),
   );
 
   /// The fades overlap for the middle fifth of the roll, so the two texts
@@ -1029,52 +1032,58 @@ class _LimitAmountState extends State<_LimitAmount>
   @override
   Widget build(BuildContext context) {
     final limited = this.widget.limited;
+    final amount = SlideTransition(
+      position: this.amountSlide,
+      child: FadeTransition(
+        opacity: this.amountOpacity,
+        child: IgnorePointer(
+          ignoring: !limited,
+          child: ExcludeSemantics(
+            excluding: !limited,
+            child: ExcludeFocus(excluding: !limited, child: this.widget.amount),
+          ),
+        ),
+      ),
+    );
+    final noLimit = IgnorePointer(
+      child: ExcludeSemantics(
+        excluding: limited,
+        child: FadeTransition(
+          opacity: this.noLimitOpacity,
+          child: Text(
+            "No limit",
+            style: Fonts.fontUI.copyWith(
+              fontSize: Fonts.size800,
+              fontVariations: [Fonts.weightMedium],
+              letterSpacing: -0.5,
+              color: LxColors.grey650,
+            ),
+          ),
+        ),
+      ),
+    );
+
+    // Each text's slot shrinks away as it hides, so the height blends from one
+    // text's height to the other's height. "No limit" moves up with the bottom
+    // edge.
     return ClipRect(
-      child: Stack(
-        alignment: Alignment.topCenter,
-        children: [
-          SlideTransition(
-            position: this.amountSlide,
-            child: FadeTransition(
-              opacity: this.amountOpacity,
-              child: IgnorePointer(
-                ignoring: !limited,
-                child: ExcludeSemantics(
-                  excluding: !limited,
-                  child: ExcludeFocus(
-                    excluding: !limited,
-                    child: this.widget.amount,
-                  ),
-                ),
-              ),
+      child: AnimatedBuilder(
+        animation: this.resize,
+        builder: (context, _) => Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Align(
+              alignment: Alignment.topCenter,
+              heightFactor: 1 - this.resize.value,
+              child: amount,
             ),
-          ),
-          Positioned.fill(
-            child: IgnorePointer(
-              child: ExcludeSemantics(
-                excluding: limited,
-                child: SlideTransition(
-                  position: this.noLimitSlide,
-                  child: FadeTransition(
-                    opacity: this.noLimitOpacity,
-                    child: Align(
-                      alignment: Alignment.topCenter,
-                      child: Text(
-                        "No limit",
-                        style: Fonts.fontUI.copyWith(
-                          fontSize: Fonts.size800,
-                          fontVariations: [Fonts.weightMedium],
-                          letterSpacing: -0.5,
-                          color: LxColors.grey650,
-                        ),
-                      ),
-                    ),
-                  ),
-                ),
-              ),
+            Align(
+              alignment: Alignment.bottomCenter,
+              heightFactor: this.resize.value,
+              child: noLimit,
             ),
-          ),
-        ],
+          ],
+        ),
       ),
     );
   }
