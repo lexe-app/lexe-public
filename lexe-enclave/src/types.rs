@@ -1,4 +1,4 @@
-use std::{borrow::Cow, error::Error as StdError, fmt, io, mem};
+use std::{borrow::Cow, error::Error as StdError, fmt, io};
 
 use lexe_byte_array::ByteArray;
 use lexe_hex::hex;
@@ -33,7 +33,6 @@ pub enum Error {
     SgxError(sgx_isa::ErrorCode),
     SealInputTooLarge,
     UnsealInputTooSmall,
-    InvalidKeyRequestLength,
     UnsealDecryptionError,
     DeserializationError,
 }
@@ -69,16 +68,11 @@ pub struct MachineId([u8; 16]);
 impl_serde_hexstr_or_bytes!(MachineId);
 
 /// Sealed and encrypted data
-// TODO(phlip9): use a real serialization format like CBOR or something
 // TODO(phlip9): additional authenticated data?
 #[derive(Eq, PartialEq)]
 pub struct Sealed<'a> {
-    /// A truncated [`sgx_isa::Keyrequest`].
-    ///
-    /// This field contains all the data needed to correctly recover the
-    /// underlying seal key material inside an enclave. Currently this field is
-    /// 76 bytes in SGX.
-    pub keyrequest: Cow<'a, [u8]>,
+    /// Random key ID used to derive the sealing key.
+    pub key_id: [u8; 32],
     /// Encrypted ciphertext
     pub ciphertext: Cow<'a, [u8]>,
 }
@@ -109,7 +103,6 @@ impl fmt::Display for Error {
             Self::SgxError(_) => "",
             Self::SealInputTooLarge => "sealing: input data is too large",
             Self::UnsealInputTooSmall => "unsealing: ciphertext is too small",
-            Self::InvalidKeyRequestLength => "keyrequest is not a valid length",
             Self::UnsealDecryptionError =>
                 "unseal error: ciphertext or metadata may be corrupted",
             Self::DeserializationError => "deserialize: input is malformed",
@@ -258,60 +251,28 @@ impl<'a> Sealed<'a> {
     pub const TAG_LEN: usize = 16;
 
     pub fn serialize(&self) -> Vec<u8> {
-        let out_len = mem::size_of::<u32>()
-            + self.keyrequest.len()
-            + mem::size_of::<u32>()
-            + self.ciphertext.len();
-        let mut out = Vec::with_capacity(out_len);
-
-        out.extend_from_slice(&(self.keyrequest.len() as u32).to_le_bytes());
-        out.extend_from_slice(self.keyrequest.as_ref());
-        out.extend_from_slice(&(self.ciphertext.len() as u32).to_le_bytes());
+        let mut out =
+            Vec::with_capacity(self.key_id.len() + self.ciphertext.len());
+        out.extend_from_slice(&self.key_id);
         out.extend_from_slice(self.ciphertext.as_ref());
-
         out
     }
 
     pub fn deserialize(bytes: &'a [u8]) -> Result<Self, Error> {
-        let (keyrequest, bytes) = Self::read_bytes(bytes)?;
-        let (ciphertext, bytes) = Self::read_bytes(bytes)?;
-
-        if bytes.is_empty() {
-            Ok(Self {
-                keyrequest: Cow::Borrowed(keyrequest),
-                ciphertext: Cow::Borrowed(ciphertext),
-            })
-        } else {
-            Err(Error::DeserializationError)
-        }
-    }
-
-    // Helper to split a byte slice into a 4 byte little-endian slice and the
-    // remainder. Errors if the input slice is smaller than 4 bytes.
-    fn read_bytes(bytes: &[u8]) -> Result<(&[u8], &[u8]), Error> {
-        let (len, bytes) = Self::read_u32_le(bytes)?;
-        let len = len as usize;
-        if bytes.len() >= len {
-            Ok(bytes.split_at(len))
-        } else {
-            Err(Error::DeserializationError)
-        }
-    }
-
-    // Reads a little-endian u32 from the start of a slice. Returns the u32 and
-    // the remainder, or errors if there aren't enough bytes.
-    fn read_u32_le(bytes: &[u8]) -> Result<(u32, &[u8]), Error> {
-        match bytes.split_first_chunk::<4>() {
-            Some((val, rest)) => Ok((u32::from_le_bytes(*val), rest)),
-            None => Err(Error::DeserializationError),
-        }
+        let (key_id, ciphertext) = bytes
+            .split_first_chunk::<32>()
+            .ok_or(Error::DeserializationError)?;
+        Ok(Self {
+            key_id: *key_id,
+            ciphertext: Cow::Borrowed(ciphertext),
+        })
     }
 }
 
 impl fmt::Debug for Sealed<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("Sealed")
-            .field("keyrequest", &hex::display(&self.keyrequest))
+            .field("key_id", &hex::display(&self.key_id))
             .field("ciphertext", &hex::display(&self.ciphertext))
             .finish()
     }
@@ -501,11 +462,9 @@ mod test {
 
     #[test]
     fn test_sealed_serialization() {
-        let arb_keyrequest = any::<Vec<u8>>();
-        let arb_ciphertext = any::<Vec<u8>>();
-        let arb_sealed = (arb_keyrequest, arb_ciphertext).prop_map(
-            |(keyrequest, ciphertext)| Sealed {
-                keyrequest: keyrequest.into(),
+        let arb_sealed = (any::<[u8; 32]>(), any::<Vec<u8>>()).prop_map(
+            |(key_id, ciphertext)| Sealed {
+                key_id,
                 ciphertext: ciphertext.into(),
             },
         );
@@ -515,5 +474,16 @@ mod test {
             let sealed2 = Sealed::deserialize(&bytes).unwrap();
             assert_eq!(sealed, sealed2);
         });
+    }
+
+    #[test]
+    fn test_sealed_deserialize_rejects_short_input() {
+        for len in 0..32 {
+            let bytes = vec![0u8; len];
+            assert!(matches!(
+                Sealed::deserialize(&bytes),
+                Err(Error::DeserializationError),
+            ));
+        }
     }
 }

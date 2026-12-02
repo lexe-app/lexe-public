@@ -7,6 +7,7 @@ use std::{borrow::Cow, sync::LazyLock};
 use cfg_if::cfg_if;
 #[cfg(not(target_env = "sgx"))]
 use lexe_byte_array::ByteArray;
+#[cfg(target_env = "sgx")]
 use lexe_std::array::{self, ArrayExt};
 use ring::{
     aead::{
@@ -112,44 +113,10 @@ pub fn signer() -> Measurement {
 pub fn machine_id() -> MachineId {
     cfg_if! {
         if #[cfg(target_env = "sgx")] {
-            use sgx_isa::{Keyname, Keypolicy};
-
-            // use a fixed keyid
-            let keyid = MACHINE_ID_KEY_ID;
-
-            // bind the signer (lexe) not the enclave. this way all our
-            // enclaves can get the same machine id
-            let keypolicy = Keypolicy::MRSIGNER;
-
-            // bind none, not even DEBUG
-            let attribute_mask: u64 = 0;
-            // bind none
-            let xfrm_mask: u64 = 0;
-            // bind none
-            let misc_mask: u32 = 0;
-
-            // Not a secret value. No reason to ever bump this.
-            let isvsvn = 0;
-
-            // Prevent very old platforms from getting the identifier. This
-            // is not a security mitigation, just an early signal that a
-            // platform wasn't brought up correctly.
-            let cpusvn = MinCpusvn::CURRENT;
-
-            let keyrequest = sgx_isa::Keyrequest {
-                keyname: Keyname::Seal as _,
-                keypolicy,
-                isvsvn,
-                cpusvn: cpusvn.to_array(),
-                attributemask: [attribute_mask, xfrm_mask],
-                miscmask: misc_mask,
-                keyid,
-                ..Default::default()
-            };
-
             // This should never panic unless we run on very old SGX hardware.
-            let bytes =
-                keyrequest.egetkey().expect("Failed to get machine id");
+            let bytes = helpers::machine_id_keyrequest()
+                .egetkey()
+                .expect("Failed to get machine id");
 
             MachineId::new(bytes)
         } else {
@@ -173,156 +140,91 @@ pub fn machine_id() -> MachineId {
 /// SGX platforms.
 ///
 /// SGX sealing keys are sampled uniquely and only used to encrypt data
-/// once. In effect, the `keyid` is a nonce but the key itself is only
-/// deriveable inside an enclave with an exactly matching [`MRENCLAVE`]
-/// (among other things).
+/// once. In effect, `random_key_id` is a nonce whose key is only derivable
+/// inside an enclave with an exactly matching [`MRENCLAVE`] (among other
+/// things).
 ///
 /// [`MRENCLAVE`]: https://phlip9.com/notes/confidential%20computing/intel%20SGX/SGX%20lingo/#enclave-measurement-mrenclave
 /// [CPUSVN]: https://phlip9.com/notes/confidential%20computing/intel%20SGX/SGX%20lingo/#security-version-number-svn
 pub fn seal(
-    random_keyid: [u8; 32],
+    random_key_id: [u8; 32],
     label: &[u8],
     data: Cow<'_, [u8]>,
 ) -> Result<Sealed<'static>, Error> {
-    cfg_if! {
-        if #[cfg(target_env = "sgx")] {
-            let keyrequest = LxKeyRequest::new_sealing_request(random_keyid);
-            let mut sealing_key = keyrequest.derive_sealing_key(label)?;
+    let mut sealing_key = helpers::derive_sealing_key(random_key_id, label)?;
 
-            let mut ciphertext = data.into_owned();
-            let tag = sealing_key
-                .seal_in_place_separate_tag(Aad::empty(), &mut ciphertext)
-                .map_err(|_| Error::SealInputTooLarge)?;
-            ciphertext.extend_from_slice(tag.as_ref());
+    let mut ciphertext = data.into_owned();
+    sealing_key
+        .seal_in_place_append_tag(Aad::empty(), &mut ciphertext)
+        .map_err(|_| Error::SealInputTooLarge)?;
 
-            Ok(Sealed {
-                keyrequest: keyrequest.as_bytes().to_vec().into(),
-                ciphertext: Cow::Owned(ciphertext),
-            })
-        } else {
-            let keyrequest = MockKeyRequest::new_sealing_request(random_keyid);
-            let key = keyrequest.derive_key(label);
-            let mut ciphertext = data.into_owned();
-            let nonce = Nonce::assume_unique_for_key([0u8; 12]);
-            key
-                .seal_in_place_append_tag(nonce, Aad::empty(), &mut ciphertext)
-                .map_err(|_| Error::SealInputTooLarge)?;
-            Ok(Sealed {
-                keyrequest: keyrequest.as_bytes().to_vec().into(),
-                ciphertext: Cow::Owned(ciphertext),
-            })
-        }
-    }
+    Ok(Sealed {
+        key_id: random_key_id,
+        ciphertext: Cow::Owned(ciphertext),
+    })
 }
 
 /// Unseal and decrypt data previously sealed with [`seal`].
 pub fn unseal(sealed: Sealed<'_>, label: &[u8]) -> Result<Vec<u8>, Error> {
-    cfg_if! {
-        if #[cfg(target_env = "sgx")] {
-            // the ciphertext is too small
-            if sealed.ciphertext.len() < Sealed::TAG_LEN {
-                return Err(Error::UnsealInputTooSmall);
-            }
-
-            let keyrequest =
-                LxKeyRequest::try_from_bytes(&sealed.keyrequest)?;
-            let mut unsealing_key = keyrequest.derive_unsealing_key(label)?;
-
-            let mut ciphertext = sealed.ciphertext.into_owned();
-            let plaintext_ref = unsealing_key
-                .open_in_place(Aad::empty(), &mut ciphertext)
-                .map_err(|_| Error::UnsealDecryptionError)?;
-            let plaintext_len = plaintext_ref.len();
-
-            // unsealing happens in-place. set the length of the now
-            // decrypted ciphertext blob and return that.
-            ciphertext.truncate(plaintext_len);
-            Ok(ciphertext)
-        } else {
-            let keyrequest =
-                MockKeyRequest::try_from_bytes(&sealed.keyrequest)?;
-            let key = keyrequest.derive_key(label);
-            let nonce = Nonce::assume_unique_for_key([0u8; 12]);
-
-            let mut ciphertext = sealed.ciphertext.into_owned();
-            let plaintext_ref = key
-                .open_in_place(nonce, Aad::empty(), &mut ciphertext)
-                .map_err(|_| Error::UnsealDecryptionError)?;
-            let plaintext_len = plaintext_ref.len();
-
-            // unsealing happens in-place. set the length of the now
-            // decrypted ciphertext blob and return that.
-            ciphertext.truncate(plaintext_len);
-            Ok(ciphertext)
-        }
+    if sealed.ciphertext.len() < Sealed::TAG_LEN {
+        return Err(Error::UnsealInputTooSmall);
     }
+
+    let mut unsealing_key =
+        helpers::derive_unsealing_key(sealed.key_id, label)?;
+
+    let mut ciphertext = sealed.ciphertext.into_owned();
+    let plaintext_len = unsealing_key
+        .open_in_place(Aad::empty(), &mut ciphertext)
+        .map_err(|_| Error::UnsealDecryptionError)?
+        .len();
+
+    // Unsealing happens in-place; truncate to the decrypted plaintext.
+    ciphertext.truncate(plaintext_len);
+    Ok(ciphertext)
 }
 
-// --- Types --- //
-
-/// A convenience wrapper around an SGX [`sgx_isa::Keyrequest`].
-#[cfg_attr(not(target_env = "sgx"), allow(dead_code))]
-struct LxKeyRequest(sgx_isa::Keyrequest);
-
-/// Key request for a mock sealing implementation. It just samples a fresh key
-/// for every sealing operation and stores the key adjacent to the ciphertext.
-///
-/// NOTE: this does not provide any security whatsoever.
-#[cfg(not(target_env = "sgx"))] // cfg under not-SGX for safety.
-struct MockKeyRequest {
-    keyid: [u8; 32],
-}
-
-/// A nonce wrapper that panics if a `Nonce` is seal/unseal'ed more than once.
-struct OnlyOnce(Option<Nonce>);
-
-// --- impl MachineId --- //
-
-/// We use a fixed keyid
+/// Fixed key ID used for machine ID derivation.
 const MACHINE_ID_KEY_ID: [u8; 32] = *b"~~~~ LEXE MACHINE ID KEY ID ~~~~";
 
-// --- impl LxKeyRequest and MockKeyRequest --- //
+mod helpers {
+    use super::*;
 
-lexe_std::const_assert_usize_eq!(
-    LxKeyRequest::TRUNCATED_SIZE,
-    LxKeyRequest::KEYREQUEST_RESERVED_BYTES_START
-);
+    #[cfg_attr(not(target_env = "sgx"), allow(dead_code))]
+    pub(super) fn machine_id_keyrequest() -> sgx_isa::Keyrequest {
+        // Bind the signer (Lexe) rather than the enclave so all our enclaves
+        // derive the same machine id.
+        let keypolicy = Keypolicy::MRSIGNER;
 
-#[cfg_attr(not(target_env = "sgx"), allow(dead_code))]
-impl LxKeyRequest {
-    const UNPADDED_SIZE: usize = sgx_isa::Keyrequest::UNPADDED_SIZE; // 512
+        // SGX still binds INIT and DEBUG when the attribute mask is zero.
+        let attribute_mask: u64 = 0;
+        let xfrm_mask: u64 = 0;
+        let misc_mask: u32 = 0;
 
-    /// The [`sgx_isa::Keyrequest`] struct size without the trailing reserved
-    /// field.
-    const TRUNCATED_SIZE: usize = 76; // == 512 - 436
+        // Not a secret value. No reason to ever bump this.
+        let isvsvn = 0;
 
-    // [`LxKeyRequest::TRUNCATED_SIZE`] is calculated manually and will need to
-    // be updated if [`sgx_isa::Keyrequest`] starts to include more fields.
-    //
-    // This block is a static assertion that [`sgx_isa::Keyrequest::_reserved2`]
-    // starts exactly [`LxKeyRequest::TRUNCATED_SIZE`] bytes into the struct.
-    // This static assertion should then cause a compile error if more fields
-    // are added (hopefully!).
-    #[allow(dead_code)] // This is just an assertion
-    const KEYREQUEST_RESERVED_BYTES_START: usize = {
-        // Get a base pointer to the struct.
-        let value = std::mem::MaybeUninit::<sgx_isa::Keyrequest>::uninit();
-        let base_ptr: *const sgx_isa::Keyrequest = value.as_ptr();
-        // `addr_of!` lets us create a pointer to the field without any
-        // intermediate dereference like `&(*base_ptr)._reserved2 as *const _`
-        // would. This lets us avoid any UB creating references to uninit data.
-        let field_ptr = unsafe { std::ptr::addr_of!((*base_ptr)._reserved2) };
+        // Prevent very old platforms from getting the identifier. This is not a
+        // security mitigation, just an early signal that a platform wasn't
+        // brought up correctly.
+        let cpusvn = MinCpusvn::CURRENT;
 
-        // Compute the field offset.
-        unsafe {
-            (field_ptr as *const u8).offset_from(base_ptr as *const u8) as usize
+        sgx_isa::Keyrequest {
+            keyname: Keyname::Seal as _,
+            keypolicy,
+            isvsvn,
+            cpusvn: cpusvn.to_array(),
+            attributemask: [attribute_mask, xfrm_mask],
+            miscmask: misc_mask,
+            keyid: MACHINE_ID_KEY_ID,
+            ..Default::default()
         }
-    };
+    }
 
-    /// Generate a request for a unique, encrypt-at-most-once sealing key. The
-    /// sealing key will only be recoverable on enclaves with the same
-    /// `MRENCLAVE` measurement.
-    fn new_sealing_request(random_keyid: [u8; 32]) -> Self {
+    /// Build the SGX [`sgx_isa::Keyrequest`] for a unique, encrypt-at-most-once
+    /// sealing key bound to this enclave's `MRENCLAVE` and sealing policy.
+    #[cfg_attr(not(target_env = "sgx"), allow(dead_code))]
+    pub(super) fn sealing_keyrequest(key_id: [u8; 32]) -> sgx_isa::Keyrequest {
         let attribute_mask: u64 = attributes::LEXE_MASK.bits();
         let xfrm_mask: u64 = xfrm::LEXE_MASK;
         let misc_mask: u32 = miscselect::LEXE_MASK.bits();
@@ -340,138 +242,105 @@ impl LxKeyRequest {
         // a new release (i.e., different MRENCLAVE) with the updated CPUSVN.
         let cpusvn = MinCpusvn::CURRENT;
 
-        Self(sgx_isa::Keyrequest {
+        sgx_isa::Keyrequest {
             keyname: Keyname::Seal as _,
             keypolicy: Keypolicy::MRENCLAVE,
             isvsvn,
             cpusvn: cpusvn.to_array(),
             attributemask: [attribute_mask, xfrm_mask],
             miscmask: misc_mask,
-            keyid: random_keyid,
+            keyid: key_id,
             ..Default::default()
-        })
-    }
-
-    /// Truncate a full 512 SGX [`LxKeyRequest`] to 76 bytes, leaving off the
-    /// empty reserved bytes. This makes our `Sealed` data significantly
-    /// more compact.
-    fn as_bytes(&self) -> &[u8] {
-        let bytes: &[u8] = self.0.as_ref();
-        &bytes[0..Self::TRUNCATED_SIZE]
-    }
-
-    /// Deserialize a [`LxKeyRequest`] from bytes. Inputs must be between 76 B
-    /// and 512 B.
-    fn try_from_bytes(bytes: &[u8]) -> Result<Self, Error> {
-        let valid_size = Self::TRUNCATED_SIZE..=Self::UNPADDED_SIZE;
-        if !valid_size.contains(&bytes.len()) {
-            return Err(Error::InvalidKeyRequestLength);
         }
-
-        let mut buf = [0u8; Self::UNPADDED_SIZE];
-        buf[..bytes.len()].copy_from_slice(bytes);
-        Ok(Self(
-            sgx_isa::Keyrequest::try_copy_from(&buf)
-                .expect("Should never fail"),
-        ))
-    }
-
-    /// We sample a unique sealing key per seal request. just grab the random
-    /// part of the label as a nonce.
-    fn single_use_nonce(&self) -> OnlyOnce {
-        let (_, nonce) = self.0.keyid.rsplit_array_ref_stable::<12>();
-        OnlyOnce::new(Nonce::assume_unique_for_key(*nonce))
     }
 
     // TODO(phlip9): will need wrapper types around SealingKey and OpeningKey to
     // successfully implement Zeroize...
 
-    fn derive_sealing_key(
-        &self,
+    pub(super) fn derive_sealing_key(
+        key_id: [u8; 32],
         label: &[u8],
     ) -> Result<SealingKey<OnlyOnce>, Error> {
-        let key_material = self.derive_key_material()?;
         Ok(SealingKey::new(
-            Self::derive_aesgcm_key(&key_material, label),
-            self.single_use_nonce(),
+            derive_unbound_key(key_id, label)?,
+            single_use_nonce(key_id),
         ))
     }
 
-    fn derive_unsealing_key(
-        &self,
+    pub(super) fn derive_unsealing_key(
+        key_id: [u8; 32],
         label: &[u8],
     ) -> Result<OpeningKey<OnlyOnce>, Error> {
-        let key_material = self.derive_key_material()?;
         Ok(OpeningKey::new(
-            Self::derive_aesgcm_key(&key_material, label),
-            self.single_use_nonce(),
+            derive_unbound_key(key_id, label)?,
+            single_use_nonce(key_id),
         ))
     }
 
-    fn derive_key_material(&self) -> Result<[u8; 16], Error> {
+    fn derive_unbound_key(
+        key_id: [u8; 32],
+        label: &[u8],
+    ) -> Result<UnboundKey, Error> {
         cfg_if! {
             if #[cfg(target_env = "sgx")] {
-                Ok(self.0.egetkey()?)
+                /// We salt the HKDF for domain separation purposes.
+                const HKDF_SALT: [u8; 32] =
+                    array::pad(*b"LEXE-REALM::SgxSealing");
+                let key_material = sealing_keyrequest(key_id).egetkey()?;
+                Ok(UnboundKey::from(
+                    hkdf::Salt::new(HKDF_SHA256, &HKDF_SALT)
+                        .extract(key_material.as_slice())
+                        .expand(&[label], &AES_256_GCM)
+                        .expect(
+                            "Failed to derive sealing key from key material",
+                        ),
+                ))
             } else {
-                unimplemented!()
+                // Mock sealing: derives a key directly from the public `key_id`
+                // and provides no security whatsoever.
+                Ok(UnboundKey::from(
+                    hkdf::Salt::new(HKDF_SHA256, &[0x42; 32])
+                        .extract(key_id.as_slice())
+                        .expand(&[label], &AES_256_GCM)
+                        .expect(
+                            "Failed to derive sealing key from key material",
+                        ),
+                ))
             }
         }
     }
 
-    fn derive_aesgcm_key(key_material: &[u8; 16], label: &[u8]) -> UnboundKey {
-        /// We salt the HKDF for domain separation purposes.
-        const HKDF_SALT: [u8; 32] = array::pad(*b"LEXE-REALM::SgxSealing");
-        UnboundKey::from(
-            hkdf::Salt::new(HKDF_SHA256, &HKDF_SALT)
-                .extract(key_material.as_slice())
-                .expand(&[label], &AES_256_GCM)
-                .expect("Failed to derive sealing key from key material"),
-        )
-    }
-}
-
-#[cfg(not(target_env = "sgx"))] // cfg under not-SGX for safety.
-impl MockKeyRequest {
-    fn new_sealing_request(random_keyid: [u8; 32]) -> Self {
-        Self {
-            keyid: random_keyid,
+    /// We sample a unique sealing key per seal request; in SGX, grab the
+    /// trailing random bytes of `key_id` as the nonce.
+    fn single_use_nonce(key_id: [u8; 32]) -> OnlyOnce {
+        cfg_if! {
+            if #[cfg(target_env = "sgx")] {
+                let (_, nonce) = key_id.rsplit_array_ref_stable::<12>();
+                OnlyOnce::new(Nonce::assume_unique_for_key(*nonce))
+            } else {
+                let _ = key_id;
+                OnlyOnce::new(Nonce::assume_unique_for_key([0u8; 12]))
+            }
         }
     }
 
-    fn as_bytes(&self) -> &[u8] {
-        self.keyid.as_slice()
+    /// A nonce wrapper that panics if a `Nonce` is seal/unseal'ed more than
+    /// once.
+    pub(super) struct OnlyOnce(Option<Nonce>);
+
+    impl OnlyOnce {
+        fn new(nonce: Nonce) -> Self {
+            Self(Some(nonce))
+        }
     }
 
-    fn try_from_bytes(bytes: &[u8]) -> Result<Self, Error> {
-        let keyid = <[u8; 32]>::try_from(bytes)
-            .map_err(|_| Error::InvalidKeyRequestLength)?;
-        Ok(Self { keyid })
-    }
-
-    fn derive_key(&self, label: &[u8]) -> ring::aead::LessSafeKey {
-        ring::aead::LessSafeKey::new(UnboundKey::from(
-            hkdf::Salt::new(HKDF_SHA256, &[0x42; 32])
-                .extract(self.keyid.as_slice())
-                .expand(&[label], &AES_256_GCM)
-                .expect("Failed to derive sealing key from key material"),
-        ))
-    }
-}
-
-// --- impl OnlyOnce --- //
-
-impl OnlyOnce {
-    fn new(nonce: Nonce) -> Self {
-        Self(Some(nonce))
-    }
-}
-
-impl NonceSequence for OnlyOnce {
-    fn advance(&mut self) -> Result<Nonce, ring::error::Unspecified> {
-        Ok(self
-            .0
-            .take()
-            .expect("sealed / unseal more than once with the same key"))
+    impl NonceSequence for OnlyOnce {
+        fn advance(&mut self) -> Result<Nonce, ring::error::Unspecified> {
+            Ok(self
+                .0
+                .take()
+                .expect("sealed / unseal more than once with the same key"))
+        }
     }
 }
 
@@ -481,9 +350,6 @@ mod test {
     use ring::aead::AES_256_GCM;
 
     use super::*;
-
-    // TODO(phlip9): test KeyRequest mutations
-    // TODO(phlip9): test truncate/extend mutations
 
     #[test]
     fn test_measurement_consistent() {
@@ -501,14 +367,14 @@ mod test {
 
     #[test]
     fn test_sealing_roundtrip_basic() {
-        let random_keyid = [0x69; 32];
+        let random_key_id = [0x69; 32];
         let sealed =
-            enclave::seal(random_keyid, b"", b"".as_slice().into()).unwrap();
+            enclave::seal(random_key_id, b"", b"".as_slice().into()).unwrap();
         let unsealed = enclave::unseal(sealed, b"").unwrap();
         assert_eq!(&unsealed, b"");
 
         let sealed = enclave::seal(
-            random_keyid,
+            random_key_id,
             b"cool label",
             b"cool data".as_slice().into(),
         )
@@ -518,16 +384,54 @@ mod test {
     }
 
     #[test]
+    fn test_sealing_keyrequest_policy() {
+        let key_id = [0x69; 32];
+        let req = helpers::sealing_keyrequest(key_id);
+        assert_eq!(req.keyname, Keyname::Seal as u16);
+        assert_eq!(req.keypolicy, Keypolicy::MRENCLAVE);
+        assert_eq!(req.isvsvn, 0);
+        assert_eq!(req.cpusvn, MinCpusvn::CURRENT.to_array());
+        assert_eq!(
+            req.attributemask,
+            [attributes::LEXE_MASK.bits(), xfrm::LEXE_MASK],
+        );
+        assert_eq!(req.miscmask, miscselect::LEXE_MASK.bits());
+        assert_eq!(req.keyid, key_id);
+
+        // Even with MACHINE_ID_KEY_ID, sealing stays in the MRENCLAVE domain
+        // and cannot produce the signer-bound machine ID request.
+        let machine_req = helpers::machine_id_keyrequest();
+        let seal_machine_req = helpers::sealing_keyrequest(MACHINE_ID_KEY_ID);
+        assert_eq!(machine_req.keypolicy, Keypolicy::MRSIGNER);
+        assert_eq!(seal_machine_req.keypolicy, Keypolicy::MRENCLAVE);
+        assert_ne!(seal_machine_req, machine_req);
+    }
+
+    #[test]
+    fn test_unseal_rejects_short_ciphertext() {
+        for len in 0..Sealed::TAG_LEN {
+            let sealed = Sealed {
+                key_id: [0x69; 32],
+                ciphertext: vec![0u8; len].into(),
+            };
+            assert!(matches!(
+                enclave::unseal(sealed, b"label"),
+                Err(Error::UnsealInputTooSmall),
+            ));
+        }
+    }
+
+    #[test]
     fn test_sealing_roundtrip_proptest() {
         let arb_label = any::<Vec<u8>>();
         let arb_data = any::<Vec<u8>>();
 
         proptest!(|(
-            random_keyid in any::<[u8; 32]>(),
+            random_key_id in any::<[u8; 32]>(),
             label in arb_label,
             data in arb_data,
         )| {
-            let sealed = enclave::seal(random_keyid, &label, data.clone().into()).unwrap();
+            let sealed = enclave::seal(random_key_id, &label, data.clone().into()).unwrap();
             let unsealed = enclave::unseal(sealed, &label).unwrap();
             assert_eq!(&data, &unsealed);
         });
@@ -543,14 +447,14 @@ mod test {
             });
 
         proptest!(|(
-            random_keyid in any::<[u8; 32]>(),
+            random_key_id in any::<[u8; 32]>(),
             label in arb_label,
             data in arb_data,
             mutation in arb_mutation,
         )| {
-            let sealed = enclave::seal(random_keyid, &label, data.into()).unwrap();
+            let sealed = enclave::seal(random_key_id, &label, data.into()).unwrap();
 
-            let keyrequest = sealed.keyrequest;
+            let key_id = sealed.key_id;
             let ciphertext_original = sealed.ciphertext.into_owned();
             let mut ciphertext = ciphertext_original.clone();
 
@@ -561,13 +465,31 @@ mod test {
             prop_assume!(ciphertext != ciphertext_original);
 
             let sealed = Sealed {
-                keyrequest,
+                key_id,
                 ciphertext: ciphertext.into(),
             };
 
-            // TODO(phlip9): check error
-            enclave::unseal(sealed, &label).unwrap_err();
+            assert!(matches!(
+                enclave::unseal(sealed, &label),
+                Err(Error::UnsealDecryptionError),
+            ));
         });
+    }
+
+    #[test]
+    fn test_sealing_detects_key_id_change() {
+        let mut sealed = enclave::seal(
+            [0x69; 32],
+            b"cool label",
+            b"cool data".as_slice().into(),
+        )
+        .unwrap();
+        sealed.key_id[0] ^= 1;
+
+        assert!(matches!(
+            enclave::unseal(sealed, b"cool label"),
+            Err(Error::UnsealDecryptionError),
+        ));
     }
 
     #[test]
