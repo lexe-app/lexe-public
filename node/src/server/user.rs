@@ -1086,6 +1086,7 @@ pub(super) async fn create_nwc_client(
     let nwc_client = NwcClient::new(
         &mut rng,
         state.nwc_clients.master_key(),
+        state.deploy_env,
         req.client_nostr_pk,
         NwcClientData {
             label: req.label,
@@ -1202,7 +1203,7 @@ pub(super) async fn update_nwc_client(
     let mut rng = SysRng::new();
     let now = TimestampMs::now();
     nwc_client
-        .update(&mut rng, &req, now)
+        .update(&mut rng, state.deploy_env, &req, now)
         .map_err(NodeApiError::command)?;
     auth.require_nwc_update_covered(
         &req,

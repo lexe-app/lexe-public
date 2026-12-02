@@ -487,7 +487,7 @@ pub mod nip47 {
         Metadata,
         /// NWC-07: deep links. Unsupported.
         DeepLinks,
-        /// NWC-08: client-initiated connection creation. Unsupported.
+        /// NWC-08: client-initiated connection creation.
         ClientInitiatedConnections,
         /// NWC-09: payment lookup, i.e. `lookup_payment`. Unsupported.
         PaymentLookup,

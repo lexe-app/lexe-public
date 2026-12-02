@@ -217,6 +217,7 @@ impl NwcClients {
     pub(crate) async fn load(
         persister: Arc<NodePersister>,
         master_key: NwcMasterKey,
+        deploy_env: DeployEnv,
     ) -> anyhow::Result<Self> {
         let db_clients = persister.read_db_nwc_clients().await?;
 
@@ -234,13 +235,13 @@ impl NwcClients {
             })
             .collect::<HashMap<_, _>>();
 
-        // The stored info events may predate a change to the supported
-        // methods, so re-sign any stale ones.
+        // The stored info events may predate a change to their format, so
+        // re-sign any stale ones.
         let mut rng = SysRng::new();
         let now = TimestampMs::now();
         let mut refreshed = Vec::new();
         for client in clients.values_mut() {
-            if client.refresh_info_event(&mut rng, now) {
+            if client.refresh_info_event(&mut rng, deploy_env, now) {
                 refreshed.push(client.encrypt(&mut rng, vfs_master_key));
             }
         }
@@ -500,6 +501,7 @@ impl NwcClient {
     pub(crate) fn new(
         rng: &mut impl Crng,
         nwc_master_key: &NwcMasterKey,
+        deploy_env: DeployEnv,
         client_nostr_pk: NostrPk,
         data: NwcClientData,
         now: TimestampMs,
@@ -508,7 +510,7 @@ impl NwcClient {
             .context("Invalid client Nostr pk")?;
         let keys = nwc_master_key.derive_keys(client_nostr_pk);
         let info_event =
-            Self::build_info_event_json(rng, &keys.wallet_keys, &data, now);
+            Self::build_info_event_json(rng, &keys, deploy_env, &data, now);
         Ok(Self {
             keys,
             data,
@@ -647,17 +649,15 @@ impl NwcClient {
     pub(crate) fn refresh_info_event(
         &mut self,
         rng: &mut impl Crng,
+        deploy_env: DeployEnv,
         now: TimestampMs,
     ) -> bool {
-        if !self.info_event_is_stale() {
+        if !self.info_event_is_stale(deploy_env) {
             return false;
         }
 
         self.info_event = Self::build_info_event_json(
-            rng,
-            &self.keys.wallet_keys,
-            &self.data,
-            now,
+            rng, &self.keys, deploy_env, &self.data, now,
         );
 
         true
@@ -666,14 +666,15 @@ impl NwcClient {
     /// Whether the stored info event is undecodable, isn't validly signed by
     /// this client's wallet key, or differs in content or tags from what
     /// [`Self::info_event_builder`] produces now.
-    fn info_event_is_stale(&self) -> bool {
+    fn info_event_is_stale(&self, deploy_env: DeployEnv) -> bool {
         let Ok(stored) =
             serde_json::from_slice::<nostr::Event>(&self.info_event)
         else {
             return true;
         };
-        let expected = Self::info_event_builder(&self.data)
-            .build(self.keys.wallet_keys.public_key);
+        let expected =
+            Self::info_event_builder(&self.keys, deploy_env, &self.data)
+                .build(self.keys.wallet_keys.public_key);
         stored.pubkey != expected.pubkey
             || stored.content != expected.content
             || stored.tags != expected.tags
@@ -683,13 +684,14 @@ impl NwcClient {
     /// Build and sign the `13194` NWC info event.
     fn build_info_event_json(
         rng: &mut impl Crng,
-        wallet_nostr_keypair: &nostr::Keys,
+        keys: &NwcKeys,
+        deploy_env: DeployEnv,
         data: &NwcClientData,
         now: TimestampMs,
     ) -> Vec<u8> {
         let now = FixedTimestampMsSupplier(now);
-        let event = Self::info_event_builder(data)
-            .sign_with_ctx(&SECP256K1, rng, &now, wallet_nostr_keypair)
+        let event = Self::info_event_builder(keys, deploy_env, data)
+            .sign_with_ctx(&SECP256K1, rng, &now, &keys.wallet_keys)
             .expect("Signing an info event should never fail");
         serde_json::to_vec(&event).expect("Failed to serialize info event")
     }
@@ -698,8 +700,13 @@ impl NwcClient {
     /// methods, its `extensions` tag the NWC extension specs they can use,
     /// its `notifications` tag any granted notification types, and its
     /// `encryption` tag the schemes we accept; clients assume NIP-04 only if
-    /// that tag is absent.
-    fn info_event_builder(data: &NwcClientData) -> nostr::EventBuilder {
+    /// that tag is absent. Its `p` tag names the client and its `relay` tag
+    /// our relay, which NWC-08 clients wait on and connect to.
+    fn info_event_builder(
+        keys: &NwcKeys,
+        deploy_env: DeployEnv,
+        data: &NwcClientData,
+    ) -> nostr::EventBuilder {
         let NwcClientData {
             methods,
             notification_types,
@@ -723,8 +730,13 @@ impl NwcClient {
             nostr::TagKind::custom("extensions"),
             [extensions],
         );
+        let client = convert::to_nostr_pk(keys.client_nostr_pk());
+        let relay =
+            nostr::Tag::custom(nostr::TagKind::Relay, [relay_url(deploy_env)]);
         let builder =
             nostr::EventBuilder::new(nostr::Kind::WalletConnectInfo, content)
+                .tag(nostr::Tag::public_key(client))
+                .tag(relay)
                 .tag(encryption)
                 .tag(extensions);
         if notification_types.is_empty() {
@@ -747,6 +759,7 @@ impl NwcClient {
     pub(crate) fn update(
         &mut self,
         rng: &mut impl Crng,
+        deploy_env: DeployEnv,
         req: &UpdateNwcClientRequest,
         now: TimestampMs,
     ) -> anyhow::Result<()> {
@@ -777,7 +790,7 @@ impl NwcClient {
             self.data.methods = methods;
         }
         self.data.notification_types = notification_types;
-        self.refresh_info_event(rng, now);
+        self.refresh_info_event(rng, deploy_env, now);
         if let Some(expires_at) = req.expires_at {
             self.data.expires_at = expires_at;
         }
@@ -991,9 +1004,8 @@ impl NwcClient {
     }
 }
 
-/// The NWC extension specs a client granted `methods` and
-/// `notification_types` can use: those defining any of them, and
-/// [`NwcExtension::Metadata`], since we always keep payment metadata.
+/// Return the NWC extensions available to a client with these `methods` and
+/// `notification_types`.
 pub(crate) fn extensions(
     methods: &BTreeSet<NwcMethod>,
     notification_types: &BTreeSet<NwcNotificationType>,
@@ -1006,6 +1018,7 @@ pub(crate) fn extensions(
         .chain(notification_extensions)
         .collect::<BTreeSet<_>>();
     extensions.insert(NwcExtension::Metadata);
+    extensions.insert(NwcExtension::ClientInitiatedConnections);
     extensions
 }
 
@@ -1344,9 +1357,15 @@ mod test {
         let client_keys = nostr::Keys::generate_with_rng(rng);
         let client_nostr_pk =
             NostrPk::from_array(client_keys.public_key().to_bytes());
-        let client =
-            NwcClient::new(rng, nwc_master_key, client_nostr_pk, data, now)
-                .unwrap();
+        let client = NwcClient::new(
+            rng,
+            nwc_master_key,
+            DeployEnv::Dev,
+            client_nostr_pk,
+            data,
+            now,
+        )
+        .unwrap();
         (client, client_keys)
     }
 
@@ -1584,8 +1603,14 @@ mod test {
         // A client pk must be a valid x-only public key
         let not_a_point = NostrPk::from_array([0xff; 32]);
         let data = test_data(&label);
-        let result =
-            NwcClient::new(&mut rng, &nwc_master_key, not_a_point, data, now);
+        let result = NwcClient::new(
+            &mut rng,
+            &nwc_master_key,
+            DeployEnv::Dev,
+            not_a_point,
+            data,
+            now,
+        );
         assert!(result.is_err());
     }
 
@@ -1697,30 +1722,34 @@ mod test {
         // Labels are at most `MAX_LABEL_LEN` bytes
         let max_label = "x".repeat(NwcClient::MAX_LABEL_LEN);
         let req = update(Some(max_label.clone()), None, None);
-        client.update(&mut rng, &req, now).unwrap();
+        client.update(&mut rng, DeployEnv::Dev, &req, now).unwrap();
         assert_eq!(client.data.label, max_label);
         let long_label = "x".repeat(NwcClient::MAX_LABEL_LEN + 1);
         let req = update(Some(long_label), None, None);
-        client.update(&mut rng, &req, now).unwrap_err();
+        client
+            .update(&mut rng, DeployEnv::Dev, &req, now)
+            .unwrap_err();
         assert_eq!(client.data.label, max_label);
 
         // An invalid update changes nothing
         let unsupported = BTreeSet::from([NwcMethod::PayKeysend]);
         let req = update(Some("Invalid".to_owned()), Some(unsupported), None);
-        client.update(&mut rng, &req, now).unwrap_err();
+        client
+            .update(&mut rng, DeployEnv::Dev, &req, now)
+            .unwrap_err();
         assert_eq!(client.data.label, max_label);
 
         // New methods are granted and advertised
         let methods = BTreeSet::from([NwcMethod::GetBalance]);
         let req = update(None, Some(methods), None);
-        client.update(&mut rng, &req, now).unwrap();
+        client.update(&mut rng, DeployEnv::Dev, &req, now).unwrap();
         let granted = BTreeSet::from([
             NwcMethod::GetInfo,
             NwcMethod::GetBalance,
             NwcMethod::GetBudget,
         ]);
         assert_eq!(client.data.methods, granted);
-        assert!(!client.info_event_is_stale());
+        assert!(!client.info_event_is_stale(DeployEnv::Dev));
 
         // Notification types are granted and advertised, unless unsupported
         // or the client can't read payments
@@ -1731,28 +1760,34 @@ mod test {
             };
         let received = BTreeSet::from([NwcNotificationType::PaymentReceived]);
         let req = set_notifications(received.clone(), None);
-        client.update(&mut rng, &req, now).unwrap_err();
+        client
+            .update(&mut rng, DeployEnv::Dev, &req, now)
+            .unwrap_err();
         let lookup = BTreeSet::from([NwcMethod::LookupInvoice]);
         let unknown = NwcNotificationType::Unknown(Box::from("hold_invoice"));
         let req =
             set_notifications(BTreeSet::from([unknown]), Some(lookup.clone()));
-        client.update(&mut rng, &req, now).unwrap_err();
+        client
+            .update(&mut rng, DeployEnv::Dev, &req, now)
+            .unwrap_err();
         assert!(client.notification_types().is_empty());
         let req = set_notifications(received.clone(), Some(lookup));
-        client.update(&mut rng, &req, now).unwrap();
+        client.update(&mut rng, DeployEnv::Dev, &req, now).unwrap();
         assert_eq!(client.notification_types(), &received);
-        assert!(!client.info_event_is_stale());
+        assert!(!client.info_event_is_stale(DeployEnv::Dev));
         // Nor can it later lose its payment reads while keeping notifications
         let methods = BTreeSet::from([NwcMethod::GetBalance]);
         let req = update(None, Some(methods), None);
-        client.update(&mut rng, &req, now).unwrap_err();
+        client
+            .update(&mut rng, DeployEnv::Dev, &req, now)
+            .unwrap_err();
 
         // The expiration can be set and cleared
         let req = update(None, None, Some(Some(now)));
-        client.update(&mut rng, &req, now).unwrap();
+        client.update(&mut rng, DeployEnv::Dev, &req, now).unwrap();
         assert_eq!(client.expires_at(), Some(now));
         let req = update(None, None, Some(None));
-        client.update(&mut rng, &req, now).unwrap();
+        client.update(&mut rng, DeployEnv::Dev, &req, now).unwrap();
         assert_eq!(client.expires_at(), None);
 
         // Revocation is permanent
@@ -1760,10 +1795,16 @@ mod test {
             is_revoked: Some(is_revoked),
             ..update(None, None, None)
         };
-        client.update(&mut rng, &revoke(true), now).unwrap();
+        client
+            .update(&mut rng, DeployEnv::Dev, &revoke(true), now)
+            .unwrap();
         assert!(client.is_revoked());
-        client.update(&mut rng, &revoke(false), now).unwrap_err();
-        client.update(&mut rng, &revoke(true), now).unwrap();
+        client
+            .update(&mut rng, DeployEnv::Dev, &revoke(false), now)
+            .unwrap_err();
+        client
+            .update(&mut rng, DeployEnv::Dev, &revoke(true), now)
+            .unwrap();
         assert!(client.is_revoked());
     }
 
@@ -1859,7 +1900,7 @@ mod test {
         );
 
         // A fresh client has an info event, no refresh required.
-        assert!(!client.refresh_info_event(&mut rng, now));
+        assert!(!client.refresh_info_event(&mut rng, DeployEnv::Dev, now));
 
         let event: nostr::Event =
             serde_json::from_slice(&client.info_event).unwrap();
@@ -1871,9 +1912,17 @@ mod test {
             .find(nostr::TagKind::custom("encryption"))
             .expect("Missing encryption tag");
         assert_eq!(encryption.content(), Some("nip44_v2 nip04"));
+        let client_pk = convert::to_nostr_pk(client.client_nostr_pk());
+        let p_tags = event.tags.public_keys().collect::<Vec<_>>();
+        assert_eq!(p_tags, [&client_pk]);
+        let relay = event
+            .tags
+            .find(nostr::TagKind::Relay)
+            .expect("Missing relay tag");
+        assert_eq!(relay.content(), Some(DEV_RELAY));
 
         // Refreshing again is a no-op...
-        assert!(!client.refresh_info_event(&mut rng, now));
+        assert!(!client.refresh_info_event(&mut rng, DeployEnv::Dev, now));
 
         // ...until the stored event advertises something else.
         let keys = client.keys.wallet_keys.clone();
@@ -1884,26 +1933,34 @@ mod test {
         .sign_with_ctx(&SECP256K1, &mut rng, &Instant::now(), &keys)
         .unwrap();
         client.info_event = serde_json::to_vec(&stale).unwrap();
-        assert!(client.refresh_info_event(&mut rng, now));
+        assert!(client.refresh_info_event(&mut rng, DeployEnv::Dev, now));
+
+        // Or names another relay.
+        assert!(client.refresh_info_event(&mut rng, DeployEnv::Prod, now));
+        assert!(client.refresh_info_event(&mut rng, DeployEnv::Dev, now));
 
         // Undecodable stored events are also stale.
         client.info_event = b"garbage".to_vec();
-        assert!(client.refresh_info_event(&mut rng, now));
+        assert!(client.refresh_info_event(&mut rng, DeployEnv::Dev, now));
 
         // As are current events signed by another key or with a bad signature.
         let fresh =
             serde_json::from_slice::<nostr::Event>(&client.info_event).unwrap();
         let stranger = nostr::Keys::generate_with_rng(&mut rng);
-        let foreign = NwcClient::info_event_builder(&client.data)
-            .sign_with_ctx(&SECP256K1, &mut rng, &Instant::now(), &stranger)
-            .unwrap();
+        let foreign = NwcClient::info_event_builder(
+            &client.keys,
+            DeployEnv::Dev,
+            &client.data,
+        )
+        .sign_with_ctx(&SECP256K1, &mut rng, &Instant::now(), &stranger)
+        .unwrap();
         client.info_event = serde_json::to_vec(&foreign).unwrap();
-        assert!(client.refresh_info_event(&mut rng, now));
+        assert!(client.refresh_info_event(&mut rng, DeployEnv::Dev, now));
 
         let mut forged = fresh;
         forged.sig = foreign.sig;
         client.info_event = serde_json::to_vec(&forged).unwrap();
-        assert!(client.refresh_info_event(&mut rng, now));
+        assert!(client.refresh_info_event(&mut rng, DeployEnv::Dev, now));
     }
 
     /// A client's info event advertises just its granted methods and
@@ -1937,7 +1994,7 @@ mod test {
         let methods = BTreeSet::from([NwcMethod::MakeInvoice]);
         let event = info_event(&mut rng, methods.clone(), BTreeSet::new());
         assert_eq!(event.content, "make_invoice");
-        assert_eq!(extensions(&event).as_deref(), Some("06"));
+        assert_eq!(extensions(&event).as_deref(), Some("06 08"));
         assert_eq!(notifications(&event), None);
 
         let notification_types = BTreeSet::from([
@@ -1945,7 +2002,7 @@ mod test {
             NwcNotificationType::PaymentSent,
         ]);
         let event = info_event(&mut rng, methods, notification_types);
-        assert_eq!(extensions(&event).as_deref(), Some("02 06"));
+        assert_eq!(extensions(&event).as_deref(), Some("02 06 08"));
         assert_eq!(
             notifications(&event).as_deref(),
             Some("payment_received payment_sent"),
@@ -1958,7 +2015,7 @@ mod test {
         ]);
         let event = info_event(&mut rng, methods, BTreeSet::new());
         assert_eq!(event.content, "make_invoice pay_keysend list_transactions");
-        assert_eq!(extensions(&event).as_deref(), Some("04 05 06"));
+        assert_eq!(extensions(&event).as_deref(), Some("04 05 06 08"));
     }
 
     #[test]

@@ -413,7 +413,7 @@ impl UserNode {
             pending_payments_fut,
             persister.read_json::<UserSettings>(UserSettings::VFS_FILE_ID),
             persister.read_json::<RevocableClients>(RevocableClients::VFS_FILE_ID),
-            NwcClients::load(persister.clone(), nwc_master_key),
+            NwcClients::load(persister.clone(), nwc_master_key, deploy_env),
             ClientBudgets::read(persister.as_ref()),
             persister.read_json::<NodeState>(NodeState::VFS_FILE_ID),
             lexe_ln::persister::read_channel_monitor_bytes(&persister),
