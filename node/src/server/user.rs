@@ -1131,8 +1131,7 @@ pub(super) async fn create_nwc_client(
         .await
         .map_err(NodeApiError::command)?;
 
-    // Persist the budget first, so the client never exists without one. If
-    // persisting the client then fails, its budget is just left unused. Also
+    // Persist the budget first, so the client never exists without one. Also
     // delete the evicted clients' budgets.
     let upserts = Vec::new();
     let deletions = evicted.into_iter().map(ClientPk::Nwc).collect();
@@ -1150,7 +1149,7 @@ pub(super) async fn create_nwc_client(
         .map_err(NodeApiError::command)?;
 
     let nwc_client = nwc_clients
-        .insert(&mut rng, nwc_client)
+        .upsert(&mut rng, nwc_client)
         .await
         .map_err(NodeApiError::command)?;
 
@@ -1241,7 +1240,7 @@ pub(super) async fn update_nwc_client(
     };
 
     let nwc_client = nwc_clients
-        .update(&mut rng, nwc_client)
+        .upsert(&mut rng, nwc_client)
         .await
         .map_err(NodeApiError::command)?;
     let client_info = nwc_client.to_nwc_client_info(budget);

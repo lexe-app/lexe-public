@@ -334,37 +334,17 @@ impl LockedNwcClients<'_> {
         self.clients.values()
     }
 
-    /// Persist a new `client`, or one replacing the client with its pk, to
-    /// the backend, then cache it.
-    pub(crate) async fn insert(
-        &mut self,
-        rng: &mut impl Crng,
-        mut client: NwcClient,
-    ) -> anyhow::Result<&NwcClient> {
-        let persister = &self.nwc_clients.persister;
-        let fields = client.encrypt(rng, persister.vfs_master_key());
-        let db_client = persister.persist_nwc_client(fields).await?;
-        client.set_db_timestamps(&db_client);
-        self.nwc_clients.push_info_event(&client);
-        let client_nostr_pk = *client.keys.client_nostr_pk();
-        let entry = self.clients.entry(client_nostr_pk).insert_entry(client);
-        Ok(entry.into_mut())
-    }
-
-    /// Cache an updated `client`, then persist it to the backend.
-    ///
-    /// Like revocable clients, the cache holds the user's intent even if the
-    /// persist fails or is cancelled, e.g. after the backend commits but its
-    /// response is lost, so restrictions always take effect. The backend
-    /// catches up on the next successful persist; until then, a restart
-    /// reverts to its state.
-    pub(crate) async fn update(
+    /// Persist `client` to the backend, update the cache, and push its info
+    /// event if it changed. Leaves the cache unchanged if persistence fails.
+    pub(crate) async fn upsert(
         &mut self,
         rng: &mut impl Crng,
         client: NwcClient,
     ) -> anyhow::Result<&NwcClient> {
         let persister = &self.nwc_clients.persister;
         let fields = client.encrypt(rng, persister.vfs_master_key());
+        let db_client = persister.persist_nwc_client(fields).await?;
+
         let client_nostr_pk = *client.keys.client_nostr_pk();
         let info_event_changed = self
             .clients
@@ -372,7 +352,6 @@ impl LockedNwcClients<'_> {
             .is_none_or(|old| old.info_event != client.info_event);
         let entry = self.clients.entry(client_nostr_pk).insert_entry(client);
         let client = entry.into_mut();
-        let db_client = persister.persist_nwc_client(fields).await?;
         client.set_db_timestamps(&db_client);
         if info_event_changed {
             self.nwc_clients.push_info_event(client);
@@ -380,22 +359,22 @@ impl LockedNwcClients<'_> {
         Ok(client)
     }
 
-    /// Remove a client from the cache, then delete it from the backend. Like
-    /// [`Self::update`], the removal takes effect even if the delete fails.
+    /// Delete a client from the backend, then remove it from the cache.
     pub(crate) async fn remove(
         &mut self,
         client_nostr_pk: &NostrPk,
     ) -> anyhow::Result<()> {
-        self.clients.remove(client_nostr_pk);
         self.nwc_clients
             .persister
             .delete_nwc_client(*client_nostr_pk)
-            .await
+            .await?;
+        self.clients.remove(client_nostr_pk);
+        Ok(())
     }
 
-    /// Make room for a client with `client_nostr_pk` within `limit` by
-    /// removing the oldest invalid clients, if it's new and needs room.
-    /// Returns the removed clients' pks.
+    /// Remove the oldest invalid clients to make room for `client_nostr_pk`
+    /// within `limit`, returning the removed pubkeys. No-op if the client
+    /// already exists.
     pub(crate) async fn evict_invalid(
         &mut self,
         client_nostr_pk: &NostrPk,
