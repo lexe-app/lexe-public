@@ -14,8 +14,11 @@ use bytes::Bytes;
 use futures::future;
 use lexe_api::{
     def::NodeRelayApi,
-    models::nwc::nip47::{
-        NwcNotificationPayload, NwcNotificationType, NwcTransactionType,
+    models::nwc::{
+        NostrPk,
+        nip47::{
+            NwcNotificationPayload, NwcNotificationType, NwcTransactionType,
+        },
     },
     types::payments::{PaymentId, PaymentStatus},
 };
@@ -31,7 +34,7 @@ use crate::{
     nwc::{self, NwcClient, NwcClients},
 };
 
-/// How long the relay has to accept a notification.
+/// How long the relay has to accept an event.
 const PUSH_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// Spawn the task notifying NWC clients of completed payments. Subscribe
@@ -142,17 +145,26 @@ async fn notify(
         }
     }
 
-    let pushes = events.into_iter().map(|(client_nostr_pk, event)| async move {
-        let push = relay_api.nwc_event(event);
-        let result = tokio::time::timeout(PUSH_TIMEOUT, push).await;
-        match result {
-            Ok(Ok(_)) => (),
-            Ok(Err(e)) =>
-                warn!(%client_nostr_pk, "Failed to push notification: {e:#}"),
-            Err(_) => warn!(%client_nostr_pk, "Timed out pushing notification"),
-        }
+    let pushes = events.into_iter().map(|(client_nostr_pk, event)| {
+        push(relay_api, client_nostr_pk, event)
     });
     future::join_all(pushes).await;
 
     Ok(())
+}
+
+/// Push a signed NWC event to the relay, logging any failure.
+pub(super) async fn push(
+    relay_api: &NodeRelayClient,
+    client_nostr_pk: &NostrPk,
+    event: Bytes,
+) {
+    let result =
+        tokio::time::timeout(PUSH_TIMEOUT, relay_api.nwc_event(event)).await;
+    match result {
+        Ok(Ok(_)) => (),
+        Ok(Err(e)) =>
+            warn!(%client_nostr_pk, "Failed to push NWC event: {e:#}"),
+        Err(_) => warn!(%client_nostr_pk, "Timed out pushing NWC event"),
+    }
 }

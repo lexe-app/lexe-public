@@ -7,6 +7,7 @@ use std::{
 
 use anyhow::{Context, anyhow, bail, ensure};
 use bitcoin::secp256k1;
+use bytes::Bytes;
 use futures::future;
 use lexe_api::{
     budget::{BitcoinBudgetInfo, CalendarUnit, ClientPk, models::BudgetInfo},
@@ -40,12 +41,14 @@ use lexe_crypto::{
 };
 use lexe_ln::payments::PaymentWithMetadata;
 use lexe_std::array;
+use lexe_tokio::task::LxTask;
 use nostr::nips::{nip04, nip44};
 use secrecy::{ExposeSecret, Zeroize};
 use serde::{Deserialize, Serialize};
+use tokio::sync::mpsc;
 use tracing::{error, warn};
 
-use crate::persister::NodePersister;
+use crate::{client::NodeRelayClient, persister::NodePersister};
 
 const NWC_AAD_PREFIX: &[u8] = b"NWC client";
 
@@ -206,9 +209,14 @@ impl NwcKeys {
 /// This user's NWC clients, read from the backend at startup. All NWC client
 /// reads and writes go through here. The node is the clients' only writer, so
 /// this cache is authoritative while the node runs.
+///
+/// Writes that change a client's info event also push it to the relay so
+/// waiting clients (e.g. NWC-08) receive it immediately.
 pub(crate) struct NwcClients {
     persister: Arc<NodePersister>,
     master_key: NwcMasterKey,
+    relay_api: Option<Arc<NodeRelayClient>>,
+    eph_tasks_tx: mpsc::Sender<LxTask<()>>,
     clients: tokio::sync::Mutex<HashMap<NostrPk, NwcClient>>,
 }
 
@@ -218,6 +226,8 @@ impl NwcClients {
         persister: Arc<NodePersister>,
         master_key: NwcMasterKey,
         deploy_env: DeployEnv,
+        relay_api: Option<Arc<NodeRelayClient>>,
+        eph_tasks_tx: mpsc::Sender<LxTask<()>>,
     ) -> anyhow::Result<Self> {
         let db_clients = persister.read_db_nwc_clients().await?;
 
@@ -264,6 +274,8 @@ impl NwcClients {
         Ok(Self {
             persister,
             master_key,
+            relay_api,
+            eph_tasks_tx,
             clients: tokio::sync::Mutex::new(clients),
         })
     }
@@ -284,8 +296,24 @@ impl NwcClients {
     /// Lock the clients to read, then write through to the backend.
     pub(crate) async fn lock(&self) -> LockedNwcClients<'_> {
         LockedNwcClients {
-            persister: &self.persister,
+            nwc_clients: self,
             clients: self.clients.lock().await,
+        }
+    }
+
+    /// Push `client`'s info event to the relay in the background, so that
+    /// writes aren't delayed by it.
+    fn push_info_event(&self, client: &NwcClient) {
+        let Some(relay_api) = self.relay_api.clone() else {
+            return;
+        };
+        let client_nostr_pk = *client.client_nostr_pk();
+        let event = Bytes::copy_from_slice(client.info_event());
+        let task = LxTask::spawn("nwc info event push", async move {
+            notifier::push(&relay_api, &client_nostr_pk, event).await
+        });
+        if self.eph_tasks_tx.try_send(task).is_err() {
+            warn!("Couldn't send NWC info event push task");
         }
     }
 }
@@ -293,7 +321,7 @@ impl NwcClients {
 /// Locked [`NwcClients`]. Hold it from the reads a write depends on through
 /// the write, so that concurrent writes can't clobber each other.
 pub(crate) struct LockedNwcClients<'a> {
-    persister: &'a NodePersister,
+    nwc_clients: &'a NwcClients,
     clients: tokio::sync::MutexGuard<'a, HashMap<NostrPk, NwcClient>>,
 }
 
@@ -313,9 +341,11 @@ impl LockedNwcClients<'_> {
         rng: &mut impl Crng,
         mut client: NwcClient,
     ) -> anyhow::Result<&NwcClient> {
-        let fields = client.encrypt(rng, self.persister.vfs_master_key());
-        let db_client = self.persister.persist_nwc_client(fields).await?;
+        let persister = &self.nwc_clients.persister;
+        let fields = client.encrypt(rng, persister.vfs_master_key());
+        let db_client = persister.persist_nwc_client(fields).await?;
         client.set_db_timestamps(&db_client);
+        self.nwc_clients.push_info_event(&client);
         let client_nostr_pk = *client.keys.client_nostr_pk();
         let entry = self.clients.entry(client_nostr_pk).insert_entry(client);
         Ok(entry.into_mut())
@@ -333,12 +363,20 @@ impl LockedNwcClients<'_> {
         rng: &mut impl Crng,
         client: NwcClient,
     ) -> anyhow::Result<&NwcClient> {
-        let fields = client.encrypt(rng, self.persister.vfs_master_key());
+        let persister = &self.nwc_clients.persister;
+        let fields = client.encrypt(rng, persister.vfs_master_key());
         let client_nostr_pk = *client.keys.client_nostr_pk();
+        let info_event_changed = self
+            .clients
+            .get(&client_nostr_pk)
+            .is_none_or(|old| old.info_event != client.info_event);
         let entry = self.clients.entry(client_nostr_pk).insert_entry(client);
         let client = entry.into_mut();
-        let db_client = self.persister.persist_nwc_client(fields).await?;
+        let db_client = persister.persist_nwc_client(fields).await?;
         client.set_db_timestamps(&db_client);
+        if info_event_changed {
+            self.nwc_clients.push_info_event(client);
+        }
         Ok(client)
     }
 
@@ -349,7 +387,10 @@ impl LockedNwcClients<'_> {
         client_nostr_pk: &NostrPk,
     ) -> anyhow::Result<()> {
         self.clients.remove(client_nostr_pk);
-        self.persister.delete_nwc_client(*client_nostr_pk).await
+        self.nwc_clients
+            .persister
+            .delete_nwc_client(*client_nostr_pk)
+            .await
     }
 
     /// Make room for a client with `client_nostr_pk` within `limit` by
