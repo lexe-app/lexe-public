@@ -308,7 +308,7 @@ impl NwcClients {
             return;
         };
         let client_nostr_pk = *client.client_nostr_pk();
-        let event = Bytes::copy_from_slice(client.info_event());
+        let event = client.info_event.clone();
         let task = LxTask::spawn("nwc info event push", async move {
             notifier::push(&relay_api, &client_nostr_pk, event).await
         });
@@ -431,7 +431,7 @@ pub(crate) struct NwcClient {
     data: NwcClientData,
     /// The wallet-signed NIP-47 `13194` info event stored alongside this
     /// client. See [`Self::refresh_info_event`].
-    info_event: Vec<u8>,
+    info_event: Bytes,
     /// The time the connection was created.
     created_at: TimestampMs,
     /// The time the connection was last updated.
@@ -568,7 +568,7 @@ impl NwcClient {
         Ok(Self {
             keys,
             data,
-            info_event: fields.info_event,
+            info_event: Bytes::from(fields.info_event),
             created_at,
             updated_at,
         })
@@ -594,7 +594,7 @@ impl NwcClient {
     }
 
     /// This client's signed `13194` info event JSON.
-    pub(crate) fn info_event(&self) -> &[u8] {
+    pub(crate) fn info_event(&self) -> &Bytes {
         &self.info_event
     }
 
@@ -653,7 +653,7 @@ impl NwcClient {
             client_nostr_pk: *self.keys.client_nostr_pk(),
             wallet_nostr_pk: *self.keys.wallet_nostr_pk(),
             ciphertext,
-            info_event: self.info_event.clone(),
+            info_event: self.info_event.to_vec(),
             expires_at: self.data.expires_at,
             is_revoked: self.data.is_revoked,
         }
@@ -710,12 +710,14 @@ impl NwcClient {
         deploy_env: DeployEnv,
         data: &NwcClientData,
         now: TimestampMs,
-    ) -> Vec<u8> {
+    ) -> Bytes {
         let now = FixedTimestampMsSupplier(now);
         let event = Self::info_event_builder(keys, deploy_env, data)
             .sign_with_ctx(&SECP256K1, rng, &now, &keys.wallet_keys)
             .expect("Signing an info event should never fail");
-        serde_json::to_vec(&event).expect("Failed to serialize info event")
+        let json =
+            serde_json::to_vec(&event).expect("Failed to serialize info event");
+        Bytes::from(json)
     }
 
     /// Build an unsigned `13194` info event for this client.
@@ -1961,7 +1963,7 @@ mod test {
         )
         .sign_with_ctx(&SECP256K1, &mut rng, &Instant::now(), &keys)
         .unwrap();
-        client.info_event = serde_json::to_vec(&stale).unwrap();
+        client.info_event = serde_json::to_vec(&stale).unwrap().into();
         assert!(client.refresh_info_event(&mut rng, DeployEnv::Dev, now));
 
         // Or names another relay.
@@ -1969,7 +1971,7 @@ mod test {
         assert!(client.refresh_info_event(&mut rng, DeployEnv::Dev, now));
 
         // Undecodable stored events are also stale.
-        client.info_event = b"garbage".to_vec();
+        client.info_event = Bytes::from_static(b"garbage");
         assert!(client.refresh_info_event(&mut rng, DeployEnv::Dev, now));
 
         // As are current events signed by another key or with a bad signature.
@@ -1983,12 +1985,12 @@ mod test {
         )
         .sign_with_ctx(&SECP256K1, &mut rng, &Instant::now(), &stranger)
         .unwrap();
-        client.info_event = serde_json::to_vec(&foreign).unwrap();
+        client.info_event = serde_json::to_vec(&foreign).unwrap().into();
         assert!(client.refresh_info_event(&mut rng, DeployEnv::Dev, now));
 
         let mut forged = fresh;
         forged.sig = foreign.sig;
-        client.info_event = serde_json::to_vec(&forged).unwrap();
+        client.info_event = serde_json::to_vec(&forged).unwrap().into();
         assert!(client.refresh_info_event(&mut rng, DeployEnv::Dev, now));
     }
 

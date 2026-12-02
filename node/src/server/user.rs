@@ -1156,7 +1156,7 @@ pub(super) async fn create_nwc_client(
     Ok(LxJson(CreateNwcClientResponse {
         client_info: nwc_client.to_nwc_client_info(budget),
         info_event: NostrSignedEvent {
-            event: nwc_client.info_event().to_vec(),
+            event: nwc_client.info_event().clone(),
         },
         relay_url: nwc::relay_url(state.deploy_env).to_owned(),
         lud16: Some(username.lightning_address()),

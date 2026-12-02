@@ -9,6 +9,7 @@
 use std::{collections::BTreeSet, fmt, str::FromStr};
 
 use anyhow::ensure;
+use bytes::Bytes;
 use lexe_byte_array::ByteArray;
 #[cfg(any(test, feature = "test-utils"))]
 use lexe_common::test_utils::arbitrary;
@@ -346,7 +347,11 @@ pub struct NwcListPaymentsResponse {
 pub struct NostrSignedEvent {
     /// The event, serialized as JSON.
     #[serde(with = "base64_or_bytes")]
-    pub event: Vec<u8>,
+    #[cfg_attr(
+        any(test, feature = "test-utils"),
+        proptest(strategy = "arbitrary::any_bytes()")
+    )]
+    pub event: Bytes,
 }
 
 /// NIP-47 protocol structures.
