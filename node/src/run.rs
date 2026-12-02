@@ -418,7 +418,6 @@ impl UserNode {
                 nwc_master_key,
                 deploy_env,
                 relay_api.clone(),
-                eph_tasks_tx.clone(),
             ),
             ClientBudgets::read(persister.as_ref()),
             persister.read_json::<NodeState>(NodeState::VFS_FILE_ID),

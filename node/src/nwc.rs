@@ -41,11 +41,9 @@ use lexe_crypto::{
 };
 use lexe_ln::payments::PaymentWithMetadata;
 use lexe_std::array;
-use lexe_tokio::task::LxTask;
 use nostr::nips::{nip04, nip44};
 use secrecy::{ExposeSecret, Zeroize};
 use serde::{Deserialize, Serialize};
-use tokio::sync::mpsc;
 use tracing::{error, warn};
 
 use crate::{client::NodeRelayClient, persister::NodePersister};
@@ -216,7 +214,6 @@ pub(crate) struct NwcClients {
     persister: Arc<NodePersister>,
     master_key: NwcMasterKey,
     relay_api: Option<Arc<NodeRelayClient>>,
-    eph_tasks_tx: mpsc::Sender<LxTask<()>>,
     clients: tokio::sync::Mutex<HashMap<NostrPk, NwcClient>>,
 }
 
@@ -227,7 +224,6 @@ impl NwcClients {
         master_key: NwcMasterKey,
         deploy_env: DeployEnv,
         relay_api: Option<Arc<NodeRelayClient>>,
-        eph_tasks_tx: mpsc::Sender<LxTask<()>>,
     ) -> anyhow::Result<Self> {
         let db_clients = persister.read_db_nwc_clients().await?;
 
@@ -275,7 +271,6 @@ impl NwcClients {
             persister,
             master_key,
             relay_api,
-            eph_tasks_tx,
             clients: tokio::sync::Mutex::new(clients),
         })
     }
@@ -298,22 +293,6 @@ impl NwcClients {
         LockedNwcClients {
             nwc_clients: self,
             clients: self.clients.lock().await,
-        }
-    }
-
-    /// Push `client`'s info event to the relay in the background, so that
-    /// writes aren't delayed by it.
-    fn push_info_event(&self, client: &NwcClient) {
-        let Some(relay_api) = self.relay_api.clone() else {
-            return;
-        };
-        let client_nostr_pk = *client.client_nostr_pk();
-        let event = client.info_event.clone();
-        let task = LxTask::spawn("nwc info event push", async move {
-            notifier::push(&relay_api, &client_nostr_pk, event).await
-        });
-        if self.eph_tasks_tx.try_send(task).is_err() {
-            warn!("Couldn't send NWC info event push task");
         }
     }
 }
@@ -353,9 +332,16 @@ impl LockedNwcClients<'_> {
         let entry = self.clients.entry(client_nostr_pk).insert_entry(client);
         let client = entry.into_mut();
         client.set_db_timestamps(&db_client);
-        if info_event_changed {
-            self.nwc_clients.push_info_event(client);
+
+        // The relay also serves persisted info events on request, so push
+        // failures are only logged.
+        if info_event_changed
+            && let Some(relay_api) = &self.nwc_clients.relay_api
+        {
+            let event = client.info_event.clone();
+            notifier::push(relay_api, &client_nostr_pk, event).await;
         }
+
         Ok(client)
     }
 
