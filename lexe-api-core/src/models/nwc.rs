@@ -673,6 +673,13 @@ pub mod nip47 {
         /// The NWC-02 notification types granted to this connection, if any.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         pub notifications: Vec<NwcNotificationType>,
+        /// The user's Lightning Address (e.g., "satoshi@lexe.app"), if shared.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[cfg_attr(
+            any(test, feature = "test-utils"),
+            proptest(strategy = "arbitrary::any_option_string()")
+        )]
+        pub lud16: Option<String>,
     }
 
     /// Response for the `get_balance` method.
@@ -1328,6 +1335,7 @@ mod test {
             methods: vec![NwcMethod::GetInfo],
             extensions: Vec::new(),
             notifications: Vec::new(),
+            lud16: Some("lexe@lexe.app".to_owned()),
         };
         let block_hash =
             serde_json::to_value(info).unwrap()["block_hash"].take();

@@ -289,6 +289,7 @@ async fn get_info(
         .hba
         .hba
         .username;
+    let lightning_address = username.lightning_address();
 
     // NIP-47 only supports mainnet, regtest, testnet, and signet.
     let network = match state.network {
@@ -300,7 +301,7 @@ async fn get_info(
     };
 
     Ok(GetInfoResponse {
-        alias: username.lightning_address(),
+        alias: lightning_address.clone(),
         color: NODE_COLOR.to_owned(),
         pubkey: state.node_pk,
         network: network.to_string(),
@@ -315,6 +316,7 @@ async fn get_info(
         .map(NwcExtension::to_string)
         .collect(),
         notifications: client.notification_types().iter().cloned().collect(),
+        lud16: Some(lightning_address),
     })
 }
 
