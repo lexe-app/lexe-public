@@ -16,6 +16,7 @@
 use std::{borrow::Cow, fmt, marker::PhantomData};
 
 use base64::Engine;
+use bytes::Bytes;
 use serde_core::{Deserializer, Serializer, de, ser};
 
 /// A trait to deserialize something from a base64-encoded string slice.
@@ -37,6 +38,12 @@ pub trait FromBase64: Sized {
 impl FromBase64 for Vec<u8> {
     fn from_base64(s: &str) -> Result<Self, base64::DecodeError> {
         base64::engine::general_purpose::STANDARD.decode(s)
+    }
+}
+
+impl FromBase64 for Bytes {
+    fn from_base64(s: &str) -> Result<Self, base64::DecodeError> {
+        <Vec<u8>>::from_base64(s).map(Self::from)
     }
 }
 
@@ -91,6 +98,7 @@ where
 mod test {
     use std::borrow::Cow;
 
+    use bytes::Bytes;
     use serde::{Deserialize, Serialize};
 
     use crate::base64_or_bytes;
@@ -104,6 +112,9 @@ mod test {
 
         #[serde(with = "base64_or_bytes")]
         b: Cow<'static, [u8]>,
+
+        #[serde(with = "base64_or_bytes")]
+        c: Bytes,
     }
 
     #[test]
@@ -111,6 +122,7 @@ mod test {
         let foo = Foo {
             a: vec![1, 2, 5, 6, 9, 0, 0x42],
             b: Cow::Borrowed(b"asdf"),
+            c: Bytes::from_static(b"qwer"),
         };
 
         let actual = serde_json::to_value(&foo).unwrap();
@@ -120,6 +132,7 @@ mod test {
             &serde_json::json!({
                 "a": "AQIFBgkAQg==",
                 "b": "YXNkZg==",
+                "c": "cXdlcg==",
             })
         );
 

@@ -26,6 +26,7 @@ lexe-hex = { workspace = true }
 # --- WORKSPACE --- #
 
 base64 = { workspace = true }
+bytes = { workspace = true }
 serde_core = { workspace = true }
 
 # --- OPTIONAL --- #

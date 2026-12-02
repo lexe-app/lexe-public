@@ -3097,6 +3097,7 @@ name = "lexe-serde"
 version = "0.1.29"
 dependencies = [
  "base64 0.21.7",
+ "bytes",
  "lexe-hex",
  "serde",
  "serde_core",
