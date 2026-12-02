@@ -39,6 +39,7 @@ use tracing::warn;
 
 use self::models::{
     BudgetCurrency, BudgetInfo, BudgetParams, BudgetResetInterval,
+    UpdateBudgetParams,
 };
 use crate::{
     models::nwc::NostrPk,
@@ -340,6 +341,34 @@ impl Budget {
         })
     }
 
+    /// Apply `update` to `current` as of `now`, keeping recorded payments. If
+    /// `current` is [`None`], applies `update` to a new unlimited budget using
+    /// `update`'s fiat currency or `default_fiat_currency`.
+    pub fn upsert(
+        current: Option<&Self>,
+        update: UpdateBudgetParams,
+        default_fiat_currency: IsoCurrencyCode,
+        now: TimestampMs,
+    ) -> anyhow::Result<Self> {
+        let Some(current) = current else {
+            let fiat_currency = match update.currency {
+                Some(Some(BudgetCurrency::Fiat(currency))) => currency,
+                _ => default_fiat_currency,
+            };
+            let policy = update.apply(None, fiat_currency, now)?;
+            return Self::new(policy, fiat_currency);
+        };
+
+        let policy = update.apply(
+            current.policy.as_ref(),
+            current.fiat_currency,
+            now,
+        )?;
+        let mut budget = current.clone();
+        budget.reconfigure(policy)?;
+        Ok(budget)
+    }
+
     /// A snapshot of this budget as of `at`. [`None`] means no spending
     /// limit.
     pub fn info(&self, at: TimestampMs) -> Option<BudgetInfo> {
@@ -569,10 +598,7 @@ impl Budget {
     // NOTE: Each payment's `btc_price` must be quoted in the budget's fiat
     // currency. We don't yet have historical fiat rates, so we disallow
     // changing the fiat currency.
-    pub fn reconfigure(
-        &mut self,
-        new: Option<BudgetPolicy>,
-    ) -> anyhow::Result<()> {
+    fn reconfigure(&mut self, new: Option<BudgetPolicy>) -> anyhow::Result<()> {
         if let Some(policy) = &new {
             policy.validate()?;
         }
@@ -1413,6 +1439,50 @@ mod test {
         // counts it.
         budget.update_pending_payment(payment, sat!(600)).unwrap();
         assert_eq!(budget.spendable(payment.created_at), Some(unspent));
+    }
+
+    /// [`Budget::upsert`] uses the limit's fiat currency or the default for new
+    /// budgets, preserves payments and the reset anchor when reapplying params,
+    /// and rejects changing an existing budget's fiat currency.
+    #[test]
+    fn upsert_creates_or_reconfigures() {
+        let rates = FiatRates::dummy();
+        let usd = IsoCurrencyCode::USD;
+        let eur = IsoCurrencyCode::EUR;
+        let daily_btc = BudgetParams {
+            limit: Some(dec!(0.00001)),
+            currency: Some(BudgetCurrency::Bitcoin),
+            reset_interval: Some(BudgetResetInterval::Daily),
+            interval_count: Some(NonZeroU8::MIN),
+            utc_offset_mins: Some(0),
+        };
+        let eur_total = BudgetParams {
+            limit: Some(dec!(10)),
+            currency: Some(BudgetCurrency::Fiat(eur)),
+            ..BudgetParams::UNLIMITED
+        };
+
+        let now = TimestampMs::from_secs_u32(1_000);
+        let eur_budget =
+            Budget::upsert(None, eur_total.clone().into(), usd, now).unwrap();
+        assert_eq!(eur_budget.fiat_currency(), eur);
+        let mut budget =
+            Budget::upsert(None, daily_btc.clone().into(), usd, now).unwrap();
+        assert_eq!(budget.fiat_currency(), usd);
+
+        let payment = onchain_payment_index(1_000, 1);
+        budget
+            .register_new_payment(payment, sat!(600), &rates)
+            .unwrap();
+        let later = TimestampMs::from_secs_u32(2_000);
+        let upserted =
+            Budget::upsert(Some(&budget), daily_btc.into(), usd, later)
+                .unwrap();
+        assert_eq!(upserted, budget);
+
+        let result =
+            Budget::upsert(Some(&budget), eur_total.into(), usd, later);
+        assert!(result.is_err());
     }
 
     // -- Roundtrip tests -- //

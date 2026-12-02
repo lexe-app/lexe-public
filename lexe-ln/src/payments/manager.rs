@@ -13,9 +13,7 @@ use lexe_api::{
         BitcoinBudgetInfo, Budget, BudgetExceeded, BudgetPaymentStatus,
         BudgetPolicy, ClientBudgets, ClientPk, GetClientBudgetPolicy,
         PersistedBudget,
-        models::{
-            BudgetCurrency, BudgetInfo, BudgetParams, UpdateBudgetParams,
-        },
+        models::{BudgetInfo, UpdateBudgetParams},
     },
     def::FiatRatesBackendApi,
     models::command::{GetFiatRatesRequest, UpdatePersonalNote},
@@ -969,103 +967,53 @@ where
         budget.bitcoin_info(TimestampMs::now(), btc_price)
     }
 
-    /// Check that [`Self::reconfigure_budget`] would accept `update`, without
-    /// reconfiguring the budget.
-    pub async fn check_reconfigure_budget(
+    /// Check that [`Self::upsert_budget`] would accept `update`, without
+    /// persisting it.
+    pub async fn check_upsert_budget(
         &self,
         client_pk: &ClientPk,
         update: UpdateBudgetParams,
-    ) -> anyhow::Result<()> {
-        let locked_data = self.data.lock().await;
-        let current = locked_data
-            .budgets
-            .get(client_pk)
-            .with_context(|| format!("No budget for client {client_pk}"))?;
-        let policy = current.policy();
-        let fiat_currency = current.fiat_currency();
-        update.apply(policy.as_ref(), fiat_currency, TimestampMs::now())?;
-        Ok(())
-    }
-
-    /// Apply `update` to a client's budget, persisting it atomically with
-    /// `upserts`.
-    pub async fn reconfigure_budget(
-        &self,
-        client_pk: ClientPk,
-        update: UpdateBudgetParams,
-        mut upserts: Vec<VfsFile>,
-    ) -> anyhow::Result<Option<BudgetInfo>> {
-        let mut locked_data = self.data.lock().await;
-        let current = locked_data
-            .budgets
-            .get(&client_pk)
-            .with_context(|| format!("No budget for client {client_pk}"))?;
-        let now = TimestampMs::now();
-        let policy = current.policy();
-        let fiat_currency = current.fiat_currency();
-        let new_policy = update.apply(policy.as_ref(), fiat_currency, now)?;
-        let mut budget = current.clone();
-        budget.reconfigure(new_policy)?;
-        let info = budget.info(now);
-
-        upserts.push(ClientBudgets::encrypt(
-            &*self.persister,
-            client_pk,
-            &budget,
-        ));
-        let req = UpsertOrDeleteFileBatchRequest {
-            upserts,
-            deletes: Vec::new(),
-        };
-        self.persister
-            .upsert_or_delete_file_batch(req)
-            .await
-            .context("Could not persist budget")?;
-        locked_data
-            .budgets
-            .commit(PersistedBudget { budget, client_pk });
-        Ok(info)
-    }
-
-    /// Create a new client's budget from `params`, using
-    /// `default_fiat_currency` unless `params` sets a fiat currency.
-    pub async fn new_budget(
-        &self,
-        params: &BudgetParams,
         default_fiat_currency: IsoCurrencyCode,
-        now: TimestampMs,
-    ) -> anyhow::Result<Budget> {
-        let fiat_currency = match params.currency {
-            Some(BudgetCurrency::Fiat(currency)) => currency,
-            _ => default_fiat_currency,
+    ) -> anyhow::Result<()> {
+        let (budget, is_new) = {
+            let locked_data = self.data.lock().await;
+            let current = locked_data.budgets.get(client_pk);
+            let now = TimestampMs::now();
+            let budget =
+                Budget::upsert(current, update, default_fiat_currency, now)?;
+            (budget, current.is_none())
         };
-        let current_policy = None;
-        let policy = params.policy(current_policy, now)?;
-        let budget = Budget::new(policy, fiat_currency)?;
 
-        // Reject a fiat currency we publish no BTC rate for.
+        // Existing budgets cannot change fiat currency, so only check new
+        // budgets for a supported BTC rate.
         // TODO(nicole): Hardcode the supported currencies client-side (and in
         // CLI flags), so an unsupported currency is rejected before reaching
         // the node.
-        self.fetch_fiat_rate(budget.fiat_currency())
-            .await
-            .context("Failed to create the new client's budget")?;
-
-        Ok(budget)
+        if is_new {
+            self.fetch_fiat_rate(budget.fiat_currency())
+                .await
+                .context("Failed to create the client's budget")?;
+        }
+        Ok(())
     }
 
-    /// Persist a new client's budget and delete the budgets of the clients in
-    /// `deletions`, atomically with `upserts`.
-    pub async fn persist_new_budget(
+    /// Upsert a client's budget (see [`Budget::upsert`]), persisting it
+    /// atomically with `upserts` and deleting budgets for `deletions`.
+    pub async fn upsert_budget(
         &self,
         client_pk: ClientPk,
-        budget: Budget,
+        update: UpdateBudgetParams,
+        default_fiat_currency: IsoCurrencyCode,
         mut upserts: Vec<VfsFile>,
         deletions: Vec<ClientPk>,
     ) -> anyhow::Result<Option<BudgetInfo>> {
-        let info = budget.info(TimestampMs::now());
-
         let mut locked_data = self.data.lock().await;
+        let current = locked_data.budgets.get(&client_pk);
+        let now = TimestampMs::now();
+        let budget =
+            Budget::upsert(current, update, default_fiat_currency, now)?;
+        let info = budget.info(now);
+
         upserts.push(ClientBudgets::encrypt(
             &*self.persister,
             client_pk,

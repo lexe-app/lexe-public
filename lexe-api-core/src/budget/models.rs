@@ -340,6 +340,26 @@ impl Default for BudgetParams {
     }
 }
 
+/// Sets every param, so applying the update replaces the current policy.
+impl From<BudgetParams> for UpdateBudgetParams {
+    fn from(params: BudgetParams) -> Self {
+        let BudgetParams {
+            limit,
+            currency,
+            reset_interval,
+            interval_count,
+            utc_offset_mins,
+        } = params;
+        Self {
+            limit: Some(limit),
+            currency: Some(currency),
+            reset_interval: Some(reset_interval),
+            interval_count: Some(interval_count),
+            utc_offset_mins: Some(utc_offset_mins),
+        }
+    }
+}
+
 impl UpdateBudgetParams {
     /// Clears every param, removing the client's spending limit.
     pub const CLEAR_BUDGET: Self = Self {

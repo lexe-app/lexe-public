@@ -4,7 +4,7 @@ use anyhow::{Context, anyhow, ensure};
 use axum::extract::State;
 use gdrive::gvfs::GvfsRootName;
 use lexe_api::{
-    budget::ClientPk,
+    budget::{ClientPk, models::UpdateBudgetParams},
     def::{FiatRatesBackendApi, NodeBackendApi},
     error::{CommonApiError, CommonErrorKind, NodeApiError},
     models::{
@@ -794,11 +794,13 @@ pub(super) async fn update_revocable_client(
     State(state): State<Arc<RouterState>>,
     LxJson(req): LxJson<UpdateClientWithBudgetRequest>,
 ) -> Result<LxJson<UpdateClientResponse>, NodeApiError> {
+    let default_fiat_currency = state.settings.read().await.fiat_currency();
     lexe_ln::command::update_revocable_client(
         &permissions,
         &state.persister,
         &state.payments_manager,
         &state.revocable_clients,
+        default_fiat_currency,
         req,
     )
     .await
@@ -1082,26 +1084,7 @@ pub(super) async fn create_nwc_client(
         .hba
         .username;
 
-    // Create the budget before the client, so that an invalid budget leaves
-    // no client behind.
     let now = TimestampMs::now();
-    let default_fiat_currency = state.settings.read().await.fiat_currency();
-    let budget = state
-        .payments_manager
-        .new_budget(&req.budget, default_fiat_currency, now)
-        .await
-        .map_err(NodeApiError::command)?;
-
-    // We don't allow more than `MAX_CLIENTS` clients for DoS reasons. Like
-    // revocable clients, if we're at the limit, we evict the oldest invalid
-    // client(s). Hold the lock through the persist, so that concurrent
-    // creates can't exceed the limit.
-    let mut nwc_clients = state.nwc_clients.lock().await;
-    let evicted = nwc_clients
-        .evict_invalid(now, NwcClient::MAX_CLIENTS)
-        .await
-        .map_err(NodeApiError::command)?;
-
     let mut rng = SysRng::new();
     let (nwc_client, connection_string) = NwcClient::new(
         &mut rng,
@@ -1118,6 +1101,31 @@ pub(super) async fn create_nwc_client(
         now,
     );
 
+    // Check the budget before persisting anything, so that an invalid budget
+    // leaves no client behind.
+    let client_pk = nwc_client.client_pk();
+    let budget_update = UpdateBudgetParams::from(req.budget);
+    let default_fiat_currency = state.settings.read().await.fiat_currency();
+    state
+        .payments_manager
+        .check_upsert_budget(
+            &client_pk,
+            budget_update.clone(),
+            default_fiat_currency,
+        )
+        .await
+        .map_err(NodeApiError::command)?;
+
+    // We don't allow more than `MAX_CLIENTS` clients for DoS reasons. Like
+    // revocable clients, if we're at the limit, we evict the oldest invalid
+    // client(s). Hold the lock through the persist, so that concurrent
+    // creates can't exceed the limit.
+    let mut nwc_clients = state.nwc_clients.lock().await;
+    let evicted = nwc_clients
+        .evict_invalid(now, NwcClient::MAX_CLIENTS)
+        .await
+        .map_err(NodeApiError::command)?;
+
     // Persist the budget first, so the client never exists without one. If
     // persisting the client then fails, its budget is just left unused. Also
     // delete the evicted clients' budgets.
@@ -1125,7 +1133,13 @@ pub(super) async fn create_nwc_client(
     let deletions = evicted.into_iter().map(ClientPk::Nwc).collect();
     let budget = state
         .payments_manager
-        .persist_new_budget(nwc_client.client_pk(), budget, upserts, deletions)
+        .upsert_budget(
+            client_pk,
+            budget_update,
+            default_fiat_currency,
+            upserts,
+            deletions,
+        )
         .await
         .context("Failed to persist the client's budget")
         .map_err(NodeApiError::command)?;
@@ -1157,26 +1171,30 @@ pub(super) async fn update_nwc_client(
             .map_err(NodeApiError::from)?;
     }
 
+    let default_fiat_currency = state.settings.read().await.fiat_currency();
     let mut nwc_clients = state.nwc_clients.lock().await;
-
-    // Validate the budget update before updating the client, so that an
-    // invalid budget update leaves the client untouched. Only NWC client
-    // updates reconfigure NWC budgets, so the lock keeps this valid.
-    let client_pk = ClientPk::Nwc(req.client_nostr_pk);
-    let budget_has_update = !req.budget.is_noop();
-    if budget_has_update {
-        state
-            .payments_manager
-            .check_reconfigure_budget(&client_pk, req.budget.clone())
-            .await
-            .map_err(NodeApiError::command)?;
-    }
-
     let mut nwc_client = nwc_clients
         .get(&req.client_nostr_pk)
         .context("NWC client not found")
         .map_err(NodeApiError::command)?
         .clone();
+
+    // Validate the budget update before updating the client, so that an
+    // invalid budget update leaves the client untouched. Only NWC client
+    // creates and updates change NWC budgets, so the lock keeps this valid.
+    let client_pk = ClientPk::Nwc(req.client_nostr_pk);
+    let budget_has_update = !req.budget.is_noop();
+    if budget_has_update {
+        state
+            .payments_manager
+            .check_upsert_budget(
+                &client_pk,
+                req.budget.clone(),
+                default_fiat_currency,
+            )
+            .await
+            .map_err(NodeApiError::command)?;
+    }
 
     let mut rng = SysRng::new();
     let now = TimestampMs::now();
@@ -1196,9 +1214,16 @@ pub(super) async fn update_nwc_client(
     // update can't leave an expanded grant with its old budget.
     let budget = if budget_has_update {
         let upserts = Vec::new();
+        let deletions = Vec::new();
         state
             .payments_manager
-            .reconfigure_budget(client_pk, req.budget, upserts)
+            .upsert_budget(
+                client_pk,
+                req.budget,
+                default_fiat_currency,
+                upserts,
+                deletions,
+            )
             .await
             .context("Failed to persist the client's budget")
             .map_err(NodeApiError::command)?

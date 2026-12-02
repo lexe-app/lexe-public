@@ -14,7 +14,7 @@ use bitcoin::hashes::{Hash as _, sha256};
 use either::Either;
 use futures::Future;
 use lexe_api::{
-    budget::ClientPk,
+    budget::{ClientPk, models::UpdateBudgetParams},
     cli::{LspFees, LspInfo},
     error::CommonApiError,
     models::command::{
@@ -2821,10 +2821,16 @@ where
         .map(|permission| Cow::Borrowed(permission.as_str()))
         .collect();
 
-    // Create the budget before adding the client, so that an invalid budget
+    // Check the budget before adding the client, so that an invalid budget
     // leaves the clients untouched.
-    let budget = payments_manager
-        .new_budget(&req.budget, default_fiat_currency, now)
+    let client_pk = ClientPk::Revocable(pubkey);
+    let budget_update = UpdateBudgetParams::from(req.budget);
+    payments_manager
+        .check_upsert_budget(
+            &client_pk,
+            budget_update.clone(),
+            default_fiat_currency,
+        )
         .await
         .map_err(CommonApiError::general)?;
 
@@ -2873,11 +2879,16 @@ where
     // This is rare and its impact limited, so we leave it for now. Holding a
     // `tokio::sync::Mutex<()>` across each client write would fix it (see the
     // NOTE in `update_revocable_client`).
-    let client_pk = ClientPk::Revocable(pubkey);
     let upserts = vec![clients_file];
     let deletions = evicted.into_iter().map(ClientPk::Revocable).collect();
     let budget = payments_manager
-        .persist_new_budget(client_pk, budget, upserts, deletions)
+        .upsert_budget(
+            client_pk,
+            budget_update,
+            default_fiat_currency,
+            upserts,
+            deletions,
+        )
         .await
         .inspect_err(|_| {
             // Don't leave the client in memory without a budget.
@@ -2950,6 +2961,7 @@ pub async fn update_revocable_client<CM, PS, FRA>(
     persister: &impl LexePersister,
     payments_manager: &PaymentsManager<CM, PS, FRA>,
     revocable_clients: &RevocableClientsHandle,
+    default_fiat_currency: IsoCurrencyCode,
     req: UpdateClientWithBudgetRequest,
 ) -> Result<UpdateClientResponse, CommonApiError>
 where
@@ -2967,7 +2979,11 @@ where
     let budget_has_update = !req.budget.is_noop();
     if budget_has_update {
         payments_manager
-            .check_reconfigure_budget(&client_pk, req.budget.clone())
+            .check_upsert_budget(
+                &client_pk,
+                req.budget.clone(),
+                default_fiat_currency,
+            )
             .await
             .map_err(CommonApiError::general)?;
     }
@@ -3016,8 +3032,15 @@ where
     let budget = if budget_has_update {
         // Persist the client atomically with its reconfigured budget.
         let upserts = vec![clients_file];
+        let deletions = Vec::new();
         payments_manager
-            .reconfigure_budget(client_pk, budget_update, upserts)
+            .upsert_budget(
+                client_pk,
+                budget_update,
+                default_fiat_currency,
+                upserts,
+                deletions,
+            )
             .await
             .context("Failed to persist the client and its budget")
             .map_err(CommonApiError::general)?
