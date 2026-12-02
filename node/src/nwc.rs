@@ -11,7 +11,7 @@ use futures::future;
 use lexe_api::{
     budget::{BitcoinBudgetInfo, CalendarUnit, ClientPk, models::BudgetInfo},
     models::nwc::{
-        DbNwcClient, DbNwcClientFields, NostrPk, NwcClientInfo,
+        DbNwcClient, DbNwcClientFields, NostrPk, NwcAuthState, NwcClientInfo,
         UpdateNwcClientRequest,
         nip47::{
             NwcBudget, NwcBudgetRenewalPeriod, NwcExtension, NwcMethod,
@@ -433,6 +433,8 @@ pub struct NwcClientData {
     pub expires_at: Option<TimestampMs>,
     /// Whether this connection has been revoked. Revocation is permanent.
     pub is_revoked: bool,
+    /// Optional NWC-08 auth URI `state` token. Set once at creation.
+    pub auth_state: Option<NwcAuthState>,
 }
 
 impl NwcClientData {
@@ -696,12 +698,11 @@ impl NwcClient {
         serde_json::to_vec(&event).expect("Failed to serialize info event")
     }
 
-    /// The unsigned `13194` info event. Its content lists the granted
-    /// methods, its `extensions` tag the NWC extension specs they can use,
-    /// its `notifications` tag any granted notification types, and its
-    /// `encryption` tag the schemes we accept; clients assume NIP-04 only if
-    /// that tag is absent. Its `p` tag names the client and its `relay` tag
-    /// our relay, which NWC-08 clients wait on and connect to.
+    /// Build an unsigned `13194` info event for this client.
+    ///
+    /// Includes `p`, `relay`, and optional `state` tags for NWC-08 discovery.
+    /// Clients assume NIP-04 only when `encryption` is absent, so we always
+    /// set it.
     fn info_event_builder(
         keys: &NwcKeys,
         deploy_env: DeployEnv,
@@ -710,6 +711,7 @@ impl NwcClient {
         let NwcClientData {
             methods,
             notification_types,
+            auth_state,
             ..
         } = data;
         let content = methods
@@ -733,24 +735,30 @@ impl NwcClient {
         let client = convert::to_nostr_pk(keys.client_nostr_pk());
         let relay =
             nostr::Tag::custom(nostr::TagKind::Relay, [relay_url(deploy_env)]);
-        let builder =
-            nostr::EventBuilder::new(nostr::Kind::WalletConnectInfo, content)
-                .tag(nostr::Tag::public_key(client))
-                .tag(relay)
-                .tag(encryption)
-                .tag(extensions);
-        if notification_types.is_empty() {
-            return builder;
-        }
-        let notifications = notification_types
-            .iter()
-            .map(NwcNotificationType::as_str)
-            .collect::<Vec<_>>()
-            .join(" ");
-        builder.tag(nostr::Tag::custom(
-            nostr::TagKind::custom("notifications"),
-            [notifications],
-        ))
+        let state = auth_state.as_ref().map(|state| {
+            nostr::Tag::custom(
+                nostr::TagKind::custom("state"),
+                [state.as_str()],
+            )
+        });
+        let notifications = (!notification_types.is_empty()).then(|| {
+            let notifications = notification_types
+                .iter()
+                .map(NwcNotificationType::as_str)
+                .collect::<Vec<_>>()
+                .join(" ");
+            nostr::Tag::custom(
+                nostr::TagKind::custom("notifications"),
+                [notifications],
+            )
+        });
+        nostr::EventBuilder::new(nostr::Kind::WalletConnectInfo, content)
+            .tag(nostr::Tag::public_key(client))
+            .tag(relay)
+            .tags(state)
+            .tag(encryption)
+            .tag(extensions)
+            .tags(notifications)
     }
 
     /// Apply an update to this client's label, methods, notification types,
@@ -1344,6 +1352,7 @@ mod test {
             ]),
             expires_at: None,
             is_revoked: false,
+            auth_state: None,
             notification_types: BTreeSet::new(),
         }
     }
@@ -1963,6 +1972,50 @@ mod test {
         assert!(client.refresh_info_event(&mut rng, DeployEnv::Dev, now));
     }
 
+    /// An NWC-08 client's info event echoes its auth state, including after an
+    /// update re-signs it.
+    #[test]
+    fn test_info_event_auth_state() {
+        let mut rng = FastRng::from_u64(20261202);
+        let now = TimestampMs::from_secs_u32(20261202);
+        let nwc_master_key = test_nwc_master_key();
+        let state = |client: &NwcClient| {
+            serde_json::from_slice::<nostr::Event>(&client.info_event)
+                .unwrap()
+                .tags
+                .find(nostr::TagKind::custom("state"))
+                .and_then(nostr::Tag::content)
+                .map(str::to_owned)
+        };
+
+        let (classic, _) =
+            new_test_client(&mut rng, &nwc_master_key, test_data("a"), now);
+        assert_eq!(state(&classic), None);
+
+        let auth_state = "ab".repeat(16).parse::<NwcAuthState>().unwrap();
+        let data = NwcClientData {
+            auth_state: Some(auth_state.clone()),
+            ..test_data("b")
+        };
+        let (mut client, _) =
+            new_test_client(&mut rng, &nwc_master_key, data, now);
+        assert_eq!(state(&client).as_deref(), Some(auth_state.as_str()));
+
+        let req = UpdateNwcClientRequest {
+            client_nostr_pk: *client.client_nostr_pk(),
+            label: None,
+            methods: Some(BTreeSet::from([NwcMethod::GetBalance])),
+            notification_types: None,
+            expires_at: None,
+            budget: Default::default(),
+            is_revoked: None,
+        };
+        let info_event = client.info_event.clone();
+        client.update(&mut rng, DeployEnv::Dev, &req, now).unwrap();
+        assert_ne!(client.info_event, info_event);
+        assert_eq!(state(&client).as_deref(), Some(auth_state.as_str()));
+    }
+
     /// A client's info event advertises just its granted methods and
     /// notification types, and the extension specs they can use.
     #[test]
@@ -1976,6 +2029,7 @@ mod test {
                 notification_types,
                 expires_at: None,
                 is_revoked: false,
+                auth_state: None,
             };
             let (client, _) =
                 new_test_client(rng, &test_nwc_master_key(), data, now);

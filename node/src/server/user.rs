@@ -1094,6 +1094,7 @@ pub(super) async fn create_nwc_client(
             notification_types,
             expires_at: req.expires_at,
             is_revoked: false,
+            auth_state: req.auth_state,
         },
         now,
     )

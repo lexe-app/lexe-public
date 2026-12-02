@@ -6,8 +6,9 @@
 //!
 //! [NIP-47]: https://github.com/nostr-protocol/nips/blob/master/47.md
 
-use std::collections::BTreeSet;
+use std::{collections::BTreeSet, fmt, str::FromStr};
 
+use anyhow::ensure;
 use lexe_byte_array::ByteArray;
 #[cfg(any(test, feature = "test-utils"))]
 use lexe_common::test_utils::arbitrary;
@@ -20,6 +21,7 @@ use lexe_std::const_utils;
 #[cfg(any(test, feature = "test-utils"))]
 use proptest_derive::Arbitrary;
 use serde::{Deserialize, Serialize};
+use serde_with::{DeserializeFromStr, SerializeDisplay};
 
 use crate::{
     budget::models::{BudgetInfo, BudgetParams, UpdateBudgetParams},
@@ -49,6 +51,60 @@ impl NostrPk {
 #[cfg_attr(any(test, feature = "test-utils"), derive(Arbitrary))]
 pub struct NostrPkStruct {
     pub nostr_pk: NostrPk,
+}
+
+/// An NWC-08 `state` token from a client's auth URI, echoed in its info event.
+/// Encoded as 16 to 64 bytes of lowercase hex.
+#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(SerializeDisplay, DeserializeFromStr)]
+pub struct NwcAuthState(String);
+
+impl NwcAuthState {
+    /// Minimum allowed by NWC-08 (128 bits).
+    const MIN_BYTES: usize = 16;
+    const MAX_BYTES: usize = 64;
+
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl FromStr for NwcAuthState {
+    type Err = anyhow::Error;
+
+    fn from_str(s: &str) -> anyhow::Result<Self> {
+        let is_lower_hex =
+            s.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'));
+        ensure!(is_lower_hex, "NWC auth state must be lowercase hex");
+        let (min, max) = (Self::MIN_BYTES, Self::MAX_BYTES);
+        let len = s.len();
+        ensure!(
+            len.is_multiple_of(2) && (2 * min..=2 * max).contains(&len),
+            "NWC auth state must be {min} to {max} bytes",
+        );
+        Ok(Self(s.to_owned()))
+    }
+}
+
+impl fmt::Display for NwcAuthState {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+#[cfg(any(test, feature = "test-utils"))]
+impl proptest::arbitrary::Arbitrary for NwcAuthState {
+    type Parameters = ();
+    type Strategy = proptest::strategy::BoxedStrategy<Self>;
+
+    fn arbitrary_with(_args: Self::Parameters) -> Self::Strategy {
+        use lexe_hex::hex;
+        use proptest::{arbitrary::any, collection::vec, strategy::Strategy};
+
+        vec(any::<u8>(), Self::MIN_BYTES..=Self::MAX_BYTES)
+            .prop_map(|bytes| Self(hex::encode(&bytes)))
+            .boxed()
+    }
 }
 
 /// A NWC client as represented in the DB, minus the timestamp fields.
@@ -139,6 +195,8 @@ pub struct ListNwcClientResponse {
 pub struct CreateNwcClientRequest {
     /// Client-generated Nostr public key.
     pub client_nostr_pk: NostrPk,
+    /// Optional `state` token from an NWC-08 auth URI.
+    pub auth_state: Option<NwcAuthState>,
     /// Human-readable label for this client, at most 64 bytes.
     #[cfg_attr(
         any(test, feature = "test-utils"),
@@ -1039,6 +1097,28 @@ mod test {
         invoice::{DescriptionHash, Invoice},
         payments::{PaymentHash, PaymentPreimage},
     };
+
+    #[test]
+    fn nwc_auth_state_roundtrip() {
+        roundtrip::fromstr_display_roundtrip_proptest::<NwcAuthState>();
+        roundtrip::fromstr_json_string_equiv::<NwcAuthState>();
+    }
+
+    #[test]
+    fn nwc_auth_state_parse() {
+        let ok = |s: &str| NwcAuthState::from_str(s).unwrap();
+        let err = |s: &str| NwcAuthState::from_str(s).unwrap_err();
+        let min = "0123456789abcdef".repeat(2);
+        let max = "0123456789abcdef".repeat(8);
+        assert_eq!(ok(&min).as_str(), min);
+        assert_eq!(ok(&max).as_str(), max);
+        err(&min[1..]);
+        err(&min[2..]);
+        err(&format!("{max}00"));
+        err(&min.to_uppercase());
+        err(&format!("0x{}", &min[2..]));
+        err("");
+    }
 
     #[test]
     fn db_nwc_client_fields_roundtrip() {
