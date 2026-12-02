@@ -143,7 +143,7 @@ async fn notify(
     }
 
     let pushes = events.into_iter().map(|(client_nostr_pk, event)| async move {
-        let push = relay_api.nwc_notification(event);
+        let push = relay_api.nwc_event(event);
         let result = tokio::time::timeout(PUSH_TIMEOUT, push).await;
         match result {
             Ok(Ok(_)) => (),

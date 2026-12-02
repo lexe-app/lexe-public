@@ -231,14 +231,11 @@ impl NodeRelayClient {
 }
 
 impl NodeRelayApi for NodeRelayClient {
-    async fn nwc_notification(
-        &self,
-        event: Bytes,
-    ) -> Result<Empty, RelayApiError> {
+    async fn nwc_event(&self, event: Bytes) -> Result<Empty, RelayApiError> {
         let relay = &self.relay_url;
         let req = self
             .rest
-            .builder(POST, format!("{relay}/node/v1/nwc_notification"))
+            .builder(POST, format!("{relay}/node/v1/nwc_event"))
             .body(event);
         self.rest.send(req).await
     }

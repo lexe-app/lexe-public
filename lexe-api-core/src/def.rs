@@ -1170,17 +1170,14 @@ pub trait NodeLspApi {
 
 /// Defines the api that the nostr relay exposes to user nodes.
 pub trait NodeRelayApi {
-    /// POST /node/v1/nwc_notification [`Bytes`] -> [`Empty`]
+    /// POST /node/v1/nwc_event [`Bytes`] -> [`Empty`]
     ///
-    /// The body is a signed NWC notification event (kind 23196 or 23197),
-    /// encoded as JSON. The relay accepts it only if it's signed by the wallet
-    /// key of the one valid client it `p`-tags. `Ok` means the relay
-    /// accepted the event for fan-out to its subscriptions, not that any
-    /// client received it.
-    async fn nwc_notification(
-        &self,
-        event: Bytes,
-    ) -> Result<Empty, RelayApiError>;
+    /// The body is a signed NWC info event (kind 13194) or notification (kind
+    /// 23196 or 23197), encoded as JSON. The relay accepts it only if it's
+    /// fresh and signed by the wallet key of the single valid client it
+    /// `p`-tags. `Ok` means the relay accepted the event for fan-out to its
+    /// subscriptions, not that any client received it.
+    async fn nwc_event(&self, event: Bytes) -> Result<Empty, RelayApiError>;
 }
 
 /// Defines the api that the runner exposes to the user node.
