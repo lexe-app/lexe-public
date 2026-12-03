@@ -3503,7 +3503,7 @@ dependencies = [
 
 [[package]]
 name = "node"
-version = "0.10.9"
+version = "0.10.10"
 dependencies = [
  "anyhow",
  "async-trait",
