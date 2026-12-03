@@ -1385,31 +1385,7 @@ class _FiatCurrencyRow extends StatelessWidget {
           ? RadioListTile<String>(
               value: this.currency.code,
               toggleable: true,
-              title: Row(
-                children: [
-                  SizedBox(
-                    width: Space.s700,
-                    child: Text(
-                      this.currency.code,
-                      style: Fonts.fontUI.copyWith(
-                        fontSize: Fonts.size300,
-                        fontVariations: [Fonts.weightMedium],
-                        color: LxColors.foreground,
-                      ),
-                    ),
-                  ),
-                  Expanded(
-                    child: Text(
-                      this.currency.name,
-                      overflow: TextOverflow.ellipsis,
-                      style: Fonts.fontUI.copyWith(
-                        fontSize: Fonts.size200,
-                        color: LxColors.fgSecondary,
-                      ),
-                    ),
-                  ),
-                ],
-              ),
+              title: FiatCurrencyLabel(currency: this.currency),
               contentPadding: const EdgeInsets.only(
                 left: Space.s300,
                 right: Space.s400,
@@ -1428,6 +1404,40 @@ class _FiatCurrencyRow extends StatelessWidget {
             ),
     );
   }
+}
+
+/// A fiat currency on one line: its code, then its name.
+class FiatCurrencyLabel extends StatelessWidget {
+  const FiatCurrencyLabel({super.key, required this.currency});
+
+  final FiatCurrency currency;
+
+  @override
+  Widget build(BuildContext context) => Row(
+    children: [
+      SizedBox(
+        width: Space.s700,
+        child: Text(
+          this.currency.code,
+          style: Fonts.fontUI.copyWith(
+            fontSize: Fonts.size300,
+            fontVariations: [Fonts.weightMedium],
+            color: LxColors.foreground,
+          ),
+        ),
+      ),
+      Expanded(
+        child: Text(
+          this.currency.name,
+          overflow: TextOverflow.ellipsis,
+          style: Fonts.fontUI.copyWith(
+            fontSize: Fonts.size200,
+            color: LxColors.fgSecondary,
+          ),
+        ),
+      ),
+    ],
+  );
 }
 
 /// Fades each edge of a vertical scrollable [child] into [color] when there is
