@@ -795,6 +795,11 @@ pub struct PayOfferPreflightRequest {
     // but rare, due to offers not setting amounts often
     #[serde(alias = "fallback_amount")]
     pub amount: Amount,
+    /// An optional BOLT 12 `payer_note` included with the invoice request and
+    /// visible to the recipient. Must match [`PayOfferRequest::payer_note`].
+    // compat: Added in node-v0.10.11
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub payer_note: Option<BoundedString>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -806,17 +811,9 @@ pub struct PayOfferPreflightResponse {
     /// we had to reach `htlc_minimum_msat` for some intermediate hops.
     pub amount: Amount,
     /// The total amount of fees to-be-paid for the pre-flighted [`Offer`].
-    ///
-    /// Since we only approximate the route atm, we likely underestimate the
-    /// actual fee.
     pub fees: Amount,
-    /// The route this offer will be paid over.
-    ///
-    /// Because we don't yet fetch the actual BOLT 12 invoice during preflight,
-    /// this route is only an approximation of the final route (we can only
-    /// route to the last public node before the offer's blinded path begins).
+    /// The route used in the preflight, to be used for informational purposes.
     // Added in node,lsp-v0.7.8
-    // TODO(max): We don't actually pay over this route.
     pub route: LxRoute,
 }
 

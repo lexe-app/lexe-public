@@ -788,6 +788,7 @@ impl TryFrom<PayOfferPreflightRequest> for PayOfferPreflightRequestRs {
             offer: OfferRs::from_str(&value.offer)
                 .context("Failed to parse offer")?,
             amount: Amount::try_from_sats_u64(value.amount_sats)?,
+            payer_note: None,
         })
     }
 }

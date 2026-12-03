@@ -4,6 +4,7 @@ use anyhow::ensure;
 use lexe_api::{
     budget::ClientPk,
     types::{
+        bolt12_invoice::Bolt12Invoice,
         bounded_string::BoundedString,
         invoice::Invoice,
         offer::Offer,
@@ -15,13 +16,13 @@ use lexe_api::{
     },
 };
 use lexe_common::{ByteArray, ln::amount::Amount, time::TimestampMs};
+use lightning::events::PaymentFailureReason;
 #[cfg(doc)] // Adding these imports significantly reduces doc comment noise
 use lightning::{
     events::Event::{PaymentFailed, PaymentSent},
     events::PaymentPurpose,
     ln::channelmanager::ChannelManager,
 };
-use lightning::{events::PaymentFailureReason, ln::outbound_payment::Retry};
 #[cfg(test)]
 use proptest_derive::Arbitrary;
 use serde::{Deserialize, Serialize};
@@ -33,9 +34,6 @@ use crate::{
     command::{pay_invoice, pay_offer},
     payments::manager::PaymentsManager,
 };
-
-/// The retry strategy we pass to LDK for outbound Lightning payments.
-pub const OUTBOUND_PAYMENT_RETRY_STRATEGY: Retry = Retry::Attempts(5);
 
 /// Default max retry attempts for Lexe-managed payment retries.
 pub(crate) const DEFAULT_MAX_RETRY_ATTEMPTS: u8 = 5;
@@ -422,9 +420,9 @@ pub struct OutboundOfferPaymentV2 {
     // compat: Renamed in node-v0.10.5
     #[serde(rename = "client_id", alias = "client_payment_id")]
     pub client_payment_id: ClientPaymentId,
-    /// The payment hash encoded in the BOLT12 invoice. Since we don't fetch
-    /// the BOLT12 invoice before registering the offer payment, this field
-    /// is populated iff. the status is `Completed`.
+    /// The payment hash encoded in the BOLT12 invoice.
+    // compat: Before node-v0.10.11, LDK fetched the invoice, and this was set
+    // only once `Completed`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub hash: Option<PaymentHash>,
     /// The payment preimage, which serves as proof-of-payment.
@@ -457,7 +455,8 @@ pub struct OutboundOfferPaymentV2 {
     /// Set to `Some(...)` on first persist.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub created_at: Option<TimestampMs>,
-    /// When the offer expires. `None` if the offer has no absolute_expiry.
+    /// When the invoice or offer expires, whichever is first.
+    // compat: Before node-v0.10.11, this was the offer's expiry, if any.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub expires_at: Option<TimestampMs>,
     /// When this payment either `Completed` or `Failed`.
@@ -483,22 +482,19 @@ pub enum OutboundOfferPaymentStatus {
 }
 
 impl OutboundOfferPaymentV2 {
-    /// Create a new outbound invoice payment.
+    /// Create a new outbound offer payment.
     ///
     /// - `amount` is the total amount paid, excluding fees. May be greater than
     ///   the invoiced amount if the payer had to reach `htlc_minimum_msat`
     ///   limits.
-    /// - `routing_fee` is (currently) an underestimate of the total Lightning
-    ///   routing fees paid, since we can't completely route the payment before
-    ///   actually fetching the BOLT12 Invoice. Instead these are only the fees
-    ///   required to reach last public node on the route, before the blinded
-    ///   hops.
+    /// - `routing_fee` is the total Lightning routing fees paid.
     //
     // Event sources:
     // - `pay_offer` API
     pub fn new(
         client_payment_id: ClientPaymentId,
         offer: Offer,
+        invoice: Arc<Bolt12Invoice>,
         kind: PaymentKind,
         amount: Amount,
         quantity: Option<NonZeroU64>,
@@ -515,10 +511,13 @@ impl OutboundOfferPaymentV2 {
         let personal_note = personal_note.map(BoundedString::into_inner);
 
         let offer_id = offer.id();
-        let expires_at = offer.expires_at();
+        let invoice_expires_at = invoice.saturating_expires_at();
+        let expires_at = offer
+            .expires_at()
+            .map_or(invoice_expires_at, |at| at.min(invoice_expires_at));
         let oop = Self {
             client_payment_id,
-            hash: None,
+            hash: Some(invoice.payment_hash()),
             preimage: None,
             offer_id,
             kind,
@@ -527,7 +526,7 @@ impl OutboundOfferPaymentV2 {
             status: OutboundOfferPaymentStatus::Pending,
             failure: None,
             created_at: None,
-            expires_at,
+            expires_at: Some(expires_at),
             finalized_at: None,
         };
 
@@ -539,7 +538,7 @@ impl OutboundOfferPaymentV2 {
             address: None,
             invoice: None,
             offer: Some(Arc::new(offer)),
-            bolt12_invoice: None,
+            bolt12_invoice: Some(invoice),
             client_pk,
             nwc_client_pk,
             payer_name,

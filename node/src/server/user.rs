@@ -542,15 +542,22 @@ pub(super) async fn pay_offer(
     State(state): State<Arc<RouterState>>,
     LxJson(req): LxJson<PayOfferRequest>,
 ) -> Result<LxJson<PayOfferResponse>, NodeApiError> {
+    let user_exists_fn = state.user_cache.user_exists_fn();
+    let caller = PayCaller::UserNode {
+        lsp_info: &state.lsp_info,
+        user_exists_fn: &user_exists_fn,
+        partners: &state.partners,
+        user_pk: &state.user_pk,
+    };
     lexe_ln::command::pay_offer(
         req,
+        caller,
         &state.router,
         &state.channel_manager,
+        &state.offers_handler,
         &state.payments_manager,
-        &state.chain_monitor,
         &state.network_graph,
-        Some(state.lsp_info.lsp_fees()),
-        &state.lsp_info.node_pk,
+        &state.chain_monitor,
         auth.client_pk(),
     )
     .await
@@ -563,15 +570,22 @@ pub(super) async fn pay_offer_preflight(
     State(state): State<Arc<RouterState>>,
     LxJson(req): LxJson<PayOfferPreflightRequest>,
 ) -> Result<LxJson<PayOfferPreflightResponse>, NodeApiError> {
+    let user_exists_fn = state.user_cache.user_exists_fn();
+    let caller = PayCaller::UserNode {
+        lsp_info: &state.lsp_info,
+        user_exists_fn: &user_exists_fn,
+        partners: &state.partners,
+        user_pk: &state.user_pk,
+    };
     lexe_ln::command::pay_offer_preflight(
         req,
+        caller,
         &state.router,
         &state.channel_manager,
+        &state.offers_handler,
         &state.payments_manager,
-        &state.chain_monitor,
         &state.network_graph,
-        Some(state.lsp_info.lsp_fees()),
-        &state.lsp_info.node_pk,
+        &state.chain_monitor,
         auth.client_pk(),
     )
     .await

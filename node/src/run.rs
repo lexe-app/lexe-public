@@ -740,7 +740,7 @@ impl UserNode {
         let (process_events_tx, process_events_rx) = notify::channel();
 
         // Init onion messenger
-        let offers_msg_handler = Arc::new(OffersHandler::new(
+        let offers_handler = Arc::new(OffersHandler::new(
             channel_manager.clone(),
             keys_manager.clone(),
             network.to_bitcoin(),
@@ -755,7 +755,7 @@ impl UserNode {
             logger.clone(),
             channel_manager.clone(),
             message_router,
-            offers_msg_handler,
+            offers_handler.clone(),
             async_payments_msg_handler,
             dns_resolver,
             custom_onion_msg_handler,
@@ -921,6 +921,7 @@ impl UserNode {
             esplora: esplora.clone(),
             channel_manager: channel_manager.clone(),
             peer_manager: peer_manager.clone(),
+            offers_handler,
             keys_manager: keys_manager.clone(),
             payments_manager: payments_manager.clone(),
             network_graph: network_graph.clone(),

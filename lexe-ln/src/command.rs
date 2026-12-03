@@ -36,6 +36,7 @@ use lexe_api::{
     server::client_authz::VerifiedClientAuthorization,
     types::{
         Empty,
+        bolt12_invoice::Bolt12Invoice,
         bounded_string::BoundedString,
         continuation::LdkRouteValues,
         invoice::Invoice,
@@ -83,8 +84,7 @@ use lexe_tls::{
 use lexe_tokio::events_bus::{EventsBus, EventsRx};
 use lightning::{
     ln::{
-        channel_state::ChannelDetails,
-        channelmanager::OptionalOfferPaymentParams,
+        channel_state::ChannelDetails, channelmanager::provided_init_features,
         msgs::RoutingMessageHandler, outbound_payment::RetryableSendFailure,
         peer_handler::PeerDetails,
     },
@@ -107,14 +107,14 @@ use crate::{
     close_fee, constants,
     esplora::FeeEstimates,
     keys_manager::LexeKeysManager,
+    offers::OffersHandler,
     payments::{
         PaymentV2, PaymentWithMetadata,
         inbound::InboundInvoicePaymentV2,
         manager::{LnInvoice, NewPaymentResult, PaymentsManager, RetryParams},
         outbound::{
-            LxOutboundPaymentFailure, OUTBOUND_PAYMENT_RETRY_STRATEGY,
-            OutboundInvoicePaymentStatus, OutboundInvoicePaymentV2,
-            OutboundOfferPaymentV2,
+            LxOutboundPaymentFailure, OutboundInvoicePaymentStatus,
+            OutboundInvoicePaymentV2, OutboundOfferPaymentV2,
         },
     },
     persister,
@@ -1108,7 +1108,6 @@ where
             first_hop_fee_policy,
         ),
     };
-    let hash = oipwm.payment.hash;
     let id = oipwm.payment.id();
 
     // Extract invoice for retry state. For outbound invoice payments, the
@@ -1117,13 +1116,14 @@ where
         .metadata
         .invoice
         .clone()
+        .map(LnInvoice::Bolt11)
         .expect("Outbound invoice payment must have invoice in metadata");
 
     // Pre-flight looks good, now we can register this payment in the Lexe
     // payments manager. This also checks the caller's budget.
     let pwm = oipwm.into_enum();
     let retry = RetryParams {
-        invoice: LnInvoice::Bolt11(invoice.clone()),
+        invoice: invoice.clone(),
         amount: intended_amount,
         first_hop_fee_policy,
         first_hop_fee,
@@ -1139,7 +1139,33 @@ where
             }),
     };
 
-    // TODO(phlip9): handle the case where we crash here before the channel
+    send_first_attempt(
+        channel_manager,
+        payments_manager,
+        id,
+        &invoice,
+        ldk_route,
+    )
+    .await?;
+    Ok(PayInvoiceResponse { created_at })
+}
+
+/// Send a newly registered payment's first attempt with Lexe-managed retries.
+/// If LDK rejects the send, it doesn't track the payment and won't emit
+/// `PaymentFailed`, so we fail the payment here.
+async fn send_first_attempt<CM, PS, FRA>(
+    channel_manager: &CM,
+    payments_manager: &PaymentsManager<CM, PS, FRA>,
+    id: PaymentId,
+    invoice: &LnInvoice,
+    route: Route,
+) -> anyhow::Result<()>
+where
+    CM: LexeChannelManager<PS>,
+    PS: LexePaymentsPersister,
+    FRA: LexeFiatRatesApi,
+{
+    // TODO(phlip9): handle the case where we crash before the channel
     // manager persists. We'll be left with a payment that gets stuck `Pending`
     // -> `Abandoning` forever, since the `channel_manager` doesn't know about
     // it and so won't emit a `PaymentFailed` event to finalize.
@@ -1151,65 +1177,51 @@ where
     // With send_payment_with_route, we track in-flight state in-memory.
     // Handle crash scenario where payment is in-flight but status is `Pending`.
 
-    // NOTE(phlip9): we rely on `payment_id == payment_hash` to disambiguate
-    // invoice/spontaneous payments from offer payments.
-    let ldk_payment_id = lightning::ln::channelmanager::PaymentId::from(hash);
+    // If this request is canceled at an `.await` before
+    // `send_payment_with_route`, the registered payment stays unsent and never
+    // finalizes.
+    let ldk_id = id
+        .ldk_outbound_id()
+        .context("Not an outbound Lightning payment")?;
 
-    // Send the payment using send_payment_with_route (Lexe manages retries).
-    let recipient_fields = RouteTarget::Bolt11(&invoice)
-        .recipient_onion(ldk_route.get_total_amount());
+    let recipient_fields = invoice
+        .route_target()
+        .recipient_onion(route.get_total_amount());
     let send_result = channel_manager.send_payment_with_route(
-        ldk_route,
-        lightning::types::payment::PaymentHash::from(hash),
+        route,
+        invoice.payment_hash(),
         recipient_fields,
-        ldk_payment_id,
+        ldk_id,
     );
-    match send_result {
+    let err = match send_result {
         Ok(()) => {
-            info!(%hash, "Success: OIP initiated with Lexe-managed retries");
-            Ok(PayInvoiceResponse { created_at })
+            info!(%id, "Success: payment initiated with Lexe-managed retries");
+            return Ok(());
         }
-        Err(RetryableSendFailure::DuplicatePayment) => {
-            // This should never happen because we should have already checked
-            // for uniqueness when registering the new payment above. If it
-            // somehow does, we should let the first payment follow its course,
-            // and wait for a PaymentSent or PaymentFailed event.
-            Err(anyhow!("Somehow got DuplicatePayment error (OIP {hash})"))
-        }
-        Err(RetryableSendFailure::PaymentExpired) => {
-            // We've already checked the expiry of the invoice to be paid, but
-            // perhaps there was a TOCTOU race? Regardless, if this variant is
-            // returned, LDK does not track the payment and thus will not emit a
-            // PaymentFailed later, so we should fail the payment now.
-            payments_manager
-                .send_failed(id, LxOutboundPaymentFailure::Expired)
-                .await
-                .context("(PaymentExpired) Could not register failure")?;
-            Err(anyhow!("LDK returned PaymentExpired (OIP {hash})"))
-        }
-        Err(RetryableSendFailure::RouteNotFound) => {
-            // It appears that if this variant is returned, LDK does not track
-            // the payment, so we should fail the payment immediately.
-            // If the user wants to retry, they'll need to ask the recipient to
-            // generate a new invoice. TODO(max): Is this really what we want?
-            payments_manager
-                .send_failed(id, LxOutboundPaymentFailure::NoRoute)
-                .await
-                .context("(RouteNotFound) Could not register failure")?;
-            Err(anyhow!("LDK returned RouteNotFound (OIP {hash})"))
-        }
-        Err(RetryableSendFailure::OnionPacketSizeExceeded) => {
-            // If the metadata causes us to exceed the maximum onion packet
-            // size, it probably isn't possible to pay this. Fail the payment.
-            payments_manager
-                .send_failed(id, LxOutboundPaymentFailure::MetadataTooLarge)
-                .await
-                .context(
-                    "(OnionPacketSizeExceeded) Could not register failure",
-                )?;
-            Err(anyhow!("LDK returned OnionPacketSizeExceeded (OIP {hash})"))
-        }
-    }
+        Err(err) => err,
+    };
+
+    let failure = match err {
+        // This should never happen because we should have already checked
+        // for uniqueness when registering the new payment. If it somehow
+        // does, we should let the first payment follow its course, and wait
+        // for a PaymentSent or PaymentFailed event.
+        RetryableSendFailure::DuplicatePayment =>
+            bail!("Somehow got DuplicatePayment error ({id})"),
+        RetryableSendFailure::PaymentExpired =>
+            LxOutboundPaymentFailure::Expired,
+        // If the user wants to retry, they'll need to ask the recipient to
+        // generate a new invoice. TODO(max): Is this really what we want?
+        RetryableSendFailure::RouteNotFound =>
+            LxOutboundPaymentFailure::NoRoute,
+        RetryableSendFailure::OnionPacketSizeExceeded =>
+            LxOutboundPaymentFailure::MetadataTooLarge,
+    };
+    payments_manager
+        .send_failed(id, failure)
+        .await
+        .with_context(|| format!("({err:?}) Could not register failure"))?;
+    Err(anyhow!("LDK returned {err:?} ({id})"))
 }
 
 /// A mirror of [`PayInvoicePreflightResponse`] carrying a raw [`Route`],
@@ -1394,13 +1406,13 @@ where
 #[instrument(skip_all, name = "(pay-offer)")]
 pub async fn pay_offer<CM, PS, FRA>(
     req: PayOfferRequest,
+    caller: PayCaller<'_>,
     router: &RouterType,
     channel_manager: &CM,
+    offers_handler: &OffersHandler<CM>,
     payments_manager: &PaymentsManager<CM, PS, FRA>,
-    chain_monitor: &LexeChainMonitorType<PS>,
     network_graph: &NetworkGraphType,
-    lsp_fees: Option<LspFees>,
-    lsp_node_pk: &NodePk,
+    chain_monitor: &LexeChainMonitorType<PS>,
     client_pk: Option<ClientPk>,
 ) -> anyhow::Result<PayOfferResponse>
 where
@@ -1413,13 +1425,13 @@ where
     let wait_timeout = req.wait_timeout;
     let resp = pay_offer_start(
         req,
+        caller,
         router,
         channel_manager,
+        offers_handler,
         payments_manager,
-        chain_monitor,
         network_graph,
-        lsp_fees,
-        lsp_node_pk,
+        chain_monitor,
         client_pk,
     )
     .await?;
@@ -1430,13 +1442,13 @@ where
 /// Register and send an offer payment, or find the existing one.
 async fn pay_offer_start<CM, PS, FRA>(
     req: PayOfferRequest,
+    caller: PayCaller<'_>,
     router: &RouterType,
     channel_manager: &CM,
+    offers_handler: &OffersHandler<CM>,
     payments_manager: &PaymentsManager<CM, PS, FRA>,
-    chain_monitor: &LexeChainMonitorType<PS>,
     network_graph: &NetworkGraphType,
-    lsp_fees: Option<LspFees>,
-    lsp_node_pk: &NodePk,
+    chain_monitor: &LexeChainMonitorType<PS>,
     client_pk: Option<ClientPk>,
 ) -> anyhow::Result<PayOfferResponse>
 where
@@ -1444,23 +1456,26 @@ where
     PS: LexePaymentsPersister,
     FRA: LexeFiatRatesApi,
 {
-    let offer = req.offer.clone();
-
-    // Pre-flight the offer payment (verify and partially route).
     let preflighted = pay_offer_preflight_inner(
         req,
+        caller,
         router,
         channel_manager,
+        offers_handler,
         payments_manager,
-        chain_monitor,
         network_graph,
-        lsp_fees,
-        lsp_node_pk,
+        chain_monitor,
         client_pk,
     )
     .await?;
 
-    let (oopwm, _route, routing_context) = match preflighted {
+    let (
+        oopwm,
+        intended_amount,
+        ldk_route,
+        first_hop_fee,
+        first_hop_fee_policy,
+    ) = match preflighted {
         PreflightedPayOffer::Exists { oopwm } => {
             let created_at =
                 oopwm.payment.created_at.context("Missing created_at")?;
@@ -1468,23 +1483,37 @@ where
         }
         PreflightedPayOffer::Ready {
             oopwm,
-            route,
-            routing_context,
-        } => (oopwm, route, routing_context),
+            intended_amount,
+            ldk_route,
+            lx_route: _,
+            first_hop_fee,
+            first_hop_fee_policy,
+        } => (
+            oopwm,
+            intended_amount,
+            ldk_route,
+            first_hop_fee,
+            first_hop_fee_policy,
+        ),
     };
-
-    // TODO(max): We should call chan_man.pay_for_offer_from_human_readable_name
-    // below if the offer was resolved via BIP353.
-    let _payer_name = &oopwm.metadata.payer_name;
-    let payer_note = oopwm.metadata.message.clone();
-
     let id = oopwm.payment.id();
+    let invoice = oopwm
+        .metadata
+        .bolt12_invoice
+        .clone()
+        .map(LnInvoice::Bolt12)
+        .expect("Outbound offer payment must have invoice in metadata");
 
     // Pre-flight looks good, now we can register this payment in the Lexe
     // payments manager. This also checks the caller's budget.
-    let new = payments_manager
-        .new_payment(oopwm.clone().into_enum(), None)
-        .await?;
+    let pwm = oopwm.into_enum();
+    let retry = RetryParams {
+        invoice: invoice.clone(),
+        amount: intended_amount,
+        first_hop_fee_policy,
+        first_hop_fee,
+    };
+    let new = payments_manager.new_payment(pwm, Some(retry)).await?;
 
     // Idempotency: return existing payment if already paid.
     let created_at = match new {
@@ -1495,56 +1524,14 @@ where
             }),
     };
 
-    // Instruct the LDK channel manager to pay this offer, letting LDK handle
-    // fetching the BOLT12 Invoice, routing, and retrying.
-
-    let params = OptionalOfferPaymentParams {
-        route_params_config: routing_context
-            .route_params_config(oopwm.payment.amount),
-        payer_note,
-        retry_strategy: OUTBOUND_PAYMENT_RETRY_STRATEGY,
-    };
-
-    let result = channel_manager.pay_for_offer(
-        &offer.0,
-        Some(oopwm.payment.amount.msat()),
-        oopwm.payment.ldk_id(),
-        params,
-    );
-
-    // Channel manager returned an error
-    if let Err(err) = result {
-        use lightning::offers::parse::Bolt12SemanticError as LdkErr;
-
-        use crate::payments::outbound::LxOutboundPaymentFailure as LxErr;
-
-        let reason = match err {
-            // This should never happen, since we already checked for this
-            // payment id in the payments manager.
-            LdkErr::DuplicatePaymentId => {
-                debug_panic_release_log!(
-                    "LDK believes offer payment is a duplicate, but Lexe does not"
-                );
-                LxErr::LexeErr
-            }
-            // Should be very rare, but may be a TOCTOU issue
-            LdkErr::AlreadyExpired => LxErr::Expired,
-            // Offer uses unknown features
-            LdkErr::UnknownRequiredFeatures => LxErr::UnknownFeatures,
-            // LDK didn't like something about the offer
-            _ => LxErr::InvalidOffer,
-        };
-
-        // Fail the payment
-        payments_manager
-            .send_failed(id, reason)
-            .await
-            .context("Could not register failure")?;
-
-        return Err(anyhow!("Invalid offer: {err:?}"));
-    }
-
-    info!("Success: outbound offer payment initiated");
+    send_first_attempt(
+        channel_manager,
+        payments_manager,
+        id,
+        &invoice,
+        ldk_route,
+    )
+    .await?;
     Ok(PayOfferResponse { created_at })
 }
 
@@ -1576,13 +1563,13 @@ async fn wait_for_payment<CM, PS, FRA>(
 #[instrument(skip_all, name = "(pay-offer-preflight)")]
 pub async fn pay_offer_preflight<CM, PS, FRA>(
     req: PayOfferPreflightRequest,
+    caller: PayCaller<'_>,
     router: &RouterType,
     channel_manager: &CM,
+    offers_handler: &OffersHandler<CM>,
     payments_manager: &PaymentsManager<CM, PS, FRA>,
-    chain_monitor: &LexeChainMonitorType<PS>,
     network_graph: &NetworkGraphType,
-    lsp_fees: Option<LspFees>,
-    lsp_node_pk: &NodePk,
+    chain_monitor: &LexeChainMonitorType<PS>,
     client_pk: Option<ClientPk>,
 ) -> anyhow::Result<PayOfferPreflightResponse>
 where
@@ -1594,7 +1581,7 @@ where
         client_payment_id: req.client_payment_id,
         offer: req.offer,
         amount: req.amount,
-        payer_note: None,
+        payer_note: req.payer_note,
 
         // User note, kind, metadata, and wait not relevant for pre-flight.
         personal_note: None,
@@ -1605,13 +1592,13 @@ where
 
     let preflighted = pay_offer_preflight_inner(
         req,
+        caller,
         router,
         channel_manager,
+        offers_handler,
         payments_manager,
-        chain_monitor,
         network_graph,
-        lsp_fees,
-        lsp_node_pk,
+        chain_monitor,
         client_pk,
     )
     .await?;
@@ -1620,9 +1607,7 @@ where
         PreflightedPayOffer::Exists { .. } =>
             Err(anyhow!("This offer payment was already made")),
         PreflightedPayOffer::Ready {
-            oopwm,
-            route,
-            routing_context: _,
+            oopwm, lx_route, ..
         } => {
             let amount = oopwm.payment.amount;
             let fees = oopwm.payment.routing_fee;
@@ -1636,7 +1621,7 @@ where
             Ok(PayOfferPreflightResponse {
                 amount,
                 fees,
-                route,
+                route: lx_route,
             })
         }
     }
@@ -1940,12 +1925,16 @@ where
     } else {
         lightning_balance.max_sendable
     };
+    validate::has_sendable_balance(
+        intended_amount,
+        lightning_balance.usable,
+        max_sendable,
+    )?;
     validate::outbound_lightning_amount(
         router,
         &routing_context,
         intended_amount,
         first_hop_fee_policy,
-        lightning_balance.usable,
         max_sendable,
     )
     .await?;
@@ -2000,10 +1989,17 @@ enum PreflightedPayOffer {
     /// This offer payment attempt is ready to send (validated and routed).
     Ready {
         oopwm: PaymentWithMetadata<OutboundOfferPaymentV2>,
-        route: LxRoute,
-        // TODO(phlip9): remove this when we route and retry BOLT12 offer
-        // payments ourselves.
-        routing_context: RoutingContext,
+        /// The amount the payee should receive, excluding fees. Routes may
+        /// deliver more to satisfy `htlc_minimum_msat`.
+        intended_amount: Amount,
+        /// The raw LDK route, needed for `send_payment_with_route`.
+        ldk_route: Route,
+        /// The Lexe route for client consumption.
+        lx_route: LxRoute,
+        /// The fee added to the route's first hop.
+        first_hop_fee: Amount,
+        /// The policy used to derive `first_hop_fee`.
+        first_hop_fee_policy: FirstHopFeePolicy,
     },
     /// This offer payment attempt already exists (possibly paid).
     Exists {
@@ -2011,15 +2007,17 @@ enum PreflightedPayOffer {
     },
 }
 
+/// Preflight (fetch the invoice, validate, and route) a new potential offer
+/// payment.
 async fn pay_offer_preflight_inner<CM, PS, FRA>(
     req: PayOfferRequest,
+    caller: PayCaller<'_>,
     router: &RouterType,
     channel_manager: &CM,
+    offers_handler: &OffersHandler<CM>,
     payments_manager: &PaymentsManager<CM, PS, FRA>,
-    chain_monitor: &LexeChainMonitorType<PS>,
     network_graph: &NetworkGraphType,
-    lsp_fees: Option<LspFees>,
-    lsp_node_pk: &NodePk,
+    chain_monitor: &LexeChainMonitorType<PS>,
     client_pk: Option<ClientPk>,
 ) -> anyhow::Result<PreflightedPayOffer>
 where
@@ -2027,10 +2025,10 @@ where
     PS: LexePaymentsPersister,
     FRA: LexeFiatRatesApi,
 {
-    let offer = req.offer;
+    let cid = req.client_payment_id;
 
     // Return early if we already tried paying with this client payment ID.
-    let payment_id = PaymentId::OfferSend(req.client_payment_id);
+    let payment_id = PaymentId::OfferSend(cid);
     let maybe_existing_payment = payments_manager
         .get_payment(&payment_id)
         .await
@@ -2052,6 +2050,8 @@ where
                 )),
         }
     }
+
+    let offer = &req.offer;
 
     // Fail early if offer is expired.
     ensure!(!offer.is_expired(), "Offer has expired");
@@ -2087,22 +2087,47 @@ where
     let channels = channel_manager.list_channels();
     let num_channels = channels.len();
     let (lightning_balance, num_usable_channels) =
-        balance::all_channel_balances(chain_monitor, &channels, lsp_fees);
+        balance::all_channel_balances(
+            chain_monitor,
+            &channels,
+            caller.lsp_info().map(LspInfo::lsp_fees),
+        );
 
-    // Check that the user has at least one usable channel.
+    // Check that the user can send before we ask the payee for an invoice.
     validate::has_usable_channels(num_channels, num_usable_channels)?;
+    validate::has_sendable_balance(
+        amount,
+        lightning_balance.usable,
+        lightning_balance.max_sendable,
+    )?;
+
+    // TODO(max): Set the invoice request's human-readable name if the offer
+    // was resolved via BIP353.
+    let payer_note = req.payer_note.as_deref().map(str::to_owned);
+    let invoice = offers_handler
+        .fetch_invoice(
+            &mut SysRng::new(),
+            &offer.0,
+            amount,
+            quantity,
+            payer_note,
+            cid,
+        )
+        .await
+        .map(Bolt12Invoice)
+        .context("Couldn't fetch the offer's invoice")?;
+    validate::offer_invoice(
+        &invoice,
+        &req,
+        quantity,
+        channel_manager,
+        offers_handler,
+    )?;
 
     // Construct payment parameters, which are amount-agnostic.
-    //
-    // Since we don't fetch the BOLT12 invoice in preflight yet, we can only
-    // simulate routing to the first public node in the offer. We also don't
-    // have the blinded path info yet, so this is clearly imperfect as we don't
-    // know the full routing fees, min/max htlc, etc...
-    let route_target = offer
-        .preflight_routable_node(&network_graph.read_only(), lsp_node_pk)?;
     let previously_failed_channels = Vec::new();
     let payment_params = route::build_payment_params(
-        RouteTarget::Node(route_target),
+        RouteTarget::Bolt12(&invoice),
         Some(num_usable_channels),
         previously_failed_channels,
     )
@@ -2112,7 +2137,7 @@ where
     let routing_context =
         RoutingContext::from_payment_params(channel_manager, payment_params);
 
-    // TODO(nicole): wire partner fees
+    // TODO(phlip9): Charge first-hop fees on offers
     let first_hop_fee_policy = FirstHopFeePolicy::ZERO;
 
     // Check that the amount is OK wrt `max_sendable`.
@@ -2121,18 +2146,14 @@ where
         &routing_context,
         amount,
         first_hop_fee_policy,
-        lightning_balance.usable,
         lightning_balance.max_sendable,
     )
     .await?;
 
-    // Try to find a Route with the full intended amount (well, to the first
-    // publicly routable node so this will underestimate the route cost by
-    // whatever the blinded hops charge).
     let validate::ValidatedRoute {
         ldk_route,
         lx_route,
-        ..
+        first_hop_fee,
     } = validate::can_route_amount(
         router,
         network_graph,
@@ -2142,19 +2163,18 @@ where
     )
     .await?;
 
-    let amount = route::amount(&ldk_route);
-    let routing_fee = route::fees(&ldk_route);
     req.kind.expect_rail_or_unknown(PaymentRail::Offer)?;
 
     // TODO(max): Include `payer_name` in `PayOfferRequest`
     let payer_name = None;
     let oopwm = OutboundOfferPaymentV2::new(
-        req.client_payment_id,
-        offer,
+        cid,
+        req.offer,
+        Arc::new(invoice),
         req.kind,
-        amount,
+        route::amount(&ldk_route),
         quantity,
-        routing_fee,
+        route::fees(&ldk_route),
         payer_name,
         req.payer_note,
         req.personal_note,
@@ -2165,8 +2185,11 @@ where
 
     Ok(PreflightedPayOffer::Ready {
         oopwm,
-        route: lx_route,
-        routing_context,
+        intended_amount: amount,
+        ldk_route,
+        lx_route,
+        first_hop_fee,
+        first_hop_fee_policy,
     })
 }
 
@@ -2199,8 +2222,8 @@ where
          pre-0.10.2 version of Lexe, of which neither support payer proofs.",
     )?;
 
-    // We pay offers via LDK's `pay_for_offer`, which derives the payer signing
-    // key from our `ExpandedKey`, so `prove_payer_derived` can re-derive it.
+    // Our invoice requests derive the payer signing key from our
+    // `ExpandedKey`, so `prove_payer_derived` can re-derive it.
     let paid_invoice = PaidBolt12Invoice::Bolt12Invoice(invoice.0.clone());
     let mut builder = paid_invoice
         .prove_payer_derived(
@@ -2350,19 +2373,10 @@ mod validate {
         Ok(())
     }
 
-    /// Check various bounds on the amount so the user gets an error message
-    /// rather than a routing failure:
-    /// - They don't have a zero usable Lightning balance, in which case they
-    ///   can't send anything.
-    /// - If their usable balance is non-zero but `max_sendable` is zero, return
-    ///   an error telling them their funds are in the channel reserve.
-    /// - If the amount they're trying to send is greater than `max_sendable`,
-    ///   return an error telling them the maximum they can send.
-    pub(super) async fn outbound_lightning_amount(
-        router: &RouterType,
-        routing_context: &RoutingContext,
+    /// Check that the user can send at all, so they get a balance error rather
+    /// than a routing failure.
+    pub(super) fn has_sendable_balance(
         amount: Amount,
-        first_hop_fee_policy: FirstHopFeePolicy,
         usable_lightning_balance: Amount,
         max_sendable: Amount,
     ) -> anyhow::Result<()> {
@@ -2375,12 +2389,23 @@ mod validate {
 
         // If they have a balance but not enough to exceed the channel reserve,
         // return a dedicated error message, instead of "cannot find route".
-        if usable_lightning_balance > Amount::ZERO
-            && max_sendable == Amount::ZERO
-        {
+        if max_sendable == Amount::ZERO {
             return Err(InsufficientBalance::InChannelReserve { amount }.into());
         }
 
+        Ok(())
+    }
+
+    /// If the amount the user is trying to send is greater than
+    /// `max_sendable`, return an error telling them the maximum they can send,
+    /// rather than a routing failure.
+    pub(super) async fn outbound_lightning_amount(
+        router: &RouterType,
+        routing_context: &RoutingContext,
+        amount: Amount,
+        first_hop_fee_policy: FirstHopFeePolicy,
+        max_sendable: Amount,
+    ) -> anyhow::Result<()> {
         if amount <= max_sendable {
             return Ok(());
         }
@@ -2486,6 +2511,72 @@ mod validate {
             lx_route,
             first_hop_fee,
         })
+    }
+
+    /// Checks that `invoice` is valid to pay for `req`.
+    ///
+    /// A client can pass back an invoice from an earlier preflight of the same
+    /// `cid`, which still passes [`OffersHandler::is_requested_invoice`], so
+    /// this also checks that the invoice's fields match `req`.
+    pub(super) fn offer_invoice<CM, PS>(
+        invoice: &Bolt12Invoice,
+        req: &PayOfferRequest,
+        quantity: Option<NonZeroU64>,
+        channel_manager: &CM,
+        offers_handler: &OffersHandler<CM>,
+    ) -> anyhow::Result<()>
+    where
+        CM: LexeChannelManager<PS>,
+        PS: LexePersister,
+    {
+        let cid = req.client_payment_id;
+        let invoice = &invoice.0;
+
+        // The request and feature checks mirror LDK's on a received invoice:
+        // <https://github.com/lexe-app/rust-lightning/blob/0cf6f80520d3b15aae886f29b9225ef13f20b326/lightning/src/offers/flow.rs#L506-L514>
+        // <https://github.com/lexe-app/rust-lightning/blob/0cf6f80520d3b15aae886f29b9225ef13f20b326/lightning/src/ln/outbound_payment.rs#L1126-L1131>
+        // <https://github.com/lexe-app/rust-lightning/blob/0cf6f80520d3b15aae886f29b9225ef13f20b326/lightning/src/ln/channelmanager.rs#L18281-L18283>
+        ensure!(
+            offers_handler.is_requested_invoice(invoice, cid),
+            "Invoice wasn't requested for this payment"
+        );
+        let features =
+            provided_init_features(&channel_manager.get_current_config())
+                .to_context();
+        ensure!(
+            !invoice
+                .invoice_features()
+                .requires_unknown_bits_from(&features),
+            "Invoice requires unknown features"
+        );
+        ensure!(!invoice.is_expired(), "Invoice has expired");
+
+        ensure!(
+            invoice.offer_id() == Some(req.offer.0.id()),
+            "Invoice is for another offer"
+        );
+        ensure!(
+            invoice.amount_msats() == req.amount.msat(),
+            "Invoice amount doesn't match the payment's"
+        );
+        ensure!(
+            invoice.quantity() == quantity.map(NonZeroU64::get),
+            "Invoice quantity doesn't match the payment's"
+        );
+        let payer_note = invoice.payer_note().map(|note| note.0);
+        ensure!(
+            payer_note == req.payer_note.as_deref(),
+            "Invoice payer note doesn't match the payment's"
+        );
+
+        // If these match, `PaymentId::from_ldk_event` mistakes the events for a
+        // BOLT11 payment.
+        ensure!(
+            invoice.payment_hash().0 != cid.0,
+            "Invoice payment hash collides with the payment id"
+        );
+
+        Ok(())
     }
 
     /// Validate the partner fee params on an inbound payment, computing the

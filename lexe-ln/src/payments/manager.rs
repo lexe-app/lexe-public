@@ -264,14 +264,14 @@ pub enum LnInvoice {
 }
 
 impl LnInvoice {
-    fn route_target(&self) -> RouteTarget<'_> {
+    pub fn route_target(&self) -> RouteTarget<'_> {
         match self {
             Self::Bolt11(invoice) => RouteTarget::Bolt11(invoice),
             Self::Bolt12(invoice) => RouteTarget::Bolt12(invoice),
         }
     }
 
-    fn payment_hash(&self) -> lightning::types::payment::PaymentHash {
+    pub fn payment_hash(&self) -> lightning::types::payment::PaymentHash {
         match self {
             Self::Bolt11(invoice) => invoice.payment_hash().into(),
             Self::Bolt12(invoice) => invoice.0.payment_hash(),
@@ -2489,7 +2489,9 @@ impl PaymentsData {
             }
             PaymentV2::OutboundOffer(oop) => {
                 // TODO(nicole): thread first_hop_fee for offers
-                if let Some(fee) = latest_first_hop_fee {
+                if let Some(fee) = latest_first_hop_fee
+                    && fee != Amount::ZERO
+                {
                     error!(
                         "Found in-flight state first_hop_fee of {fee} for a \
                          sent outbound offer payment ({id})."

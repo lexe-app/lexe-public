@@ -4,12 +4,15 @@ use anyhow::{Context, anyhow, ensure};
 use bech32::{
     EncodeError, Hrp, NoChecksum, primitives::decode::CheckedHrpstring,
 };
+use lexe_common::time::TimestampMs;
 use lexe_serde::base64_or_bytes::FromBase64;
 use lexe_std::const_assert_mem_size;
 use lightning::{
     offers::invoice::Bolt12Invoice as LdkBolt12Invoice, util::ser::Writeable,
 };
 use serde::{Deserialize, Deserializer, Serialize, Serializer, de};
+
+use crate::types::payments::PaymentHash;
 
 /// A BOLT12 invoice, sent by the payee in response to an invoice request for
 /// an [`Offer`].
@@ -27,8 +30,19 @@ impl Bolt12Invoice {
     const HRP: Hrp = Hrp::parse_unchecked("lni");
 
     #[inline]
+    pub fn payment_hash(&self) -> PaymentHash {
+        PaymentHash::from(self.0.payment_hash())
+    }
+
+    #[inline]
     pub fn to_bytes(&self) -> Vec<u8> {
         self.0.encode()
+    }
+
+    pub fn saturating_expires_at(&self) -> TimestampMs {
+        let expires_at =
+            self.0.created_at().saturating_add(self.0.relative_expiry());
+        TimestampMs::try_from(expires_at).unwrap_or(TimestampMs::MAX)
     }
 }
 

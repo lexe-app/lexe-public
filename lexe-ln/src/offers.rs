@@ -201,6 +201,23 @@ impl<OMH> OffersHandler<OMH> {
         }
         builder.build_and_sign()
     }
+
+    /// Whether `invoice` answers a [`Self::fetch_invoice`] request for `cid`
+    /// on our network.
+    pub fn is_requested_invoice(
+        &self,
+        invoice: &Bolt12Invoice,
+        cid: ClientPaymentId,
+    ) -> bool {
+        let expanded_key = self.keys_manager.get_expanded_key();
+        let verified_id =
+            invoice.verify_using_metadata(&expanded_key, &SECP256K1);
+        // The same keys request invoices on every network, so payer metadata
+        // alone doesn't pin the network.
+        invoice.is_for_offer()
+            && verified_id == Ok(PaymentId(cid.0))
+            && invoice.chain() == self.network.chain_hash()
+    }
 }
 
 impl<OMH: OffersMessageHandler> OffersMessageHandler for OffersHandler<OMH> {
@@ -228,15 +245,10 @@ impl<OMH: OffersMessageHandler> OffersMessageHandler for OffersHandler<OMH> {
         let result = match message {
             OffersMessage::Invoice(invoice) => {
                 let waiter = &state.waiters[&fetch_id];
-                let expanded_key = self.keys_manager.get_expanded_key();
-                let verified_cid = invoice
-                    .verify_using_metadata(&expanded_key, &SECP256K1)
-                    .ok()
-                    .map(|payment_id| ClientPaymentId(payment_id.0));
                 // Each request uses a fresh nonce, so `payer_signing_pubkey`
                 // uniquely identifies this fetch.
-                let is_for_request = invoice.is_for_offer()
-                    && verified_cid == Some(waiter.cid)
+                let is_for_request = self
+                    .is_requested_invoice(&invoice, waiter.cid)
                     && invoice.payer_signing_pubkey()
                         == waiter.payer_signing_pubkey;
                 if !is_for_request {
@@ -325,7 +337,7 @@ mod test {
         let h = Harness::new();
 
         // Another request under the same `cid`, as from an earlier preflight.
-        let other_request = h.request();
+        let other_request = h.request(&h.offer, bitcoin::Network::Bitcoin);
         let other_invoice = h.respond(&other_request);
         let mut context = None;
         let result = h
@@ -370,6 +382,26 @@ mod test {
             })
             .await;
         assert!(matches!(result, Err(FetchInvoiceError::Rejected(_))));
+    }
+
+    #[test]
+    fn is_requested_invoice() {
+        let h = Harness::new();
+        let request = h.request(&h.offer, bitcoin::Network::Bitcoin);
+        let invoice = h.respond(&request);
+        assert!(h.handler.is_requested_invoice(&invoice, CID));
+        let other_cid = ClientPaymentId([8; 32]);
+        assert!(!h.handler.is_requested_invoice(&invoice, other_cid));
+
+        // Requested by the same keys, but on another network.
+        let testnet_offer = OfferBuilder::new(h.payee.public_key())
+            .chain(bitcoin::Network::Testnet)
+            .amount_msats(1_000)
+            .build()
+            .unwrap();
+        let request = h.request(&testnet_offer, bitcoin::Network::Testnet);
+        let testnet_invoice = h.respond(&request);
+        assert!(!h.handler.is_requested_invoice(&testnet_invoice, CID));
     }
 
     #[tokio::test]
@@ -475,18 +507,24 @@ mod test {
             fetch.await
         }
 
-        /// A request for [`CID`], built as a fetch builds one.
-        fn request(&self) -> InvoiceRequest {
+        /// Builds an invoice request for [`CID`] on `network`.
+        fn request(
+            &self,
+            offer: &Offer,
+            network: bitcoin::Network,
+        ) -> InvoiceRequest {
             let expanded_key = self.keys_manager.get_expanded_key();
             let nonce =
                 Nonce::from_entropy_source(FastRngDerefHack::from_u64(1));
-            self.offer
+            offer
                 .request_invoice(
                     &expanded_key,
                     nonce,
                     &SECP256K1,
                     PaymentId(CID.0),
                 )
+                .unwrap()
+                .chain(network)
                 .unwrap()
                 .amount_msats(1_000)
                 .unwrap()

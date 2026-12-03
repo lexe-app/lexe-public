@@ -1,6 +1,5 @@
 use std::{fmt, num::NonZeroU64, str::FromStr};
 
-use anyhow::Context;
 use bitcoin::secp256k1;
 use lexe_common::{
     api::user::NodePk,
@@ -8,13 +7,9 @@ use lexe_common::{
     time::TimestampMs,
 };
 use lexe_std::const_assert_mem_size;
-use lightning::{
-    blinded_path::IntroductionNode,
-    offers::{
-        offer::{self, CurrencyCode},
-        parse::Bolt12ParseError,
-    },
-    routing::gossip::ReadOnlyNetworkGraph,
+use lightning::offers::{
+    offer::{self, CurrencyCode},
+    parse::Bolt12ParseError,
 };
 use serde::{Deserialize, Serialize};
 use serde_with::{DeserializeFromStr, SerializeDisplay};
@@ -235,45 +230,6 @@ impl Offer {
             Some((s_hrp, _)) => s_hrp.eq_ignore_ascii_case(HRP),
             _ => false,
         }
-    }
-
-    /// Some node we can route to during preflight.
-    pub fn preflight_routable_node(
-        &self,
-        network_graph: &ReadOnlyNetworkGraph,
-        lsp_node_pk: &NodePk,
-    ) -> anyhow::Result<NodePk> {
-        let paths = self.0.paths();
-        if paths.is_empty() {
-            // When there are no blinded paths, the offer MUST use a public
-            // routable node as its issuer signing key.
-            return self
-                .0
-                .issuer_signing_pubkey()
-                .map(NodePk)
-                .context("Offer is missing an issuer signing key");
-        }
-
-        // Look for a blinded path with a public routable node.
-        for path in self.0.paths() {
-            // Need to special case Lexe LSP to make smoketests pass where there
-            // are no public channels.
-            if let IntroductionNode::NodeId(node_id) = path.introduction_node()
-                && node_id == lsp_node_pk.as_inner()
-            {
-                return Ok(NodePk(*node_id));
-            }
-
-            // Look for a public node
-            if let Some(node_pk) = path
-                .public_introduction_node_id(network_graph)
-                .and_then(|node_id| node_id.as_pubkey().ok())
-            {
-                return Ok(NodePk(node_pk));
-            }
-        }
-
-        Err(anyhow::anyhow!("Offer is missing a public routable node"))
     }
 }
 
