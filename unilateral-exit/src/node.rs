@@ -312,8 +312,15 @@ impl RecoveryNode {
         }
 
         // Init onion messenger + peer manager.
-        let offers_msg_handler =
-            Arc::new(OffersHandler::new(channel_manager.clone()));
+        // The recovery node never fetches invoices, so the handler never
+        // needs to wake the peer manager.
+        let (process_events_tx, _) = notify::channel();
+        let offers_msg_handler = Arc::new(OffersHandler::new(
+            channel_manager.clone(),
+            keys_manager.clone(),
+            network.to_bitcoin(),
+            process_events_tx,
+        ));
         let async_payments_msg_handler = IgnoringMessageHandler {};
         let dns_resolver = IgnoringMessageHandler {};
         let custom_onion_msg_handler = IgnoringMessageHandler {};

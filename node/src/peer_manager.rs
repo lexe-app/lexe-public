@@ -46,6 +46,8 @@ impl NodePeerManager {
         onion_messenger: Arc<OnionMessengerType>,
         chain_monitor: Arc<ChainMonitorType>,
         logger: LexeTracingLogger,
+        process_events_tx: notify::Sender,
+        process_events_rx: notify::Receiver,
         shutdown: NotifyOnce,
     ) -> (Self, LxTask<()>) {
         let lightning_msg_handler = MessageHandler {
@@ -80,7 +82,6 @@ impl NodePeerManager {
             keys_manager,
         );
 
-        let (process_events_tx, process_events_rx) = notify::channel();
         let node_peer_manager = Self(Arc::new(Inner {
             peer_manager,
             process_events_tx,

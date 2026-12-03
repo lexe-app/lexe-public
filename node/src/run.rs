@@ -736,9 +736,16 @@ impl UserNode {
                 })?;
         }
 
+        // Used to wake the peer manager's process-events task.
+        let (process_events_tx, process_events_rx) = notify::channel();
+
         // Init onion messenger
-        let offers_msg_handler =
-            Arc::new(OffersHandler::new(channel_manager.clone()));
+        let offers_msg_handler = Arc::new(OffersHandler::new(
+            channel_manager.clone(),
+            keys_manager.clone(),
+            network.to_bitcoin(),
+            process_events_tx.clone(),
+        ));
         let async_payments_msg_handler = IgnoringMessageHandler {};
         let dns_resolver = IgnoringMessageHandler {};
         let custom_onion_msg_handler = IgnoringMessageHandler {};
@@ -762,6 +769,8 @@ impl UserNode {
             onion_messenger.clone(),
             chain_monitor.clone(),
             logger.clone(),
+            process_events_tx,
+            process_events_rx,
             shutdown.clone(),
         );
         static_tasks.push(process_events_task);
