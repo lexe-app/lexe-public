@@ -49,7 +49,10 @@ use lexe_tokio::{
 use lightning::events::Event::PaymentFailed;
 use lightning::{
     events::PaymentPurpose,
-    ln::{channelmanager::FailureCode, outbound_payment::RetryableSendFailure},
+    ln::{
+        channelmanager::{FailureCode, RecentPaymentDetails},
+        outbound_payment::RetryableSendFailure,
+    },
 };
 use tokio::{sync::MutexGuard, time::Instant};
 use tracing::{debug, error, info, info_span, instrument, warn};
@@ -606,12 +609,11 @@ where
             route.get_total_amount(),
         );
 
-        let (payment_id, payment_hash) = match retry.index.id {
-            PaymentId::Lightning(hash) => (
-                lightning::ln::channelmanager::PaymentId::from(hash),
-                lightning::types::payment::PaymentHash::from(hash),
-            ),
-            _ => return Err(LxOutboundPaymentFailure::LexeErr),
+        let payment_hash = lightning::types::payment::PaymentHash::from(
+            retry.invoice.payment_hash(),
+        );
+        let Some(payment_id) = retry.index.id.ldk_outbound_id() else {
+            return Err(LxOutboundPaymentFailure::LexeErr);
         };
 
         let send_result = self.channel_manager.send_payment_with_route(
@@ -1367,10 +1369,15 @@ where
     pub async fn payment_failed(
         &self,
         id: PaymentId,
-        // TODO(phlip9): Option<PaymentHash>,
+        payment_hash: Option<PaymentHash>,
         failure: LxOutboundPaymentFailure,
     ) -> anyhow::Result<()> {
         warn!("handling PaymentFailed");
+
+        if self.has_newer_attempt(&id, payment_hash) {
+            warn!(%id, "Newer attempt in flight; ignoring stale failure");
+            return Ok(());
+        }
 
         let mut locked_data = self.data.lock().await;
 
@@ -1386,25 +1393,68 @@ where
         }
 
         let maybe_retry = locked_data.maybe_acquire_retry(&id, &failure);
-        let final_failure = if let Some(retry) = maybe_retry {
-            // Don't hold lock while doing expensive routing
-            drop(locked_data);
-            match self.retry_payment(retry).await {
+        // Don't hold the lock while routing or calling the channel manager.
+        drop(locked_data);
+        let final_failure = match maybe_retry {
+            Some(retry) => match self.retry_payment(retry).await {
                 // Retry started, payment is in-flight.
                 Ok(()) => return Ok(()),
                 // Retry failed, use this as the latest failure reason.
-                Err(retry_failure) => {
-                    locked_data = self.data.lock().await;
-                    retry_failure
-                }
-            }
-        } else {
+                Err(retry_failure) => retry_failure,
+            },
             // No retry attempted, use the original failure.
-            failure
+            None => failure,
         };
 
+        // Another handler may have retried since our first check, perhaps
+        // using up the attempts we found exhausted. A retry records its
+        // attempt only after LDK accepts its send, so LDK lists it by now.
+        if self.has_newer_attempt(&id, payment_hash) {
+            return Ok(());
+        }
+
+        let mut locked_data = self.data.lock().await;
         self.finalize_failed(&mut locked_data, id, final_failure)
             .await
+    }
+
+    /// Returns whether LDK has a pending or fulfilled attempt for this payment.
+    ///
+    /// LDK forgets a payment once it fails, so any pending or fulfilled
+    /// attempt must be newer than a failure we're handling (for example, a
+    /// replayed `PaymentFailed`). Call it without holding `self.data`, which we
+    /// never hold while calling into the channel manager.
+    fn has_newer_attempt(
+        &self,
+        id: &PaymentId,
+        payment_hash: Option<PaymentHash>,
+    ) -> bool {
+        // Offers that fail before getting an invoice have no hash.
+        let Some(payment_hash) = payment_hash else {
+            return false;
+        };
+        let ldk_id = id.ldk_outbound_id();
+        let ldk_hash =
+            lightning::types::payment::PaymentHash::from(payment_hash);
+        self.channel_manager
+            .list_recent_payments()
+            .iter()
+            .any(|payment| {
+                let (payment_id, payment_hash) = match payment {
+                    RecentPaymentDetails::Pending {
+                        payment_id,
+                        payment_hash,
+                        ..
+                    } => (payment_id, Some(payment_hash)),
+                    RecentPaymentDetails::Fulfilled {
+                        payment_id,
+                        payment_hash,
+                        ..
+                    } => (payment_id, payment_hash.as_ref()),
+                    _ => return false,
+                };
+                Some(*payment_id) == ldk_id && payment_hash == Some(&ldk_hash)
+            })
     }
 
     /// Registers that LDK rejected an outbound Lightning payment's initial

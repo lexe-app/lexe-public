@@ -1352,6 +1352,20 @@ impl PaymentId {
         }
     }
 
+    /// Returns the LDK payment id for an outbound Lightning payment, the
+    /// inverse of [`Self::from_payment_failed`].
+    pub fn ldk_outbound_id(
+        &self,
+    ) -> Option<lightning::ln::channelmanager::PaymentId> {
+        match self {
+            Self::Lightning(hash) =>
+                Some(lightning::ln::channelmanager::PaymentId::from(*hash)),
+            Self::OfferSend(cid) =>
+                Some(lightning::ln::channelmanager::PaymentId(cid.0)),
+            _ => None,
+        }
+    }
+
     /// Quickly create a dummy id which can be used in tests.
     #[cfg(any(test, feature = "test-utils"))]
     pub fn from_u8(i: u8) -> Self {

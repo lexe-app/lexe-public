@@ -532,7 +532,7 @@ async fn do_handle_event(
             let failure = LxOutboundPaymentFailure::from(reason);
 
             ctx.payments_manager
-                .payment_failed(id, failure)
+                .payment_failed(id, maybe_hash, failure)
                 .await
                 .context("Error handling PaymentFailed")
                 // Don't want to end up with a 'hung' payment state
