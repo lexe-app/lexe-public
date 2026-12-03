@@ -25,7 +25,9 @@ use lightning::{
         BlindedPaymentPath, ForwardTlvs, PaymentConstraints,
         PaymentForwardNode, PaymentRelay, ReceiveTlvs,
     },
-    ln::channel_state::ChannelDetails,
+    ln::{
+        channel_state::ChannelDetails, outbound_payment::RecipientOnionFields,
+    },
     routing::{
         router::{
             DefaultRouter, InFlightHtlcs, MAX_PATH_LENGTH_ESTIMATE, Path,
@@ -46,6 +48,7 @@ use tracing::{debug, info};
 use crate::{
     alias::NetworkGraphType,
     logger::LexeTracingLogger,
+    payments::outbound,
     scorer::LexeScorer,
     traits::{LexeChannelManager, LexePersister},
 };
@@ -829,7 +832,7 @@ pub fn build_payment_params(
     // more, which drastically decreases payment reliability.
     let max_channel_saturation_power_of_half = 0;
 
-    Ok(PaymentParameters {
+    let payment_params = PaymentParameters {
         payee,
         expiry_time,
         max_path_count,
@@ -840,7 +843,26 @@ pub fn build_payment_params(
         max_path_length: MAX_PATH_LENGTH_ESTIMATE,
         previously_failed_channels,
         previously_failed_blinded_path_idxs: Vec::new(),
-    })
+    };
+
+    // `send_payment_with_route` shrinks `max_path_length` to leave room for
+    // the final hop's onion payload and debug-asserts that the route's params
+    // didn't change. Shrink it here too using a 4-byte block height (the
+    // largest encoding) so the limit holds at any send-time height; the limit
+    // doesn't depend on the amount or MPP total.
+    const FOUR_BYTE_HEIGHT: u32 = 1 << 24;
+    let recipient_onion = match maybe_invoice {
+        Some(invoice) => outbound::recipient_onion_fields(invoice, 0),
+        None => RecipientOnionFields::spontaneous_empty(0),
+    };
+    let mut route_params =
+        RouteParameters::from_payment_params_and_value(payment_params, 0);
+    let is_keysend = false;
+    route_params
+        .set_max_path_length(&recipient_onion, is_keysend, FOUR_BYTE_HEIGHT)
+        .map_err(|()| anyhow!("Invoice data is too large for an onion"))?;
+
+    Ok(route_params.payment_params)
 }
 
 /// Computes an accurate estimate of the maximum amount that is sendable to
@@ -1062,5 +1084,76 @@ mod helpers {
     /// The total amount (in msat) sent along `path`, fees included.
     fn path_amount_msat(path: &Path) -> u64 {
         hop_amount_msat(path, 0).expect("`hops[0..]` always exists")
+    }
+}
+
+#[cfg(test)]
+mod test {
+    use std::time::Duration;
+
+    use bitcoin::secp256k1::SecretKey;
+    use lexe_common::secp256k1_ctx::SECP256K1;
+    use lightning::types::payment::{PaymentHash, PaymentSecret};
+    use lightning_invoice::{Currency, InvoiceBuilder};
+
+    use super::*;
+
+    /// `send_payment_with_route` recomputes `max_path_length` from the actual
+    /// amount, MPP total, and block height, and rejects the route if that
+    /// shrinks it.
+    #[test]
+    fn max_path_length_survives_send() {
+        // 597 bytes of metadata puts `max_path_length` on a block-height
+        // boundary where it shrinks once the encoded CLTV (height + 1008)
+        // reaches 3 bytes.
+        for metadata in [None, Some(vec![0x42; 597]), Some(vec![0x42; 600])] {
+            let invoice = invoice_with_metadata(metadata.clone());
+            let params =
+                build_payment_params(Either::Right(&invoice), None, Vec::new())
+                    .unwrap();
+
+            // Large metadata leaves less room for hops.
+            assert_eq!(
+                params.max_path_length < MAX_PATH_LENGTH_ESTIMATE,
+                metadata.is_some(),
+            );
+
+            let heights = [0, 64_527, 64_528, 900_000];
+            let amounts_msat = [1, 21_000_000 * 100_000_000 * 1000];
+            for (height, amount_msat) in heights
+                .into_iter()
+                .flat_map(|h| amounts_msat.map(|a| (h, a)))
+            {
+                let mut route_params =
+                    RouteParameters::from_payment_params_and_value(
+                        params.clone(),
+                        amount_msat,
+                    );
+                let onion =
+                    outbound::recipient_onion_fields(&invoice, amount_msat);
+                route_params
+                    .set_max_path_length(&onion, false, height)
+                    .unwrap();
+                assert_eq!(route_params.payment_params, params);
+            }
+        }
+    }
+
+    fn invoice_with_metadata(metadata: Option<Vec<u8>>) -> Invoice {
+        let node_sk = SecretKey::from_slice(&[0x69; 32]).unwrap();
+        let builder = InvoiceBuilder::new(Currency::Regtest)
+            .description(String::new())
+            .payment_hash(PaymentHash([1; 32]))
+            .payment_secret(PaymentSecret([2; 32]))
+            .duration_since_epoch(Duration::from_secs(1_700_000_000))
+            .min_final_cltv_expiry_delta(144)
+            .basic_mpp();
+        let sign = |msg: &_| SECP256K1.sign_ecdsa_recoverable(msg, &node_sk);
+        let invoice = match metadata {
+            Some(metadata) =>
+                builder.payment_metadata(metadata).build_signed(sign),
+            None => builder.build_signed(sign),
+        };
+        Invoice(invoice.unwrap())
     }
 }

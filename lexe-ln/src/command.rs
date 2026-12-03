@@ -1153,8 +1153,10 @@ where
     let ldk_payment_id = lightning::ln::channelmanager::PaymentId::from(hash);
 
     // Send the payment using send_payment_with_route (Lexe manages retries).
-    let recipient_fields =
-        outbound::recipient_onion_fields(&invoice, &ldk_route);
+    let recipient_fields = outbound::recipient_onion_fields(
+        &invoice,
+        ldk_route.get_total_amount(),
+    );
     match channel_manager.send_payment_with_route(
         ldk_route,
         lightning::types::payment::PaymentHash::from(hash),

@@ -588,8 +588,10 @@ where
         }
 
         // Build recipient onion fields (includes payment_metadata if present).
-        let recipient_fields =
-            outbound::recipient_onion_fields(&retry.invoice, &route);
+        let recipient_fields = outbound::recipient_onion_fields(
+            &retry.invoice,
+            route.get_total_amount(),
+        );
 
         let (payment_id, payment_hash) = match retry.index.id {
             PaymentId::Lightning(hash) => (

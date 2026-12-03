@@ -24,7 +24,6 @@ use lightning::{
 use lightning::{
     events::PaymentFailureReason,
     ln::outbound_payment::{RecipientOnionFields, Retry},
-    routing::router::Route,
 };
 #[cfg(test)]
 use proptest_derive::Arbitrary;
@@ -53,16 +52,16 @@ pub enum ExpireError {
     IgnoreAndAbandon,
 }
 
-/// Build [`RecipientOnionFields`] for paying an invoice along a [`Route`],
-/// telling the recipient to expect the route's total across all MPP parts.
+/// Build [`RecipientOnionFields`] for paying an invoice, telling the recipient
+/// to expect `total_mpp_amount_msat` across all MPP parts.
 pub(crate) fn recipient_onion_fields(
     invoice: &Invoice,
-    route: &Route,
+    total_mpp_amount_msat: u64,
 ) -> RecipientOnionFields {
     let payment_secret = invoice.payment_secret().into();
     let mut fields = RecipientOnionFields::secret_only(
         payment_secret,
-        route.get_total_amount(),
+        total_mpp_amount_msat,
     );
     fields.payment_metadata = invoice.0.payment_metadata().map(|m| m.to_vec());
     fields
