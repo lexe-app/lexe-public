@@ -1,0 +1,6 @@
+- More reliable Lightning payments with fresher routing data in the node
+- Enter amounts in fiat: tap the currency symbol to pick any currency
+- Fiat values are now shown when receiving
+- Set daily, weekly, monthly, or yearly spending budgets on client credentials
+- Payment details now show which client made a payment
+- Fixed typing decimals on iOS when your region uses a comma
