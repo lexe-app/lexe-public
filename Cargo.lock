@@ -4698,7 +4698,7 @@ dependencies = [
 
 [[package]]
 name = "sdk-sidecar"
-version = "0.4.28"
+version = "0.4.29"
 dependencies = [
  "anyhow",
  "axum",
