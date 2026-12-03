@@ -3485,10 +3485,12 @@ impl SseDecode for crate::ffi::api::PayOfferPreflightRequest {
             <crate::ffi::types::ClientPaymentId>::sse_decode(deserializer);
         let mut var_offer = <String>::sse_decode(deserializer);
         let mut var_amountSats = <u64>::sse_decode(deserializer);
+        let mut var_payerNote = <Option<String>>::sse_decode(deserializer);
         return crate::ffi::api::PayOfferPreflightRequest {
             client_payment_id: var_clientPaymentId,
             offer: var_offer,
             amount_sats: var_amountSats,
+            payer_note: var_payerNote,
         };
     }
 }
@@ -3500,9 +3502,13 @@ impl SseDecode for crate::ffi::api::PayOfferPreflightResponse {
     ) -> Self {
         let mut var_amountSats = <u64>::sse_decode(deserializer);
         let mut var_feesSats = <u64>::sse_decode(deserializer);
+        let mut var_invoice = <Vec<u8>>::sse_decode(deserializer);
+        let mut var_ldkRoute = <Vec<u8>>::sse_decode(deserializer);
         return crate::ffi::api::PayOfferPreflightResponse {
             amount_sats: var_amountSats,
             fees_sats: var_feesSats,
+            invoice: var_invoice,
+            ldk_route: var_ldkRoute,
         };
     }
 }
@@ -3520,6 +3526,8 @@ impl SseDecode for crate::ffi::api::PayOfferRequest {
         let mut var_personalNote = <Option<String>>::sse_decode(deserializer);
         let mut var_kind =
             <crate::ffi::types::PaymentKind>::sse_decode(deserializer);
+        let mut var_invoice = <Option<Vec<u8>>>::sse_decode(deserializer);
+        let mut var_ldkRoute = <Option<Vec<u8>>>::sse_decode(deserializer);
         return crate::ffi::api::PayOfferRequest {
             client_payment_id: var_clientPaymentId,
             offer: var_offer,
@@ -3527,6 +3535,8 @@ impl SseDecode for crate::ffi::api::PayOfferRequest {
             payer_note: var_payerNote,
             personal_note: var_personalNote,
             kind: var_kind,
+            invoice: var_invoice,
+            ldk_route: var_ldkRoute,
         };
     }
 }
@@ -5841,6 +5851,7 @@ impl flutter_rust_bridge::IntoDart
             self.client_payment_id.into_into_dart().into_dart(),
             self.offer.into_into_dart().into_dart(),
             self.amount_sats.into_into_dart().into_dart(),
+            self.payer_note.into_into_dart().into_dart(),
         ]
         .into_dart()
     }
@@ -5865,6 +5876,8 @@ impl flutter_rust_bridge::IntoDart
         [
             self.amount_sats.into_into_dart().into_dart(),
             self.fees_sats.into_into_dart().into_dart(),
+            self.invoice.into_into_dart().into_dart(),
+            self.ldk_route.into_into_dart().into_dart(),
         ]
         .into_dart()
     }
@@ -5892,6 +5905,8 @@ impl flutter_rust_bridge::IntoDart for crate::ffi::api::PayOfferRequest {
             self.payer_note.into_into_dart().into_dart(),
             self.personal_note.into_into_dart().into_dart(),
             self.kind.into_into_dart().into_dart(),
+            self.invoice.into_into_dart().into_dart(),
+            self.ldk_route.into_into_dart().into_dart(),
         ]
         .into_dart()
     }
@@ -8314,6 +8329,7 @@ impl SseEncode for crate::ffi::api::PayOfferPreflightRequest {
         );
         <String>::sse_encode(self.offer, serializer);
         <u64>::sse_encode(self.amount_sats, serializer);
+        <Option<String>>::sse_encode(self.payer_note, serializer);
     }
 }
 
@@ -8325,6 +8341,8 @@ impl SseEncode for crate::ffi::api::PayOfferPreflightResponse {
     ) {
         <u64>::sse_encode(self.amount_sats, serializer);
         <u64>::sse_encode(self.fees_sats, serializer);
+        <Vec<u8>>::sse_encode(self.invoice, serializer);
+        <Vec<u8>>::sse_encode(self.ldk_route, serializer);
     }
 }
 
@@ -8343,6 +8361,8 @@ impl SseEncode for crate::ffi::api::PayOfferRequest {
         <Option<String>>::sse_encode(self.payer_note, serializer);
         <Option<String>>::sse_encode(self.personal_note, serializer);
         <crate::ffi::types::PaymentKind>::sse_encode(self.kind, serializer);
+        <Option<Vec<u8>>>::sse_encode(self.invoice, serializer);
+        <Option<Vec<u8>>>::sse_encode(self.ldk_route, serializer);
     }
 }
 

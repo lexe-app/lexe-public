@@ -48,6 +48,7 @@ use lexe_api::{
         UserSettings as UserSettingsRs,
     },
     types::{
+        bolt12_invoice::Bolt12Invoice,
         bounded_string::BoundedString,
         continuation::LdkRouteContinuation,
         invoice::Invoice as InvoiceRs,
@@ -778,6 +779,7 @@ pub struct PayOfferPreflightRequest {
     pub client_payment_id: ClientPaymentId,
     pub offer: String,
     pub amount_sats: u64,
+    pub payer_note: Option<String>,
 }
 
 impl TryFrom<PayOfferPreflightRequest> for PayOfferPreflightRequestRs {
@@ -788,7 +790,7 @@ impl TryFrom<PayOfferPreflightRequest> for PayOfferPreflightRequestRs {
             offer: OfferRs::from_str(&value.offer)
                 .context("Failed to parse offer")?,
             amount: Amount::try_from_sats_u64(value.amount_sats)?,
-            payer_note: None,
+            payer_note: value.payer_note.map(validate_note).transpose()?,
         })
     }
 }
@@ -799,6 +801,8 @@ impl TryFrom<PayOfferPreflightRequest> for PayOfferPreflightRequestRs {
 pub struct PayOfferPreflightResponse {
     pub amount_sats: u64,
     pub fees_sats: u64,
+    pub invoice: Vec<u8>,
+    pub ldk_route: Vec<u8>,
 }
 
 impl From<PayOfferPreflightResponseRs> for PayOfferPreflightResponse {
@@ -807,6 +811,8 @@ impl From<PayOfferPreflightResponseRs> for PayOfferPreflightResponse {
         Self {
             amount_sats: value.amount.sats_u64(),
             fees_sats: value.fees.sats_u64(),
+            invoice: value.invoice.to_bytes(),
+            ldk_route: value.ldk_route.0,
         }
     }
 }
@@ -821,6 +827,8 @@ pub struct PayOfferRequest {
     pub payer_note: Option<String>,
     pub personal_note: Option<String>,
     pub kind: PaymentKind,
+    pub invoice: Option<Vec<u8>>,
+    pub ldk_route: Option<Vec<u8>>,
 }
 
 impl TryFrom<PayOfferRequest> for PayOfferRequestRs {
@@ -837,8 +845,8 @@ impl TryFrom<PayOfferRequest> for PayOfferRequestRs {
                 .map(validate_note)
                 .transpose()?,
             kind: PaymentKindRs::from(value.kind),
-            invoice: None,
-            ldk_route: None,
+            invoice: value.invoice.map(Bolt12Invoice::try_from).transpose()?,
+            ldk_route: value.ldk_route.map(LdkRouteContinuation),
             metadata: None,
             // The app shows the pending payment right away
             wait_timeout: None,

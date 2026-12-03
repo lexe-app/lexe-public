@@ -321,6 +321,7 @@ sealed class PayOfferPreflightRequest with _$PayOfferPreflightRequest {
     required ClientPaymentId clientPaymentId,
     required String offer,
     required int amountSats,
+    String? payerNote,
   }) = _PayOfferPreflightRequest;
 }
 
@@ -332,6 +333,8 @@ sealed class PayOfferPreflightResponse with _$PayOfferPreflightResponse {
   const factory PayOfferPreflightResponse({
     required int amountSats,
     required int feesSats,
+    required Uint8List invoice,
+    required Uint8List ldkRoute,
   }) = _PayOfferPreflightResponse;
 }
 
@@ -347,6 +350,8 @@ sealed class PayOfferRequest with _$PayOfferRequest {
     String? payerNote,
     String? personalNote,
     required PaymentKind kind,
+    Uint8List? invoice,
+    Uint8List? ldkRoute,
   }) = _PayOfferRequest;
 }
 

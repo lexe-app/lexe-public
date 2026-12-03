@@ -5475,12 +5475,13 @@ class AppRsApiImpl extends AppRsApiImplPlatform implements AppRsApi {
   PayOfferPreflightRequest dco_decode_pay_offer_preflight_request(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 3)
-      throw Exception('unexpected arr length: expect 3 but see ${arr.length}');
+    if (arr.length != 4)
+      throw Exception('unexpected arr length: expect 4 but see ${arr.length}');
     return PayOfferPreflightRequest(
       clientPaymentId: dco_decode_client_payment_id(arr[0]),
       offer: dco_decode_String(arr[1]),
       amountSats: dco_decode_CastedPrimitive_u_64(arr[2]),
+      payerNote: dco_decode_opt_String(arr[3]),
     );
   }
 
@@ -5490,11 +5491,13 @@ class AppRsApiImpl extends AppRsApiImplPlatform implements AppRsApi {
   ) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 2)
-      throw Exception('unexpected arr length: expect 2 but see ${arr.length}');
+    if (arr.length != 4)
+      throw Exception('unexpected arr length: expect 4 but see ${arr.length}');
     return PayOfferPreflightResponse(
       amountSats: dco_decode_CastedPrimitive_u_64(arr[0]),
       feesSats: dco_decode_CastedPrimitive_u_64(arr[1]),
+      invoice: dco_decode_list_prim_u_8_strict(arr[2]),
+      ldkRoute: dco_decode_list_prim_u_8_strict(arr[3]),
     );
   }
 
@@ -5502,8 +5505,8 @@ class AppRsApiImpl extends AppRsApiImplPlatform implements AppRsApi {
   PayOfferRequest dco_decode_pay_offer_request(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 6)
-      throw Exception('unexpected arr length: expect 6 but see ${arr.length}');
+    if (arr.length != 8)
+      throw Exception('unexpected arr length: expect 8 but see ${arr.length}');
     return PayOfferRequest(
       clientPaymentId: dco_decode_client_payment_id(arr[0]),
       offer: dco_decode_String(arr[1]),
@@ -5511,6 +5514,8 @@ class AppRsApiImpl extends AppRsApiImplPlatform implements AppRsApi {
       payerNote: dco_decode_opt_String(arr[3]),
       personalNote: dco_decode_opt_String(arr[4]),
       kind: dco_decode_payment_kind(arr[5]),
+      invoice: dco_decode_opt_list_prim_u_8_strict(arr[6]),
+      ldkRoute: dco_decode_opt_list_prim_u_8_strict(arr[7]),
     );
   }
 
@@ -7993,10 +7998,12 @@ class AppRsApiImpl extends AppRsApiImplPlatform implements AppRsApi {
     var var_clientPaymentId = sse_decode_client_payment_id(deserializer);
     var var_offer = sse_decode_String(deserializer);
     var var_amountSats = sse_decode_CastedPrimitive_u_64(deserializer);
+    var var_payerNote = sse_decode_opt_String(deserializer);
     return PayOfferPreflightRequest(
       clientPaymentId: var_clientPaymentId,
       offer: var_offer,
       amountSats: var_amountSats,
+      payerNote: var_payerNote,
     );
   }
 
@@ -8007,9 +8014,13 @@ class AppRsApiImpl extends AppRsApiImplPlatform implements AppRsApi {
     // Codec=Sse (Serialization based), see doc to use other codecs
     var var_amountSats = sse_decode_CastedPrimitive_u_64(deserializer);
     var var_feesSats = sse_decode_CastedPrimitive_u_64(deserializer);
+    var var_invoice = sse_decode_list_prim_u_8_strict(deserializer);
+    var var_ldkRoute = sse_decode_list_prim_u_8_strict(deserializer);
     return PayOfferPreflightResponse(
       amountSats: var_amountSats,
       feesSats: var_feesSats,
+      invoice: var_invoice,
+      ldkRoute: var_ldkRoute,
     );
   }
 
@@ -8022,6 +8033,8 @@ class AppRsApiImpl extends AppRsApiImplPlatform implements AppRsApi {
     var var_payerNote = sse_decode_opt_String(deserializer);
     var var_personalNote = sse_decode_opt_String(deserializer);
     var var_kind = sse_decode_payment_kind(deserializer);
+    var var_invoice = sse_decode_opt_list_prim_u_8_strict(deserializer);
+    var var_ldkRoute = sse_decode_opt_list_prim_u_8_strict(deserializer);
     return PayOfferRequest(
       clientPaymentId: var_clientPaymentId,
       offer: var_offer,
@@ -8029,6 +8042,8 @@ class AppRsApiImpl extends AppRsApiImplPlatform implements AppRsApi {
       payerNote: var_payerNote,
       personalNote: var_personalNote,
       kind: var_kind,
+      invoice: var_invoice,
+      ldkRoute: var_ldkRoute,
     );
   }
 
@@ -10424,6 +10439,7 @@ class AppRsApiImpl extends AppRsApiImplPlatform implements AppRsApi {
     sse_encode_client_payment_id(self.clientPaymentId, serializer);
     sse_encode_String(self.offer, serializer);
     sse_encode_CastedPrimitive_u_64(self.amountSats, serializer);
+    sse_encode_opt_String(self.payerNote, serializer);
   }
 
   @protected
@@ -10434,6 +10450,8 @@ class AppRsApiImpl extends AppRsApiImplPlatform implements AppRsApi {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_CastedPrimitive_u_64(self.amountSats, serializer);
     sse_encode_CastedPrimitive_u_64(self.feesSats, serializer);
+    sse_encode_list_prim_u_8_strict(self.invoice, serializer);
+    sse_encode_list_prim_u_8_strict(self.ldkRoute, serializer);
   }
 
   @protected
@@ -10448,6 +10466,8 @@ class AppRsApiImpl extends AppRsApiImplPlatform implements AppRsApi {
     sse_encode_opt_String(self.payerNote, serializer);
     sse_encode_opt_String(self.personalNote, serializer);
     sse_encode_payment_kind(self.kind, serializer);
+    sse_encode_opt_list_prim_u_8_strict(self.invoice, serializer);
+    sse_encode_opt_list_prim_u_8_strict(self.ldkRoute, serializer);
   }
 
   @protected

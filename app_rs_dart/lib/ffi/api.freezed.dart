@@ -1690,22 +1690,22 @@ String toString() {
 /// @nodoc
 mixin _$PayOfferPreflightRequest {
 
- ClientPaymentId get clientPaymentId; String get offer; int get amountSats;
+ ClientPaymentId get clientPaymentId; String get offer; int get amountSats; String? get payerNote;
 
 
 
 @override
 bool operator ==(Object other) {
-  return identical(this, other) || (other.runtimeType == runtimeType&&other is PayOfferPreflightRequest&&(identical(other.clientPaymentId, clientPaymentId) || other.clientPaymentId == clientPaymentId)&&(identical(other.offer, offer) || other.offer == offer)&&(identical(other.amountSats, amountSats) || other.amountSats == amountSats));
+  return identical(this, other) || (other.runtimeType == runtimeType&&other is PayOfferPreflightRequest&&(identical(other.clientPaymentId, clientPaymentId) || other.clientPaymentId == clientPaymentId)&&(identical(other.offer, offer) || other.offer == offer)&&(identical(other.amountSats, amountSats) || other.amountSats == amountSats)&&(identical(other.payerNote, payerNote) || other.payerNote == payerNote));
 }
 
 
 @override
-int get hashCode => Object.hash(runtimeType,clientPaymentId,offer,amountSats);
+int get hashCode => Object.hash(runtimeType,clientPaymentId,offer,amountSats,payerNote);
 
 @override
 String toString() {
-  return 'PayOfferPreflightRequest(clientPaymentId: $clientPaymentId, offer: $offer, amountSats: $amountSats)';
+  return 'PayOfferPreflightRequest(clientPaymentId: $clientPaymentId, offer: $offer, amountSats: $amountSats, payerNote: $payerNote)';
 }
 
 
@@ -1719,28 +1719,29 @@ String toString() {
 
 
 class _PayOfferPreflightRequest implements PayOfferPreflightRequest {
-  const _PayOfferPreflightRequest({required this.clientPaymentId, required this.offer, required this.amountSats});
+  const _PayOfferPreflightRequest({required this.clientPaymentId, required this.offer, required this.amountSats, this.payerNote});
   
 
 @override final  ClientPaymentId clientPaymentId;
 @override final  String offer;
 @override final  int amountSats;
+@override final  String? payerNote;
 
 
 
 
 @override
 bool operator ==(Object other) {
-  return identical(this, other) || (other.runtimeType == runtimeType&&other is _PayOfferPreflightRequest&&(identical(other.clientPaymentId, clientPaymentId) || other.clientPaymentId == clientPaymentId)&&(identical(other.offer, offer) || other.offer == offer)&&(identical(other.amountSats, amountSats) || other.amountSats == amountSats));
+  return identical(this, other) || (other.runtimeType == runtimeType&&other is _PayOfferPreflightRequest&&(identical(other.clientPaymentId, clientPaymentId) || other.clientPaymentId == clientPaymentId)&&(identical(other.offer, offer) || other.offer == offer)&&(identical(other.amountSats, amountSats) || other.amountSats == amountSats)&&(identical(other.payerNote, payerNote) || other.payerNote == payerNote));
 }
 
 
 @override
-int get hashCode => Object.hash(runtimeType,clientPaymentId,offer,amountSats);
+int get hashCode => Object.hash(runtimeType,clientPaymentId,offer,amountSats,payerNote);
 
 @override
 String toString() {
-  return 'PayOfferPreflightRequest(clientPaymentId: $clientPaymentId, offer: $offer, amountSats: $amountSats)';
+  return 'PayOfferPreflightRequest(clientPaymentId: $clientPaymentId, offer: $offer, amountSats: $amountSats, payerNote: $payerNote)';
 }
 
 
@@ -1752,22 +1753,22 @@ String toString() {
 /// @nodoc
 mixin _$PayOfferPreflightResponse {
 
- int get amountSats; int get feesSats;
+ int get amountSats; int get feesSats; Uint8List get invoice; Uint8List get ldkRoute;
 
 
 
 @override
 bool operator ==(Object other) {
-  return identical(this, other) || (other.runtimeType == runtimeType&&other is PayOfferPreflightResponse&&(identical(other.amountSats, amountSats) || other.amountSats == amountSats)&&(identical(other.feesSats, feesSats) || other.feesSats == feesSats));
+  return identical(this, other) || (other.runtimeType == runtimeType&&other is PayOfferPreflightResponse&&(identical(other.amountSats, amountSats) || other.amountSats == amountSats)&&(identical(other.feesSats, feesSats) || other.feesSats == feesSats)&&const DeepCollectionEquality().equals(other.invoice, invoice)&&const DeepCollectionEquality().equals(other.ldkRoute, ldkRoute));
 }
 
 
 @override
-int get hashCode => Object.hash(runtimeType,amountSats,feesSats);
+int get hashCode => Object.hash(runtimeType,amountSats,feesSats,const DeepCollectionEquality().hash(invoice),const DeepCollectionEquality().hash(ldkRoute));
 
 @override
 String toString() {
-  return 'PayOfferPreflightResponse(amountSats: $amountSats, feesSats: $feesSats)';
+  return 'PayOfferPreflightResponse(amountSats: $amountSats, feesSats: $feesSats, invoice: $invoice, ldkRoute: $ldkRoute)';
 }
 
 
@@ -1781,27 +1782,29 @@ String toString() {
 
 
 class _PayOfferPreflightResponse implements PayOfferPreflightResponse {
-  const _PayOfferPreflightResponse({required this.amountSats, required this.feesSats});
+  const _PayOfferPreflightResponse({required this.amountSats, required this.feesSats, required this.invoice, required this.ldkRoute});
   
 
 @override final  int amountSats;
 @override final  int feesSats;
+@override final  Uint8List invoice;
+@override final  Uint8List ldkRoute;
 
 
 
 
 @override
 bool operator ==(Object other) {
-  return identical(this, other) || (other.runtimeType == runtimeType&&other is _PayOfferPreflightResponse&&(identical(other.amountSats, amountSats) || other.amountSats == amountSats)&&(identical(other.feesSats, feesSats) || other.feesSats == feesSats));
+  return identical(this, other) || (other.runtimeType == runtimeType&&other is _PayOfferPreflightResponse&&(identical(other.amountSats, amountSats) || other.amountSats == amountSats)&&(identical(other.feesSats, feesSats) || other.feesSats == feesSats)&&const DeepCollectionEquality().equals(other.invoice, invoice)&&const DeepCollectionEquality().equals(other.ldkRoute, ldkRoute));
 }
 
 
 @override
-int get hashCode => Object.hash(runtimeType,amountSats,feesSats);
+int get hashCode => Object.hash(runtimeType,amountSats,feesSats,const DeepCollectionEquality().hash(invoice),const DeepCollectionEquality().hash(ldkRoute));
 
 @override
 String toString() {
-  return 'PayOfferPreflightResponse(amountSats: $amountSats, feesSats: $feesSats)';
+  return 'PayOfferPreflightResponse(amountSats: $amountSats, feesSats: $feesSats, invoice: $invoice, ldkRoute: $ldkRoute)';
 }
 
 
@@ -1813,22 +1816,22 @@ String toString() {
 /// @nodoc
 mixin _$PayOfferRequest {
 
- ClientPaymentId get clientPaymentId; String get offer; int get amountSats; String? get payerNote; String? get personalNote; PaymentKind get kind;
+ ClientPaymentId get clientPaymentId; String get offer; int get amountSats; String? get payerNote; String? get personalNote; PaymentKind get kind; Uint8List? get invoice; Uint8List? get ldkRoute;
 
 
 
 @override
 bool operator ==(Object other) {
-  return identical(this, other) || (other.runtimeType == runtimeType&&other is PayOfferRequest&&(identical(other.clientPaymentId, clientPaymentId) || other.clientPaymentId == clientPaymentId)&&(identical(other.offer, offer) || other.offer == offer)&&(identical(other.amountSats, amountSats) || other.amountSats == amountSats)&&(identical(other.payerNote, payerNote) || other.payerNote == payerNote)&&(identical(other.personalNote, personalNote) || other.personalNote == personalNote)&&(identical(other.kind, kind) || other.kind == kind));
+  return identical(this, other) || (other.runtimeType == runtimeType&&other is PayOfferRequest&&(identical(other.clientPaymentId, clientPaymentId) || other.clientPaymentId == clientPaymentId)&&(identical(other.offer, offer) || other.offer == offer)&&(identical(other.amountSats, amountSats) || other.amountSats == amountSats)&&(identical(other.payerNote, payerNote) || other.payerNote == payerNote)&&(identical(other.personalNote, personalNote) || other.personalNote == personalNote)&&(identical(other.kind, kind) || other.kind == kind)&&const DeepCollectionEquality().equals(other.invoice, invoice)&&const DeepCollectionEquality().equals(other.ldkRoute, ldkRoute));
 }
 
 
 @override
-int get hashCode => Object.hash(runtimeType,clientPaymentId,offer,amountSats,payerNote,personalNote,kind);
+int get hashCode => Object.hash(runtimeType,clientPaymentId,offer,amountSats,payerNote,personalNote,kind,const DeepCollectionEquality().hash(invoice),const DeepCollectionEquality().hash(ldkRoute));
 
 @override
 String toString() {
-  return 'PayOfferRequest(clientPaymentId: $clientPaymentId, offer: $offer, amountSats: $amountSats, payerNote: $payerNote, personalNote: $personalNote, kind: $kind)';
+  return 'PayOfferRequest(clientPaymentId: $clientPaymentId, offer: $offer, amountSats: $amountSats, payerNote: $payerNote, personalNote: $personalNote, kind: $kind, invoice: $invoice, ldkRoute: $ldkRoute)';
 }
 
 
@@ -1842,7 +1845,7 @@ String toString() {
 
 
 class _PayOfferRequest implements PayOfferRequest {
-  const _PayOfferRequest({required this.clientPaymentId, required this.offer, required this.amountSats, this.payerNote, this.personalNote, required this.kind});
+  const _PayOfferRequest({required this.clientPaymentId, required this.offer, required this.amountSats, this.payerNote, this.personalNote, required this.kind, this.invoice, this.ldkRoute});
   
 
 @override final  ClientPaymentId clientPaymentId;
@@ -1851,22 +1854,24 @@ class _PayOfferRequest implements PayOfferRequest {
 @override final  String? payerNote;
 @override final  String? personalNote;
 @override final  PaymentKind kind;
+@override final  Uint8List? invoice;
+@override final  Uint8List? ldkRoute;
 
 
 
 
 @override
 bool operator ==(Object other) {
-  return identical(this, other) || (other.runtimeType == runtimeType&&other is _PayOfferRequest&&(identical(other.clientPaymentId, clientPaymentId) || other.clientPaymentId == clientPaymentId)&&(identical(other.offer, offer) || other.offer == offer)&&(identical(other.amountSats, amountSats) || other.amountSats == amountSats)&&(identical(other.payerNote, payerNote) || other.payerNote == payerNote)&&(identical(other.personalNote, personalNote) || other.personalNote == personalNote)&&(identical(other.kind, kind) || other.kind == kind));
+  return identical(this, other) || (other.runtimeType == runtimeType&&other is _PayOfferRequest&&(identical(other.clientPaymentId, clientPaymentId) || other.clientPaymentId == clientPaymentId)&&(identical(other.offer, offer) || other.offer == offer)&&(identical(other.amountSats, amountSats) || other.amountSats == amountSats)&&(identical(other.payerNote, payerNote) || other.payerNote == payerNote)&&(identical(other.personalNote, personalNote) || other.personalNote == personalNote)&&(identical(other.kind, kind) || other.kind == kind)&&const DeepCollectionEquality().equals(other.invoice, invoice)&&const DeepCollectionEquality().equals(other.ldkRoute, ldkRoute));
 }
 
 
 @override
-int get hashCode => Object.hash(runtimeType,clientPaymentId,offer,amountSats,payerNote,personalNote,kind);
+int get hashCode => Object.hash(runtimeType,clientPaymentId,offer,amountSats,payerNote,personalNote,kind,const DeepCollectionEquality().hash(invoice),const DeepCollectionEquality().hash(ldkRoute));
 
 @override
 String toString() {
-  return 'PayOfferRequest(clientPaymentId: $clientPaymentId, offer: $offer, amountSats: $amountSats, payerNote: $payerNote, personalNote: $personalNote, kind: $kind)';
+  return 'PayOfferRequest(clientPaymentId: $clientPaymentId, offer: $offer, amountSats: $amountSats, payerNote: $payerNote, personalNote: $personalNote, kind: $kind, invoice: $invoice, ldkRoute: $ldkRoute)';
 }
 
 

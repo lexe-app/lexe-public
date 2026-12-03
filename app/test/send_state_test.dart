@@ -358,11 +358,15 @@ void main() {
 
     test('preflight succeeds for offer payment', () async {
       const offer = Offer(string: testOffer);
-      mockApp.mock(
-        payOfferPreflight,
-        (_) async =>
-            const PayOfferPreflightResponse(amountSats: 3000, feesSats: 5),
-      );
+      mockApp.mock(payOfferPreflight, (req) async {
+        expect(req.payerNote, 'payer note');
+        return PayOfferPreflightResponse(
+          amountSats: 3000,
+          feesSats: 5,
+          invoice: Uint8List.fromList([1]),
+          ldkRoute: Uint8List.fromList([2]),
+        );
+      });
 
       final state = SendState_NeedAmount(
         app: mockApp,
@@ -447,11 +451,13 @@ void main() {
     });
 
     test('pay succeeds for offer', () async {
-      mockApp.mock(
-        payOffer,
-        (_) async =>
-            PayOfferResponse(index: PaymentCreatedIndex(field0: 'test-index')),
-      );
+      mockApp.mock(payOffer, (req) async {
+        expect(req.invoice, [1]);
+        expect(req.ldkRoute, [2]);
+        return PayOfferResponse(
+          index: PaymentCreatedIndex(field0: 'test-index'),
+        );
+      });
 
       final state = _createPreflightedOffer(mockApp, message: 'payer note');
 
@@ -597,7 +603,12 @@ SendState_Preflighted _createPreflightedOffer(
     preflightedPayment: PreflightedPayment_Offer(
       offer: Offer(string: testOffer),
       amountSats: 3000,
-      preflight: PayOfferPreflightResponse(amountSats: 3000, feesSats: 5),
+      preflight: PayOfferPreflightResponse(
+        amountSats: 3000,
+        feesSats: 5,
+        invoice: Uint8List.fromList([1]),
+        ldkRoute: Uint8List.fromList([2]),
+      ),
       message: message,
     ),
   );

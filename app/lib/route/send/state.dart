@@ -177,6 +177,7 @@ class SendState_NeedAmount implements SendState {
           clientPaymentId: this.clientPaymentId,
           offer: offer.string,
           amountSats: amountSats,
+          payerNote: message,
         );
 
         final result = await Result.tryFfiAsync(
@@ -413,6 +414,8 @@ class SendState_Preflighted implements SendState {
       payerNote: preflighted.message,
       personalNote: personalNote,
       kind: kind,
+      invoice: preflighted.preflight.invoice,
+      ldkRoute: preflighted.preflight.ldkRoute,
     );
 
     final res = await Result.tryFfiAsync(() => this.app.payOffer(req: req));

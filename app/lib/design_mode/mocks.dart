@@ -358,7 +358,12 @@ class MockAppHandle extends AppHandle {
   }) => Future.delayed(
     const Duration(seconds: 1),
     // () => throw FfiError("Request timed out").toFfi(),
-    () => PayOfferPreflightResponse(amountSats: req.amountSats, feesSats: 123),
+    () => PayOfferPreflightResponse(
+      amountSats: req.amountSats,
+      feesSats: 123,
+      invoice: Uint8List(0),
+      ldkRoute: Uint8List(0),
+    ),
   );
 
   @override
