@@ -73,7 +73,7 @@ use lexe_common::{
 use lexe_crypto::rng::SysRng;
 use lexe_ln::{
     command::{
-        CounterpartyReserve, CreateInvoiceCaller, PayInvoiceCaller,
+        CounterpartyReserve, CreateInvoiceCaller, PayCaller,
         PayInvoiceRequestInner,
     },
     p2p,
@@ -463,7 +463,7 @@ pub(super) async fn pay_invoice(
         .transpose()
         .map_err(NodeApiError::command)?;
     let user_exists_fn = state.user_cache.user_exists_fn();
-    let caller = PayInvoiceCaller::UserNode {
+    let caller = PayCaller::UserNode {
         lsp_node_pk: &state.lsp_info.node_pk,
         user_exists_fn: &user_exists_fn,
         partners: &state.partners,
@@ -499,7 +499,7 @@ pub(super) async fn pay_invoice_preflight(
         partner_base_fee_msat: req.partner_base_fee.map(|fee| fee.msat()),
     };
     let user_exists_fn = state.user_cache.user_exists_fn();
-    let caller = PayInvoiceCaller::UserNode {
+    let caller = PayCaller::UserNode {
         lsp_node_pk: &state.lsp_info.node_pk,
         user_exists_fn: &user_exists_fn,
         partners: &state.partners,

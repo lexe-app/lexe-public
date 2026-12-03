@@ -57,7 +57,7 @@ use lexe_common::{
 use lexe_crypto::rng::SysRng;
 use lexe_ln::{
     command::{
-        CreateInvoiceCaller, InsufficientBalance, PayInvoiceCaller,
+        CreateInvoiceCaller, InsufficientBalance, PayCaller,
         PayInvoiceRequestInner,
     },
     payments::{PaymentV2, outbound::LxOutboundPaymentFailure},
@@ -409,7 +409,7 @@ async fn pay_invoice(
         ),
     };
     let user_exists_fn = state.user_cache.user_exists_fn();
-    let caller = PayInvoiceCaller::UserNode {
+    let caller = PayCaller::UserNode {
         lsp_node_pk: &state.lsp_info.node_pk,
         user_exists_fn: &user_exists_fn,
         partners: &state.partners,

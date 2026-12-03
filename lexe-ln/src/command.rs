@@ -169,9 +169,9 @@ pub enum CreateInvoiceCaller<'a> {
     Lsp,
 }
 
-/// Specifies whether it is the user node or the LSP calling the
-/// [`pay_invoice`] fn. Only the user node can charge a partner fee.
-pub enum PayInvoiceCaller<'a> {
+/// Whether the user node or the LSP is paying. Only the user node can charge
+/// a partner fee.
+pub enum PayCaller<'a> {
     UserNode {
         /// The node pk of our first hop, i.e. the LSP.
         lsp_node_pk: &'a NodePk,
@@ -184,7 +184,7 @@ pub enum PayInvoiceCaller<'a> {
     Lsp,
 }
 
-impl PayInvoiceCaller<'_> {
+impl PayCaller<'_> {
     /// Validate the request's partner fee params against `amount`, resolving
     /// them into [`PartnerFeeFields`] if a partner fee was requested, and the
     /// concrete first-hop fees to apply.
@@ -1016,7 +1016,7 @@ impl From<PayInvoiceRequest> for PayInvoiceRequestInner {
 #[instrument(skip_all, name = "(pay-invoice)")]
 pub async fn pay_invoice<CM, PS, FRA>(
     req: PayInvoiceRequestInner,
-    caller: PayInvoiceCaller<'_>,
+    caller: PayCaller<'_>,
     ldk_route: Option<LdkRouteValues>,
     router: &RouterType,
     channel_manager: &CM,
@@ -1054,7 +1054,7 @@ where
 /// Register and send an invoice payment, or find the existing one.
 async fn pay_invoice_start<CM, PS, FRA>(
     req: PayInvoiceRequestInner,
-    caller: PayInvoiceCaller<'_>,
+    caller: PayCaller<'_>,
     ldk_route: Option<LdkRouteValues>,
     router: &RouterType,
     channel_manager: &CM,
@@ -1230,7 +1230,7 @@ pub struct PayInvoicePreflightResponseInner {
 #[instrument(skip_all, name = "(pay-invoice-preflight)")]
 pub async fn pay_invoice_preflight<CM, PS, FRA>(
     req: PayInvoicePreflightRequest,
-    caller: PayInvoiceCaller<'_>,
+    caller: PayCaller<'_>,
     router: &RouterType,
     channel_manager: &CM,
     payments_manager: &PaymentsManager<CM, PS, FRA>,
@@ -1807,7 +1807,7 @@ enum PreflightedPayInvoice {
 // pay.
 async fn pay_invoice_preflight_inner<CM, PS, FRA>(
     req: PayInvoiceRequestInner,
-    caller: PayInvoiceCaller<'_>,
+    caller: PayCaller<'_>,
     ldk_route: Option<LdkRouteValues>,
     router: &RouterType,
     channel_manager: &CM,
@@ -1913,7 +1913,7 @@ where
     // Compute Lightning balances
     let channels = channel_manager.list_channels();
     let num_channels = channels.len();
-    let caller_is_lsp = matches!(caller, PayInvoiceCaller::Lsp);
+    let caller_is_lsp = matches!(caller, PayCaller::Lsp);
     let (lightning_balance, num_usable_channels) =
         balance::all_channel_balances(
             chain_monitor,
@@ -1942,7 +1942,7 @@ where
     // costs no fees, so only our HTLC limits bound the amount.
     let pays_lsp = matches!(
         caller,
-        PayInvoiceCaller::UserNode { lsp_node_pk, .. }
+        PayCaller::UserNode { lsp_node_pk, .. }
             if invoice.payee_node_pk() == *lsp_node_pk
     );
     let max_sendable = if pays_lsp {
