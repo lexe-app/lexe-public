@@ -24,6 +24,10 @@ use lexe_std::const_assert;
 /// this long before initiating a node shutdown.
 pub const TRANSIENT_ERROR_TOLERANCE: Duration = Duration::from_secs(30);
 
+/// A rough bound on how long `compute_max_flow_to_recipient` runs at its 10
+/// iterations, from prod samples. It has no deadline of its own.
+pub const MAX_FLOW_ESTIMATE: Duration = Duration::from_secs(30);
+
 /// Defaults for Lexe API servers.
 pub mod server {
     use super::*;
@@ -127,15 +131,33 @@ pub mod user_node_provision_api {
     );
 }
 
+/// Timeouts for `OffersHandler`, which fetches BOLT12 invoices.
+pub mod offers_handler {
+    use super::*;
+
+    /// How long `fetch_invoice` waits for the payee's invoice.
+    pub const FETCH_INVOICE_TIMEOUT: Duration = Duration::from_secs(15);
+
+    // `[preflight_]pay_offer` may fetch the invoice, then compute `max_flow`.
+    const_assert!(
+        FETCH_INVOICE_TIMEOUT.as_secs() + MAX_FLOW_ESTIMATE.as_secs()
+            < user_node_run_api::SERVER_HANDLER_TIMEOUT.as_secs()
+    );
+    // `pay_offer`'s payment wait starts before it fetches the invoice.
+    const_assert!(
+        FETCH_INVOICE_TIMEOUT.as_secs()
+            < user_node_run_api::MAX_PAYMENT_WAIT.as_secs()
+    );
+}
+
 /// Timeouts for `UserNodeRunApi` (User -> Node).
 pub mod user_node_run_api {
     use super::*;
 
     /// Handling timeout for the node's user-facing server. Generous because
-    /// `[preflight_]pay_invoice` may compute `max_flow` (~30s at its 10
-    /// iterations) before failing, and `pay_{invoice,offer}` may wait for
-    /// their payment to finalize.
-    /// See `compute_max_flow_to_recipient` for more details.
+    /// `[preflight_]pay_{invoice,offer}` may compute `max_flow` (see
+    /// [`MAX_FLOW_ESTIMATE`]) before failing, and `pay_{invoice,offer}` may
+    /// wait for their payment to finalize.
     pub const SERVER_HANDLER_TIMEOUT: Duration = Duration::from_secs(60);
 
     /// The longest `pay_{invoice,offer}` wait for their payment to finalize,
@@ -146,13 +168,14 @@ pub mod user_node_run_api {
         MAX_PAYMENT_WAIT.as_secs() < SERVER_HANDLER_TIMEOUT.as_secs()
     );
 
-    /// Timeouts for `pay_{invoice,offer}`, which may compute `max_flow` or
-    /// wait for their payment to finalize.
+    /// Timeouts for `pay_{invoice,offer}` and `pay_offer_preflight`, which
+    /// may fetch the payee's invoice, compute `max_flow`, or wait for their
+    /// payment to finalize.
     pub mod pay {
         use super::*;
 
-        /// Client timeout for `pay_{invoice,offer}`.
-        pub const CLIENT_TIMEOUT: Duration = Duration::from_secs(62);
+        /// Client timeout for `pay_{invoice,offer}` and `pay_offer_preflight`.
+        pub const CLIENT_TIMEOUT: Duration = Duration::from_secs(75);
 
         /// The `wait_timeout` clients pass to `pay_{invoice,offer}`. The
         /// client timeout also covers the gateway first running a cold node,
@@ -165,6 +188,12 @@ pub mod user_node_run_api {
         );
         const_assert!(
             server::DEFAULT_HANDLER_TIMEOUT.as_secs() + CLIENT_WAIT.as_secs()
+                < CLIENT_TIMEOUT.as_secs()
+        );
+        const_assert!(
+            server::DEFAULT_HANDLER_TIMEOUT.as_secs()
+                + offers_handler::FETCH_INVOICE_TIMEOUT.as_secs()
+                + MAX_FLOW_ESTIMATE.as_secs()
                 < CLIENT_TIMEOUT.as_secs()
         );
     }

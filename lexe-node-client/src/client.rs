@@ -757,7 +757,9 @@ impl UserNodeRunApi for NodeClient {
         let run_rest = &self.authed_run_rest().await?.client;
         let run_url = &self.inner.run_url;
         let url = format!("{run_url}/user/v1/pay_offer_preflight");
-        let req = run_rest.post(url, &req);
+        let req = run_rest
+            .post(url, &req)
+            .timeout(timeout::user_node_run_api::pay::CLIENT_TIMEOUT);
         run_rest.send(req).await
     }
 
