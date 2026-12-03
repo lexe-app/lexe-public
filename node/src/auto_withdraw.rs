@@ -284,11 +284,12 @@ impl AutoWithdrawCtx {
         let tx = oswm.payment.tx.clone();
         let id = oswm.payment.id();
         let txid = oswm.payment.txid;
+        let retry = None;
 
         // Register before broadcasting, so that a broadcasted tx always has a
         // payment record.
         self.payments_manager
-            .new_payment(oswm.into_enum())
+            .new_payment(oswm.into_enum(), retry)
             .await
             .context("Could not register withdrawal")?;
         self.tx_broadcaster

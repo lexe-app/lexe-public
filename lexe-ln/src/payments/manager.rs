@@ -64,7 +64,10 @@ use crate::{
             LnClaimCtx,
         },
         onchain::{OnchainReceiveV2, OnchainSendStatus},
-        outbound::{self, ExpireError, LxOutboundPaymentFailure},
+        outbound::{
+            self, DEFAULT_MAX_RETRY_ATTEMPTS, ExpireError,
+            LxOutboundPaymentFailure,
+        },
     },
     persister::{NodeState, PaymentsPersisterMethods},
     route::{self, LexeRouter, RoutingContext, RoutingResult},
@@ -218,7 +221,7 @@ struct PaymentsData {
 pub(crate) struct InFlightRetryState {
     /// Maximum number of retry attempts for this payment.
     pub max_attempts: u8,
-    /// Number of send attempts made so far (starts at 1 after initial send).
+    /// Number of send attempts so far, counting the current one.
     pub attempts_count: u8,
     /// SCIDs of channels that failed during previous attempts.
     /// Used to exclude these channels when computing retry routes.
@@ -237,6 +240,16 @@ pub(crate) struct InFlightRetryState {
     /// variance due to truncation behavior. Thus, the first-hop fee is only
     /// final once the payment is no longer pending.
     pub latest_first_hop_fee: Amount,
+}
+
+/// What [`PaymentsManager::new_payment`] needs to retry a payment's sends.
+pub struct RetryParams {
+    pub invoice: Arc<Invoice>,
+    /// The amount the payee should receive, excluding fees.
+    pub amount: Amount,
+    pub first_hop_fee_policy: FirstHopFeePolicy,
+    /// The extra fee the first route pays our first hop.
+    pub first_hop_fee: Amount,
 }
 
 /// The outcome of [`PaymentsManager::new_payment`]. Communicates whether the
@@ -601,7 +614,6 @@ where
             _ => return Err(LxOutboundPaymentFailure::LexeErr),
         };
 
-        // Send the payment.
         let send_result = self.channel_manager.send_payment_with_route(
             route,
             payment_hash,
@@ -645,13 +657,19 @@ where
     /// A budgeted payment (one sent by a client) is registered in its client's
     /// budget first, valued at the latest fiat rate; a payment which doesn't
     /// fit the budget is never created.
+    ///
+    /// With `retry`, a new payment also starts its in-flight retry state so
+    /// its LDK events always find it. This state is in-memory only, so
+    /// payments fail fast after a restart.
     #[instrument(skip_all, name = "(new-payment)")]
     pub async fn new_payment(
         &self,
         payment: PaymentWithMetadata,
+        retry: Option<RetryParams>,
     ) -> anyhow::Result<NewPaymentResult> {
         let mut locked_data = self.data.lock().await;
-        self.new_payment_inner(&mut locked_data, payment).await
+        self.new_payment_inner(&mut locked_data, payment, retry)
+            .await
     }
 
     /// [`Self::new_payment`] with a pre-acquired lock.
@@ -659,6 +677,7 @@ where
         &self,
         locked_data: &mut MutexGuard<'_, PaymentsData>,
         mut payment: PaymentWithMetadata,
+        retry: Option<RetryParams>,
     ) -> anyhow::Result<NewPaymentResult> {
         let id = payment.payment.id();
         info!(%id, "Registering new payment");
@@ -713,39 +732,21 @@ where
         self.persist_and_commit(locked_data, checked, updated_budget)
             .await?;
 
+        if let Some(retry) = retry {
+            debug!(%id, "Starting in-flight retry tracking");
+            let state = InFlightRetryState {
+                max_attempts: DEFAULT_MAX_RETRY_ATTEMPTS,
+                attempts_count: 1,
+                failed_channel_scids: HashSet::new(),
+                invoice: retry.invoice,
+                amount: retry.amount,
+                first_hop_fee_policy: retry.first_hop_fee_policy,
+                latest_first_hop_fee: retry.first_hop_fee,
+            };
+            locked_data.start_in_flight(id, state);
+        }
+
         Ok(NewPaymentResult::New(index))
-    }
-
-    /// Start tracking in-flight retry state for an outbound invoice payment.
-    ///
-    /// Called after `send_payment_with_route` succeeds to record the retry
-    /// strategy and initial state. This state is purely in-memory and will be
-    /// lost on restart (by design - payments should fail fast after restart).
-    //
-    // Event sources:
-    // - `pay_invoice` API (after send_payment_with_route)
-    pub async fn start_in_flight(
-        &self,
-        id: PaymentId,
-        max_attempts: u8,
-        invoice: Arc<Invoice>,
-        amount: Amount,
-        first_hop_fee_policy: FirstHopFeePolicy,
-        first_hop_fee: Amount,
-    ) {
-        let state = InFlightRetryState {
-            max_attempts,
-            attempts_count: 1,
-            failed_channel_scids: HashSet::new(),
-            invoice,
-            amount,
-            first_hop_fee_policy,
-            latest_first_hop_fee: first_hop_fee,
-        };
-
-        debug!(%id, "Starting in-flight retry tracking");
-        let mut locked_data = self.data.lock().await;
-        locked_data.start_in_flight(id, state);
     }
 
     /// Get a [`PaymentWithMetadata`] by its [`PaymentId`].
@@ -1355,19 +1356,13 @@ where
         Ok(())
     }
 
-    /// Registers that an outbound Lightning payment has failed. Should be
-    /// called in response to a [`PaymentFailed`] event, or if the initial send
-    /// in [`pay_invoice`] failed outright, resulting in no pending payments
-    /// being registered with LDK (which means that no [`PaymentFailed`] or
-    /// [`PaymentSent`] events will be emitted by LDK later).
+    /// Registers that an outbound Lightning payment has failed, retrying it if
+    /// it has attempts left. Called in response to a [`PaymentFailed`] event.
     ///
-    /// [`pay_invoice`]: crate::command::pay_invoice
-    /// [`PaymentSent`]: lightning::events::Event::PaymentSent
     /// [`PaymentFailed`]: lightning::events::Event::PaymentFailed
     //
     // Event sources:
     // - `EventHandler` -> `Event::PaymentFailed` (replayable)
-    // - `pay_invoice` API
     #[instrument(skip_all, name = "(payment-failed)", fields(?failure, %id), err)]
     pub async fn payment_failed(
         &self,
@@ -1408,18 +1403,48 @@ where
             failure
         };
 
-        // Persist the payment as Failed.
+        self.finalize_failed(&mut locked_data, id, final_failure)
+            .await
+    }
+
+    /// Registers that LDK rejected an outbound Lightning payment's initial
+    /// send outright. LDK doesn't track the payment and won't emit a
+    /// [`PaymentFailed`] or [`PaymentSent`] for it, so it fails without retry.
+    ///
+    /// [`PaymentSent`]: lightning::events::Event::PaymentSent
+    /// [`PaymentFailed`]: lightning::events::Event::PaymentFailed
+    //
+    // Event sources:
+    // - `pay_{invoice,offer}` API
+    #[instrument(skip_all, name = "(send-failed)", fields(?failure, %id), err)]
+    pub async fn send_failed(
+        &self,
+        id: PaymentId,
+        failure: LxOutboundPaymentFailure,
+    ) -> anyhow::Result<()> {
+        warn!("handling failed send");
+        let mut locked_data = self.data.lock().await;
+        self.finalize_failed(&mut locked_data, id, failure).await
+    }
+
+    /// Persists a pending outbound payment as failed and stops retrying it.
+    async fn finalize_failed(
+        &self,
+        locked_data: &mut PaymentsData,
+        id: PaymentId,
+        failure: LxOutboundPaymentFailure,
+    ) -> anyhow::Result<()> {
         locked_data.remove_in_flight(&id);
 
         // Check
         let checked = locked_data
-            .check_payment_failed(id, final_failure)
+            .check_payment_failed(id, failure)
             .context("Error validating PaymentFailed")?;
         let updated_budget =
             budget_helpers::finalize(&locked_data.budgets, &checked)?;
 
         // Persist and commit
-        self.persist_and_commit(&mut locked_data, checked, updated_budget)
+        self.persist_and_commit(locked_data, checked, updated_budget)
             .await?;
 
         // TODO(phlip9): test event is not the right approach for observing
@@ -1820,7 +1845,7 @@ where
 
         // Register all of the new onchain receives.
         for orwm in onchain_recvs {
-            self.new_payment_inner(&mut locked_data, orwm.into_enum())
+            self.new_payment_inner(&mut locked_data, orwm.into_enum(), None)
                 .await
                 .context("Failed to register new onchain recv")?;
         }

@@ -111,11 +111,11 @@ use crate::{
     payments::{
         PaymentV2, PaymentWithMetadata,
         inbound::InboundInvoicePaymentV2,
-        manager::{NewPaymentResult, PaymentsManager},
+        manager::{NewPaymentResult, PaymentsManager, RetryParams},
         outbound::{
-            self, DEFAULT_MAX_RETRY_ATTEMPTS, LxOutboundPaymentFailure,
-            OUTBOUND_PAYMENT_RETRY_STRATEGY, OutboundInvoicePaymentStatus,
-            OutboundInvoicePaymentV2, OutboundOfferPaymentV2,
+            self, LxOutboundPaymentFailure, OUTBOUND_PAYMENT_RETRY_STRATEGY,
+            OutboundInvoicePaymentStatus, OutboundInvoicePaymentV2,
+            OutboundOfferPaymentV2,
         },
     },
     persister,
@@ -948,8 +948,9 @@ where
     )
     .context("Failed to create payment")?;
     let pwm = iipwm.into_enum();
+    let retry = None;
     let new = payments_manager
-        .new_payment(pwm)
+        .new_payment(pwm, retry)
         .await
         .context("Could not register new payment")?;
     let created_index = match new {
@@ -1125,7 +1126,13 @@ where
     // Pre-flight looks good, now we can register this payment in the Lexe
     // payments manager. This also checks the caller's budget.
     let pwm = oipwm.into_enum();
-    let new = payments_manager.new_payment(pwm).await?;
+    let retry = RetryParams {
+        invoice: invoice.clone(),
+        amount: intended_amount,
+        first_hop_fee_policy,
+        first_hop_fee,
+    };
+    let new = payments_manager.new_payment(pwm, Some(retry)).await?;
 
     // Idempotency: return existing payment if already paid.
     let created_at = match new {
@@ -1157,23 +1164,14 @@ where
         &invoice,
         ldk_route.get_total_amount(),
     );
-    match channel_manager.send_payment_with_route(
+    let send_result = channel_manager.send_payment_with_route(
         ldk_route,
         lightning::types::payment::PaymentHash::from(hash),
         recipient_fields,
         ldk_payment_id,
-    ) {
+    );
+    match send_result {
         Ok(()) => {
-            payments_manager
-                .start_in_flight(
-                    id,
-                    DEFAULT_MAX_RETRY_ATTEMPTS,
-                    invoice,
-                    intended_amount,
-                    first_hop_fee_policy,
-                    first_hop_fee,
-                )
-                .await;
             info!(%hash, "Success: OIP initiated with Lexe-managed retries");
             Ok(PayInvoiceResponse { created_at })
         }
@@ -1190,7 +1188,7 @@ where
             // returned, LDK does not track the payment and thus will not emit a
             // PaymentFailed later, so we should fail the payment now.
             payments_manager
-                .payment_failed(id, LxOutboundPaymentFailure::Expired)
+                .send_failed(id, LxOutboundPaymentFailure::Expired)
                 .await
                 .context("(PaymentExpired) Could not register failure")?;
             Err(anyhow!("LDK returned PaymentExpired (OIP {hash})"))
@@ -1201,7 +1199,7 @@ where
             // If the user wants to retry, they'll need to ask the recipient to
             // generate a new invoice. TODO(max): Is this really what we want?
             payments_manager
-                .payment_failed(id, LxOutboundPaymentFailure::NoRoute)
+                .send_failed(id, LxOutboundPaymentFailure::NoRoute)
                 .await
                 .context("(RouteNotFound) Could not register failure")?;
             Err(anyhow!("LDK returned RouteNotFound (OIP {hash})"))
@@ -1210,7 +1208,7 @@ where
             // If the metadata causes us to exceed the maximum onion packet
             // size, it probably isn't possible to pay this. Fail the payment.
             payments_manager
-                .payment_failed(id, LxOutboundPaymentFailure::MetadataTooLarge)
+                .send_failed(id, LxOutboundPaymentFailure::MetadataTooLarge)
                 .await
                 .context(
                     "(OnionPacketSizeExceeded) Could not register failure",
@@ -1497,7 +1495,7 @@ where
     // Pre-flight looks good, now we can register this payment in the Lexe
     // payments manager. This also checks the caller's budget.
     let new = payments_manager
-        .new_payment(oopwm.clone().into_enum())
+        .new_payment(oopwm.clone().into_enum(), None)
         .await?;
 
     // Idempotency: return existing payment if already paid.
@@ -1551,7 +1549,7 @@ where
 
         // Fail the payment
         payments_manager
-            .payment_failed(id, reason)
+            .send_failed(id, reason)
             .await
             .context("Could not register failure")?;
 
@@ -1699,10 +1697,11 @@ where
     let id = oswm.payment.id();
     let txid = oswm.payment.txid;
     let pwm = oswm.into_enum();
+    let retry = None;
 
     // Register the transaction. This also checks the caller's budget.
     let new = payments_manager
-        .new_payment(pwm)
+        .new_payment(pwm, retry)
         .await
         .context("Could not register new onchain send")?;
 

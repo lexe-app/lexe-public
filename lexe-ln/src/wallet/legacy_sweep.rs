@@ -201,9 +201,10 @@ async fn sync_and_sweep<
     // we only register if the broadcast was successful.
 
     // Register the tx w/ the payments manager
+    let retry = None;
     let _created_index = ctx
         .payments_manager
-        .new_payment(pwm)
+        .new_payment(pwm, retry)
         .await
         .context("Failed to register new onchain send")?;
 
