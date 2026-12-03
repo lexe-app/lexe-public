@@ -82,6 +82,7 @@ use lexe_tls::{
 };
 use lexe_tokio::events_bus::{EventsBus, EventsRx};
 use lightning::{
+    blinded_path::IntroductionNode,
     ln::{
         channel_state::ChannelDetails, channelmanager::provided_init_features,
         msgs::RoutingMessageHandler, outbound_payment::RetryableSendFailure,
@@ -194,6 +195,41 @@ impl PayCaller<'_> {
                 user_pk: _,
             } => Some(lsp_info),
             Self::Lsp => None,
+        }
+    }
+
+    fn offer_first_hop_fees(
+        &self,
+        invoice: &Bolt12Invoice,
+        network_graph: &NetworkGraphType,
+    ) -> FirstHopFeePolicy {
+        // LSP doesn't pay first-hop fees
+        let Some(lsp_info) = self.lsp_info() else {
+            return FirstHopFeePolicy::ZERO;
+        };
+
+        // When the LSP introduces a blinded path, it forwards what it receives
+        // less its relay fee, so it can't keep a first-hop fee.
+        // TODO(phlip9): Charge Lexe-to-Lexe offers a fee, which the payer tells
+        // the LSP to subtract when it intercepts the payment.
+        let lsp_node_pk = &lsp_info.node_pk;
+        let lsp_node_id = NodeId::from_pubkey(&lsp_node_pk.0);
+        let graph = network_graph.read_only();
+        let lsp_introduces_path =
+            invoice.0.payment_paths().iter().any(|path| {
+                match path.introduction_node() {
+                    IntroductionNode::NodeId(node_id) =>
+                        node_id == lsp_node_pk.as_inner(),
+                    IntroductionNode::DirectedShortChannelId(..) =>
+                        path.public_introduction_node_id(&graph)
+                            == Some(&lsp_node_id),
+                }
+            });
+
+        if lsp_introduces_path {
+            FirstHopFeePolicy::ZERO
+        } else {
+            FirstHopFeePolicy::DEFAULT
         }
     }
 
@@ -1635,7 +1671,7 @@ where
             first_hop_fee_policy: _,
         } => {
             let amount = oopwm.payment.amount;
-            let fees = oopwm.payment.routing_fee;
+            let fees = oopwm.payment.total_fees();
 
             // Reject up front if the payment wouldn't fit the caller's budget.
             if let Some(client_pk) = client_pk {
@@ -2055,6 +2091,8 @@ impl PreflightedPayOffer {
         } = validated;
         req.kind.expect_rail_or_unknown(PaymentRail::Offer)?;
 
+        // `route::fees` includes `first_hop_fee`, so subtract it.
+        let routing_fee = route::fees(&ldk_route).saturating_sub(first_hop_fee);
         // TODO(max): Include `payer_name` in `PayOfferRequest`
         let payer_name = None;
         let oopwm = OutboundOfferPaymentV2::new(
@@ -2064,7 +2102,8 @@ impl PreflightedPayOffer {
             req.kind,
             route::amount(&ldk_route),
             quantity,
-            route::fees(&ldk_route),
+            routing_fee,
+            first_hop_fee,
             payer_name,
             req.payer_note,
             req.personal_note,
@@ -2161,9 +2200,6 @@ where
     // TODO(phlip9): actual_amount = amount * quantity
     let amount = req.amount;
 
-    // TODO(phlip9): Charge first-hop fees on offers
-    let first_hop_fee_policy = FirstHopFeePolicy::ZERO;
-
     // Reuse the caller's invoice and precomputed route if supplied.
     let supplied_invoice = req.invoice.take();
     if let Some(LdkRouteValues {
@@ -2180,6 +2216,8 @@ where
             channel_manager,
             offers_handler,
         )?;
+        let first_hop_fee_policy =
+            caller.offer_first_hop_fees(&invoice, network_graph);
         let lx_route = LxRoute::from_ldk(ldk_route.clone(), network_graph);
         let validated = validate::ValidatedRoute {
             ldk_route,
@@ -2241,6 +2279,8 @@ where
         channel_manager,
         offers_handler,
     )?;
+    let first_hop_fee_policy =
+        caller.offer_first_hop_fees(&invoice, network_graph);
 
     // Construct payment parameters, which are amount-agnostic.
     let previously_failed_channels = Vec::new();
@@ -3194,10 +3234,12 @@ where
 #[cfg(test)]
 mod test {
     use futures::{FutureExt, future};
-    use lexe_common::{ppm, sat};
-    use proptest::proptest;
+    use lexe_common::{ppm, sat, test_utils::arbitrary};
+    use lexe_crypto::rng::FastRng;
+    use proptest::{arbitrary::any, proptest};
 
     use super::*;
+    use crate::graph_sync;
 
     #[test]
     fn test_maybe_evict_revoked_clients() {
@@ -3333,5 +3375,43 @@ mod test {
                 .unwrap(),
             expected
         );
+    }
+
+    /// Offers whose paths start at the LSP have no first-hop fee; other offers
+    /// use Lexe's default.
+    #[test]
+    fn offer_first_hop_fees() {
+        let mut rng = FastRng::from_u64(20261203);
+        let invoice = arbitrary::gen_value(&mut rng, any::<Bolt12Invoice>());
+        let intro = match invoice.0.payment_paths()[0].introduction_node() {
+            IntroductionNode::NodeId(node_id) => NodePk(*node_id),
+            IntroductionNode::DirectedShortChannelId(..) =>
+                panic!("Expected a node id"),
+        };
+        let other = arbitrary::gen_value(&mut rng, any::<NodePk>());
+
+        let user_exists_fn: UserExistsFn =
+            Arc::new(|_| future::ready(Ok(true)).boxed());
+        let partners = PartnersInfo::current();
+        let user_pk = UserPk::from_u64(123);
+        let graph = graph_sync::test_utils::new_graph();
+        let fees = |lsp_node_pk: &NodePk| {
+            let lsp_info = LspInfo {
+                node_pk: *lsp_node_pk,
+                ..LspInfo::dummy()
+            };
+            let caller = PayCaller::UserNode {
+                lsp_info: &lsp_info,
+                user_exists_fn: &user_exists_fn,
+                partners: &partners,
+                user_pk: &user_pk,
+            };
+            caller.offer_first_hop_fees(&invoice, &graph)
+        };
+
+        // A Lexe user's offer
+        assert_eq!(fees(&intro), FirstHopFeePolicy::ZERO);
+        // An external offer
+        assert_eq!(fees(&other), FirstHopFeePolicy::DEFAULT);
     }
 }

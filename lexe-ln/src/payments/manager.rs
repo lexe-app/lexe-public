@@ -2488,17 +2488,14 @@ impl PaymentsData {
                 CheckedPayment(oipwm.into_enum())
             }
             PaymentV2::OutboundOffer(oop) => {
-                // TODO(nicole): thread first_hop_fee for offers
-                if let Some(fee) = latest_first_hop_fee
-                    && fee != Amount::ZERO
-                {
-                    error!(
-                        "Found in-flight state first_hop_fee of {fee} for a \
-                         sent outbound offer payment ({id})."
-                    );
-                }
                 let checked_oop = oop
-                    .check_payment_sent(hash, preimage, maybe_amount, fees_paid)
+                    .check_payment_sent(
+                        hash,
+                        preimage,
+                        maybe_amount,
+                        fees_paid,
+                        latest_first_hop_fee,
+                    )
                     .context("Error checking outbound offer payment")?;
                 let oopwm = PaymentWithMetadata {
                     payment: checked_oop,

@@ -438,9 +438,16 @@ pub struct OutboundOfferPaymentV2 {
     /// intended value to meet htlc min. limits along the route.
     pub amount: Amount,
 
-    /// The routing fees paid for this payment. If the payment hasn't completed
-    /// yet, then this is just an estimate based on the preflight route.
+    /// The routing fees paid for this payment, excluding
+    /// [`Self::first_hop_fee`]. If the payment hasn't completed yet, then this
+    /// is just an estimate based on the preflight route.
     pub routing_fee: Amount,
+    /// The amount added to this payment's first hop as an extra fee taken by
+    /// our channel counterparty. Like [`Self::routing_fee`], this is only an
+    /// estimate until the payment completes.
+    // compat: Added in node-v0.10.11.
+    #[serde(default = "zero_amount")]
+    pub first_hop_fee: Amount,
 
     /// The current status of the payment.
     pub status: OutboundOfferPaymentStatus,
@@ -487,7 +494,9 @@ impl OutboundOfferPaymentV2 {
     /// - `amount` is the total amount paid, excluding fees. May be greater than
     ///   the invoiced amount if the payer had to reach `htlc_minimum_msat`
     ///   limits.
-    /// - `routing_fee` is the total Lightning routing fees paid.
+    /// - `routing_fee` is the total Lightning routing fees paid, excluding
+    ///   `first_hop_fee`.
+    /// - `first_hop_fee` is the fee added to the first hop for the LSP.
     //
     // Event sources:
     // - `pay_offer` API
@@ -499,6 +508,7 @@ impl OutboundOfferPaymentV2 {
         amount: Amount,
         quantity: Option<NonZeroU64>,
         routing_fee: Amount,
+        first_hop_fee: Amount,
         payer_name: Option<String>,
         payer_note: Option<BoundedString>,
         personal_note: Option<BoundedString>,
@@ -523,6 +533,7 @@ impl OutboundOfferPaymentV2 {
             kind,
             amount,
             routing_fee,
+            first_hop_fee,
             status: OutboundOfferPaymentStatus::Pending,
             failure: None,
             created_at: None,
@@ -556,6 +567,12 @@ impl OutboundOfferPaymentV2 {
         })
     }
 
+    /// The total fees paid or expected to be paid for this payment.
+    #[inline]
+    pub fn total_fees(&self) -> Amount {
+        self.routing_fee + self.first_hop_fee
+    }
+
     #[inline]
     pub fn id(&self) -> PaymentId {
         PaymentId::OfferSend(self.client_payment_id)
@@ -580,16 +597,30 @@ impl OutboundOfferPaymentV2 {
         preimage: PaymentPreimage,
         maybe_amount: Option<Amount>,
         fees_paid: Amount,
+        latest_first_hop_fee: Option<Amount>,
     ) -> anyhow::Result<Self> {
         use OutboundOfferPaymentStatus::*;
 
         let computed_hash = preimage.compute_hash();
         ensure!(hash == computed_hash, "Preimage doesn't correspond to hash");
 
+        // In-flight state is memory-only, so it can be lost, which only
+        // matters for a payment with a first-hop fee.
+        if latest_first_hop_fee.is_none() && self.first_hop_fee != Amount::ZERO
+        {
+            warn!(
+                "In-flight state lost for sent outbound offer payment ({}); \
+                 keeping the estimated first-hop fee.",
+                self.id(),
+            );
+        }
+
         let est_amount = self.amount;
-        let est_fee = self.routing_fee;
+        let est_fee = self.total_fees();
         // For offer payments, this is the authoritative amount
         let amount = maybe_amount.unwrap_or(est_amount);
+        let first_hop_fee = latest_first_hop_fee.unwrap_or(self.first_hop_fee);
+        let routing_fee = fees_paid.saturating_sub(first_hop_fee);
         if fees_paid != est_fee || amount != est_amount {
             info!(
                 %hash,
@@ -614,7 +645,8 @@ impl OutboundOfferPaymentV2 {
         clone.hash = Some(hash);
         clone.preimage = Some(preimage);
         clone.amount = amount;
-        clone.routing_fee = fees_paid;
+        clone.routing_fee = routing_fee;
+        clone.first_hop_fee = first_hop_fee;
         clone.status = Completed;
         clone.finalized_at = Some(TimestampMs::now());
 
@@ -1015,7 +1047,9 @@ pub(crate) mod arbitrary_impl {
             let kind = PaymentRail::Offer.any_child_kind();
 
             let amount = any::<Amount>();
-            let routing_fee = any::<Amount>();
+            // Proptest tuples have at most 12 elements, so group the fee
+            // fields.
+            let fees = (any::<Amount>(), any::<Amount>());
             let failure = any::<LxOutboundPaymentFailure>();
             let maybe_created_at = any::<Option<TimestampMs>>();
             let created_at_fallback = any::<TimestampMs>();
@@ -1029,7 +1063,7 @@ pub(crate) mod arbitrary_impl {
                 offer_id,
                 kind,
                 amount,
-                routing_fee,
+                (routing_fee, first_hop_fee),
                 failure,
                 maybe_created_at,
                 created_at_fallback,
@@ -1064,6 +1098,7 @@ pub(crate) mod arbitrary_impl {
                     kind,
                     amount,
                     routing_fee,
+                    first_hop_fee,
                     status,
                     failure,
                     created_at,
@@ -1079,7 +1114,7 @@ pub(crate) mod arbitrary_impl {
                 offer_id,
                 kind,
                 amount,
-                routing_fee,
+                fees,
                 failure,
                 maybe_created_at,
                 created_at_fallback,

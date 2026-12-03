@@ -846,9 +846,7 @@ impl PaymentV2 {
                 ..
             }) => skimmed_fee.unwrap_or(Amount::ZERO),
             Self::OutboundInvoice(oip) => oip.total_fees(),
-            Self::OutboundOffer(OutboundOfferPaymentV2 {
-                routing_fee, ..
-            }) => *routing_fee,
+            Self::OutboundOffer(oop) => oop.total_fees(),
             Self::OutboundSpontaneous(OutboundSpontaneousPaymentV2 {
                 routing_fee,
                 ..

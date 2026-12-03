@@ -270,6 +270,7 @@ impl From<OutboundOfferPaymentV1>
             kind: PaymentKind::Offer,
             amount: v1.amount,
             routing_fee: v1.fees,
+            first_hop_fee: Amount::ZERO,
             status: v1.status,
             failure: v1.failure,
             created_at: Some(v1.created_at),
@@ -314,7 +315,8 @@ impl TryFrom<PaymentWithMetadata<OutboundOfferPaymentV2>>
             offer_id: _,
             kind: _,
             amount,
-            routing_fee: fees,
+            routing_fee,
+            first_hop_fee,
             status,
             failure,
             created_at,
@@ -341,6 +343,9 @@ impl TryFrom<PaymentWithMetadata<OutboundOfferPaymentV2>>
 
         let offer = offer.context("Missing offer")?;
         let created_at = created_at.context("Missing created_at")?;
+
+        // V1 `fees` is the total, including any first-hop fee.
+        let fees = routing_fee + first_hop_fee;
 
         Ok(Self {
             client_payment_id,
