@@ -18,6 +18,7 @@ use lexe_ln::{
     keys_manager::LexeKeysManager,
     logger::LexeTracingLogger,
     message_router::LexeMessageRouter,
+    offers::OffersHandler,
     route::LexeRouter,
     scorer::{LexeScorer, LspLiquidity},
     sync::{self, BdkSyncRequest},
@@ -311,7 +312,8 @@ impl RecoveryNode {
         }
 
         // Init onion messenger + peer manager.
-        let offers_msg_handler = channel_manager.clone();
+        let offers_msg_handler =
+            Arc::new(OffersHandler::new(channel_manager.clone()));
         let async_payments_msg_handler = IgnoringMessageHandler {};
         let dns_resolver = IgnoringMessageHandler {};
         let custom_onion_msg_handler = IgnoringMessageHandler {};

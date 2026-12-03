@@ -60,6 +60,7 @@ use lexe_ln::{
     logger::LexeTracingLogger,
     message_router::LexeMessageRouter,
     migrations::{self, Migrations},
+    offers::OffersHandler,
     payments::manager::PaymentsManager,
     persister::{NodeState, PaymentsPersisterMethods},
     route::LexeRouter,
@@ -736,7 +737,8 @@ impl UserNode {
         }
 
         // Init onion messenger
-        let offers_msg_handler = channel_manager.clone();
+        let offers_msg_handler =
+            Arc::new(OffersHandler::new(channel_manager.clone()));
         let async_payments_msg_handler = IgnoringMessageHandler {};
         let dns_resolver = IgnoringMessageHandler {};
         let custom_onion_msg_handler = IgnoringMessageHandler {};

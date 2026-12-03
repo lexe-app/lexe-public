@@ -47,6 +47,8 @@ pub mod logger;
 pub mod message_router;
 /// Node/LSP VFS migrations.
 pub mod migrations;
+/// Lexe's BOLT12 offers message handler.
+pub mod offers;
 /// Shared functionality relating to LN P2P.
 pub mod p2p;
 /// Payments types.

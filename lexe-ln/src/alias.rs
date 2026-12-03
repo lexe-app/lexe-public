@@ -21,8 +21,8 @@ use lightning_transaction_sync::EsploraSyncClient;
 use crate::{
     esplora::FeeEstimates, keys_manager::LexeKeysManager,
     logger::LexeTracingLogger, message_router::LexeMessageRouter,
-    p2p::ConnectionTx, route::LexeRouter, tx_broadcaster::TxBroadcaster,
-    wallet::OnchainWallet,
+    offers::OffersHandler, p2p::ConnectionTx, route::LexeRouter,
+    tx_broadcaster::TxBroadcaster, wallet::OnchainWallet,
 };
 
 // --- Partial aliases --- //
@@ -59,7 +59,7 @@ pub type LexeOnionMessengerType<CHANNEL_MANAGER> = OnionMessenger<
     CHANNEL_MANAGER,
     Arc<MessageRouterType>,
     // OffersMessageHandler
-    CHANNEL_MANAGER,
+    Arc<OffersHandler<CHANNEL_MANAGER>>,
     // AsyncPaymentsMessageHandler
     IgnoringMessageHandler,
     // DNSResolverMessageHandler
