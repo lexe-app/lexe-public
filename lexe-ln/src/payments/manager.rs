@@ -7,7 +7,6 @@ use std::{
 };
 
 use anyhow::{Context, anyhow, bail, ensure};
-use either::Either;
 use lexe_api::{
     budget::{
         BitcoinBudgetInfo, Budget, BudgetExceeded, BudgetPaymentStatus,
@@ -68,12 +67,11 @@ use crate::{
         },
         onchain::{OnchainReceiveV2, OnchainSendStatus},
         outbound::{
-            self, DEFAULT_MAX_RETRY_ATTEMPTS, ExpireError,
-            LxOutboundPaymentFailure,
+            DEFAULT_MAX_RETRY_ATTEMPTS, ExpireError, LxOutboundPaymentFailure,
         },
     },
     persister::{NodeState, PaymentsPersisterMethods},
-    route::{self, LexeRouter, RoutingContext, RoutingResult},
+    route::{self, LexeRouter, RouteTarget, RoutingContext, RoutingResult},
     test_event::TestEventSender,
     traits::{LexeChannelManager, LexeFiatRatesApi, LexePaymentsPersister},
     tx_broadcaster::TxBroadcaster,
@@ -526,7 +524,7 @@ where
         // TODO(a-mpch): Review if we should compute `num_usable_channels`
         let num_usable_channels = None;
         let payment_params = match route::build_payment_params(
-            Either::Right(retry.invoice.as_ref()),
+            RouteTarget::Bolt11(&retry.invoice),
             num_usable_channels,
             retry.failed_channel_scids,
         ) {
@@ -605,10 +603,8 @@ where
         }
 
         // Build recipient onion fields (includes payment_metadata if present).
-        let recipient_fields = outbound::recipient_onion_fields(
-            &retry.invoice,
-            route.get_total_amount(),
-        );
+        let recipient_fields = RouteTarget::Bolt11(&retry.invoice)
+            .recipient_onion(route.get_total_amount());
 
         let payment_hash = lightning::types::payment::PaymentHash::from(
             retry.invoice.payment_hash(),

@@ -9,8 +9,10 @@ use std::{
 use anyhow::{Context, anyhow, ensure};
 use bitcoin::secp256k1;
 use cfg_if::cfg_if;
-use either::Either;
-use lexe_api::{cli::LspInfo, types::invoice::Invoice};
+use lexe_api::{
+    cli::LspInfo,
+    types::{bolt12_invoice::Bolt12Invoice, invoice::Invoice},
+};
 use lexe_common::{
     api::user::{NodePk, Scid},
     constants::{ROUTING_FEE_LIMIT_BASE_MSAT, ROUTING_FEE_LIMIT_PROP},
@@ -48,7 +50,6 @@ use tracing::{debug, info};
 use crate::{
     alias::NetworkGraphType,
     logger::LexeTracingLogger,
-    payments::outbound,
     scorer::LexeScorer,
     traits::{LexeChannelManager, LexePersister},
 };
@@ -760,49 +761,87 @@ pub(crate) fn hop_amount_msat(path: &Path, hop_idx: usize) -> Option<u64> {
     Some(unblinded + blinded)
 }
 
-/// Get a [`PaymentParameters`] from a payee or invoice in Lexe's default way.
+/// What a payment routes to.
+#[derive(Copy, Clone)]
+pub enum RouteTarget<'a> {
+    /// A node we have no invoice for, e.g. a probe target.
+    Node(NodePk),
+    Bolt11(&'a Invoice),
+    Bolt12(&'a Bolt12Invoice),
+}
+
+impl RouteTarget<'_> {
+    /// The [`RecipientOnionFields`] for paying this target, telling the
+    /// recipient to expect `total_mpp_amount_msat` across all MPP parts.
+    pub fn recipient_onion(
+        self,
+        total_mpp_amount_msat: u64,
+    ) -> RecipientOnionFields {
+        match self {
+            Self::Node(_) | Self::Bolt12(_) =>
+                RecipientOnionFields::spontaneous_empty(total_mpp_amount_msat),
+            Self::Bolt11(invoice) => {
+                let payment_secret = invoice.payment_secret().into();
+                let mut fields = RecipientOnionFields::secret_only(
+                    payment_secret,
+                    total_mpp_amount_msat,
+                );
+                fields.payment_metadata =
+                    invoice.0.payment_metadata().map(|m| m.to_vec());
+                fields
+            }
+        }
+    }
+}
+
+/// Get a [`PaymentParameters`] for a [`RouteTarget`] in Lexe's default way.
 /// Payment parameters are amount-agnostic.
 // LDK's builder API is unergonomic and hides a lot of details, so we
 // 'unbuilderify' it to make clear how each field modifies the final result.
 pub fn build_payment_params(
-    payee_pk_or_invoice: Either<NodePk, &Invoice>,
+    target: RouteTarget<'_>,
     num_usable_channels: Option<usize>,
     previously_failed_channels: Vec<u64>,
 ) -> anyhow::Result<PaymentParameters> {
-    let maybe_invoice = payee_pk_or_invoice.right();
-
-    let payee = {
-        let payee_pubkey = match payee_pk_or_invoice {
-            Either::Left(pk) => pk,
-            Either::Right(invoice) => invoice.payee_node_pk(),
-        };
-
-        let route_hints = maybe_invoice
-            .map(|invoice| invoice.0.route_hints())
-            .unwrap_or_default();
-
-        let features =
-            maybe_invoice.and_then(|invoice| invoice.0.features().cloned());
-
-        const_assert!(DEFAULT_MIN_FINAL_CLTV_EXPIRY_DELTA <= u32::MAX as u64);
-        let final_cltv_expiry_delta = match maybe_invoice {
-            Some(invoice) => invoice.min_final_cltv_expiry_delta_u32()?,
-            None => u32::try_from(DEFAULT_MIN_FINAL_CLTV_EXPIRY_DELTA)
-                .expect("Checked in const_assert"),
-        };
-
-        Payee::Clear {
-            node_id: payee_pubkey.0,
-            route_hints,
-            features,
-            final_cltv_expiry_delta,
+    let (payee, expiry_time) = match target {
+        RouteTarget::Node(node_pk) => {
+            const_assert!(
+                DEFAULT_MIN_FINAL_CLTV_EXPIRY_DELTA <= u32::MAX as u64
+            );
+            let final_cltv_expiry_delta =
+                u32::try_from(DEFAULT_MIN_FINAL_CLTV_EXPIRY_DELTA)
+                    .expect("Checked in const_assert");
+            let payee = Payee::Clear {
+                node_id: node_pk.0,
+                route_hints: Vec::new(),
+                features: None,
+                final_cltv_expiry_delta,
+            };
+            (payee, None)
         }
-    };
-
-    let expiry_time = match payee_pk_or_invoice {
-        Either::Left(_) => None,
-        Either::Right(invoice) =>
-            Some(invoice.expires_at()?.to_duration().as_secs()),
+        RouteTarget::Bolt11(invoice) => {
+            let payee = Payee::Clear {
+                node_id: invoice.payee_node_pk().0,
+                route_hints: invoice.0.route_hints(),
+                features: invoice.0.features().cloned(),
+                final_cltv_expiry_delta: invoice
+                    .min_final_cltv_expiry_delta_u32()?,
+            };
+            let expiry_time = invoice.expires_at()?.to_duration().as_secs();
+            (payee, Some(expiry_time))
+        }
+        RouteTarget::Bolt12(invoice) => {
+            let invoice = &invoice.0;
+            let payee = Payee::Blinded {
+                route_hints: invoice.payment_paths().to_vec(),
+                features: Some(invoice.invoice_features().clone()),
+            };
+            let expiry_time = invoice
+                .created_at()
+                .saturating_add(invoice.relative_expiry())
+                .as_secs();
+            (payee, Some(expiry_time))
+        }
     };
 
     // Hard limit: Don't allow more MPP paths than our # of usable channels.
@@ -851,10 +890,7 @@ pub fn build_payment_params(
     // largest encoding) so the limit holds at any send-time height; the limit
     // doesn't depend on the amount or MPP total.
     const FOUR_BYTE_HEIGHT: u32 = 1 << 24;
-    let recipient_onion = match maybe_invoice {
-        Some(invoice) => outbound::recipient_onion_fields(invoice, 0),
-        None => RecipientOnionFields::spontaneous_empty(0),
-    };
+    let recipient_onion = target.recipient_onion(0);
     let mut route_params =
         RouteParameters::from_payment_params_and_value(payment_params, 0);
     let is_keysend = false;
@@ -1108,9 +1144,9 @@ mod test {
         // reaches 3 bytes.
         for metadata in [None, Some(vec![0x42; 597]), Some(vec![0x42; 600])] {
             let invoice = invoice_with_metadata(metadata.clone());
+            let target = RouteTarget::Bolt11(&invoice);
             let params =
-                build_payment_params(Either::Right(&invoice), None, Vec::new())
-                    .unwrap();
+                build_payment_params(target, None, Vec::new()).unwrap();
 
             // Large metadata leaves less room for hops.
             assert_eq!(
@@ -1129,8 +1165,7 @@ mod test {
                         params.clone(),
                         amount_msat,
                     );
-                let onion =
-                    outbound::recipient_onion_fields(&invoice, amount_msat);
+                let onion = target.recipient_onion(amount_msat);
                 route_params
                     .set_max_path_length(&onion, false, height)
                     .unwrap();

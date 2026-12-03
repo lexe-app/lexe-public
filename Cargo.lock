@@ -2972,7 +2972,6 @@ dependencies = [
  "bitcoin",
  "bytes",
  "cfg-if 1.0.5",
- "either",
  "esplora-client",
  "futures",
  "lexe-api",

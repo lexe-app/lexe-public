@@ -55,7 +55,6 @@ bech32 = { workspace = true }
 bitcoin = { workspace = true }
 bytes = { workspace = true }
 cfg-if = { workspace = true }
-either = { workspace = true }
 esplora-client = { workspace = true }
 futures = { workspace = true }
 lightning = { workspace = true }

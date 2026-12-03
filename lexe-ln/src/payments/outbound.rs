@@ -21,10 +21,7 @@ use lightning::{
     events::PaymentPurpose,
     ln::channelmanager::ChannelManager,
 };
-use lightning::{
-    events::PaymentFailureReason,
-    ln::outbound_payment::{RecipientOnionFields, Retry},
-};
+use lightning::{events::PaymentFailureReason, ln::outbound_payment::Retry};
 #[cfg(test)]
 use proptest_derive::Arbitrary;
 use serde::{Deserialize, Serialize};
@@ -50,21 +47,6 @@ pub enum ExpireError {
     /// The payment was marked to expire. We don't need to persist but we
     /// should re-abandon in case we're coming up after a crash.
     IgnoreAndAbandon,
-}
-
-/// Build [`RecipientOnionFields`] for paying an invoice, telling the recipient
-/// to expect `total_mpp_amount_msat` across all MPP parts.
-pub(crate) fn recipient_onion_fields(
-    invoice: &Invoice,
-    total_mpp_amount_msat: u64,
-) -> RecipientOnionFields {
-    let payment_secret = invoice.payment_secret().into();
-    let mut fields = RecipientOnionFields::secret_only(
-        payment_secret,
-        total_mpp_amount_msat,
-    );
-    fields.payment_metadata = invoice.0.payment_metadata().map(|m| m.to_vec());
-    fields
 }
 
 // --- Outbound invoice payments --- //

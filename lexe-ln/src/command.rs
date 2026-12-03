@@ -5,7 +5,6 @@ use std::{
 
 use anyhow::{Context, anyhow, bail, ensure};
 use bitcoin::hashes::{Hash as _, sha256};
-use either::Either;
 use futures::Future;
 use lexe_api::{
     budget::{ClientPk, models::UpdateBudgetParams},
@@ -113,13 +112,13 @@ use crate::{
         inbound::InboundInvoicePaymentV2,
         manager::{NewPaymentResult, PaymentsManager, RetryParams},
         outbound::{
-            self, LxOutboundPaymentFailure, OUTBOUND_PAYMENT_RETRY_STRATEGY,
+            LxOutboundPaymentFailure, OUTBOUND_PAYMENT_RETRY_STRATEGY,
             OutboundInvoicePaymentStatus, OutboundInvoicePaymentV2,
             OutboundOfferPaymentV2,
         },
     },
     persister,
-    route::{self, LastHopHint, RoutingContext},
+    route::{self, LastHopHint, RouteTarget, RoutingContext},
     sync::BdkSyncRequest,
     traits::{
         LexeChannelManager, LexeFiatRatesApi, LexePaymentsPersister,
@@ -1160,10 +1159,8 @@ where
     let ldk_payment_id = lightning::ln::channelmanager::PaymentId::from(hash);
 
     // Send the payment using send_payment_with_route (Lexe manages retries).
-    let recipient_fields = outbound::recipient_onion_fields(
-        &invoice,
-        ldk_route.get_total_amount(),
-    );
+    let recipient_fields = RouteTarget::Bolt11(&invoice)
+        .recipient_onion(ldk_route.get_total_amount());
     let send_result = channel_manager.send_payment_with_route(
         ldk_route,
         lightning::types::payment::PaymentHash::from(hash),
@@ -1931,7 +1928,7 @@ where
     // Construct payment parameters, which are amount-agnostic.
     let previously_failed_channels = Vec::new();
     let payment_params = route::build_payment_params(
-        Either::Right(&invoice),
+        RouteTarget::Bolt11(&invoice),
         Some(num_usable_channels),
         previously_failed_channels,
     )
@@ -2127,7 +2124,7 @@ where
         .preflight_routable_node(&network_graph.read_only(), lsp_node_pk)?;
     let previously_failed_channels = Vec::new();
     let payment_params = route::build_payment_params(
-        Either::Left(route_target),
+        RouteTarget::Node(route_target),
         Some(num_usable_channels),
         previously_failed_channels,
     )
