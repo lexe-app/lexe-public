@@ -17,8 +17,6 @@ use lightning::{
 use proptest_derive::Arbitrary;
 use serde::{Deserialize, Serialize};
 
-use crate::types::payments::PaymentHash;
-
 /// An LDK [`Route`] continuation, which may have been received from an
 /// untrusted source. The inner bytes are unverified until
 /// [`Self::as_route_and_validate`].
@@ -46,8 +44,9 @@ pub struct LdkRouteValues {
 }
 
 /// The values an [`LdkRouteContinuation`] is bound to:
-/// - the fallback amount for amountless invoices
-/// - the invoice's payment hash
+/// - the client-chosen amount, e.g. the fallback amount for amountless invoices
+/// - the invoice's `signable_hash()`, which covers all but its signature (a
+///   payment hash wouldn't do, as payees can reuse one across invoices)
 /// - the partner fee params added to the first hop in the [`Route`]
 //
 // Amounts are msat `u64`s, since `Amount` serialization is not injective:
@@ -55,8 +54,8 @@ pub struct LdkRouteValues {
 #[cfg_attr(test, derive(Arbitrary))]
 #[derive(Copy, Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct LdkRouteAad {
-    pub fallback_amount_msat: Option<u64>,
-    pub payment_hash: PaymentHash,
+    pub amount_msat: Option<u64>,
+    pub invoice_signable_hash: [u8; 32],
     pub partner_pk: Option<UserPk>,
     pub partner_prop_fee: Option<Ppm>,
     pub partner_base_fee_msat: Option<u64>,

@@ -447,8 +447,8 @@ pub(super) async fn pay_invoice(
     LxJson(req): LxJson<PayInvoiceRequest>,
 ) -> Result<LxJson<PayInvoiceResponse>, NodeApiError> {
     let aad = LdkRouteAad {
-        fallback_amount_msat: req.fallback_amount.map(|amount| amount.msat()),
-        payment_hash: req.invoice.payment_hash(),
+        amount_msat: req.fallback_amount.map(|amount| amount.msat()),
+        invoice_signable_hash: req.invoice.0.signable_hash(),
         partner_pk: req.partner_pk,
         partner_prop_fee: req.partner_prop_fee,
         partner_base_fee_msat: req.partner_base_fee.map(|fee| fee.msat()),
@@ -492,8 +492,8 @@ pub(super) async fn pay_invoice_preflight(
     LxJson(req): LxJson<PayInvoicePreflightRequest>,
 ) -> Result<LxJson<PayInvoicePreflightResponse>, NodeApiError> {
     let aad = LdkRouteAad {
-        fallback_amount_msat: req.fallback_amount.map(|amount| amount.msat()),
-        payment_hash: req.invoice.payment_hash(),
+        amount_msat: req.fallback_amount.map(|amount| amount.msat()),
+        invoice_signable_hash: req.invoice.0.signable_hash(),
         partner_pk: req.partner_pk,
         partner_prop_fee: req.partner_prop_fee,
         partner_base_fee_msat: req.partner_base_fee.map(|fee| fee.msat()),
