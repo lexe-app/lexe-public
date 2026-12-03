@@ -619,6 +619,8 @@ impl PayOfferRequest {
                 .context("Invalid personal note")?,
             // We intentionally do not expose the payment kind in the Lexe SDK.
             kind: PaymentKind::Offer,
+            invoice: None,
+            ldk_route: None,
             metadata,
             // The SDK returns the finalized payment, so let the node wait
             wait_timeout: Some(pay::CLIENT_WAIT),

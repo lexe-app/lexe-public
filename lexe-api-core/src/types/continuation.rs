@@ -23,8 +23,8 @@ use serde::{Deserialize, Serialize};
 ///
 /// AADs: See [`LdkRouteAad`].
 ///
-/// Producers: [`PayInvoicePreflightResponse`]
-/// Consumers: [`PayInvoiceRequest`]
+/// Producers: [`PayInvoicePreflightResponse`], [`PayOfferPreflightResponse`]
+/// Consumers: [`PayInvoiceRequest`], [`PayOfferRequest`]
 ///
 /// Note that compat is a negligible issue because we expect
 /// `LdkRouteContinuation` to be short lived and therefore created by and
@@ -32,6 +32,8 @@ use serde::{Deserialize, Serialize};
 ///
 /// [`PayInvoicePreflightResponse`]: crate::models::command::PayInvoicePreflightResponse
 /// [`PayInvoiceRequest`]: crate::models::command::PayInvoiceRequest
+/// [`PayOfferPreflightResponse`]: crate::models::command::PayOfferPreflightResponse
+/// [`PayOfferRequest`]: crate::models::command::PayOfferRequest
 #[derive(Clone, Serialize, Deserialize)]
 pub struct LdkRouteContinuation(#[serde(with = "base64_or_bytes")] pub Vec<u8>);
 
@@ -44,9 +46,11 @@ pub struct LdkRouteValues {
 }
 
 /// The values an [`LdkRouteContinuation`] is bound to:
-/// - the client-chosen amount, e.g. the fallback amount for amountless invoices
-/// - the invoice's `signable_hash()`, which covers all but its signature (a
-///   payment hash wouldn't do, as payees can reuse one across invoices)
+/// - the client-chosen amount, either a BOLT11 fallback amount or a BOLT12
+///   offer amount
+/// - the invoice's `signable_hash()`, which covers all fields except the
+///   signature. Payees can reuse a payment hash across invoices, so the payment
+///   hash alone isn't enough.
 /// - the partner fee params added to the first hop in the [`Route`]
 //
 // Amounts are msat `u64`s, since `Amount` serialization is not injective:

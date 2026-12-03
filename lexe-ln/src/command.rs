@@ -17,11 +17,10 @@ use lexe_api::{
         CreatePayerProofResponse, ListChannelsResponse, NodeInfo,
         OpenChannelPreflightRequest, OpenChannelPreflightResponse,
         OpenChannelResponse, PayInvoicePreflightRequest, PayInvoiceRequest,
-        PayInvoiceResponse, PayOfferPreflightRequest,
-        PayOfferPreflightResponse, PayOfferRequest, PayOfferResponse,
-        PayOnchainPreflightRequest, PayOnchainPreflightResponse,
-        PayOnchainRequest, PayOnchainResponse, PayerProofDisclosures,
-        ResyncRequest,
+        PayInvoiceResponse, PayOfferPreflightRequest, PayOfferRequest,
+        PayOfferResponse, PayOnchainPreflightRequest,
+        PayOnchainPreflightResponse, PayOnchainRequest, PayOnchainResponse,
+        PayerProofDisclosures, ResyncRequest,
     },
     revocable_clients::{
         RevocableClient, RevocableClients, RevocableClientsHandle,
@@ -1407,6 +1406,7 @@ where
 pub async fn pay_offer<CM, PS, FRA>(
     req: PayOfferRequest,
     caller: PayCaller<'_>,
+    ldk_route: Option<LdkRouteValues>,
     router: &RouterType,
     channel_manager: &CM,
     offers_handler: &OffersHandler<CM>,
@@ -1426,6 +1426,7 @@ where
     let resp = pay_offer_start(
         req,
         caller,
+        ldk_route,
         router,
         channel_manager,
         offers_handler,
@@ -1443,6 +1444,7 @@ where
 async fn pay_offer_start<CM, PS, FRA>(
     req: PayOfferRequest,
     caller: PayCaller<'_>,
+    ldk_route: Option<LdkRouteValues>,
     router: &RouterType,
     channel_manager: &CM,
     offers_handler: &OffersHandler<CM>,
@@ -1459,6 +1461,7 @@ where
     let preflighted = pay_offer_preflight_inner(
         req,
         caller,
+        ldk_route,
         router,
         channel_manager,
         offers_handler,
@@ -1560,6 +1563,19 @@ async fn wait_for_payment<CM, PS, FRA>(
     }
 }
 
+/// A mirror of [`PayOfferPreflightResponse`] carrying a raw [`Route`], which
+/// is serialized and signed at the handler boundary.
+///
+/// [`PayOfferPreflightResponse`]: lexe_api::models::command::PayOfferPreflightResponse
+pub struct PayOfferPreflightResponseInner {
+    pub amount: Amount,
+    pub fees: Amount,
+    pub route: LxRoute,
+    pub invoice: Bolt12Invoice,
+    pub ldk_route: Route,
+    pub first_hop_fee: Amount,
+}
+
 #[instrument(skip_all, name = "(pay-offer-preflight)")]
 pub async fn pay_offer_preflight<CM, PS, FRA>(
     req: PayOfferPreflightRequest,
@@ -1571,7 +1587,7 @@ pub async fn pay_offer_preflight<CM, PS, FRA>(
     network_graph: &NetworkGraphType,
     chain_monitor: &LexeChainMonitorType<PS>,
     client_pk: Option<ClientPk>,
-) -> anyhow::Result<PayOfferPreflightResponse>
+) -> anyhow::Result<PayOfferPreflightResponseInner>
 where
     CM: LexeChannelManager<PS>,
     PS: LexePaymentsPersister,
@@ -1582,6 +1598,8 @@ where
         offer: req.offer,
         amount: req.amount,
         payer_note: req.payer_note,
+        invoice: None,
+        ldk_route: None,
 
         // User note, kind, metadata, and wait not relevant for pre-flight.
         personal_note: None,
@@ -1589,10 +1607,12 @@ where
         metadata: None,
         wait_timeout: None,
     };
+    let ldk_route = None;
 
     let preflighted = pay_offer_preflight_inner(
         req,
         caller,
+        ldk_route,
         router,
         channel_manager,
         offers_handler,
@@ -1604,10 +1624,15 @@ where
     .await?;
 
     match preflighted {
-        PreflightedPayOffer::Exists { .. } =>
+        PreflightedPayOffer::Exists { oopwm: _ } =>
             Err(anyhow!("This offer payment was already made")),
         PreflightedPayOffer::Ready {
-            oopwm, lx_route, ..
+            oopwm,
+            intended_amount: _,
+            ldk_route,
+            lx_route,
+            first_hop_fee,
+            first_hop_fee_policy: _,
         } => {
             let amount = oopwm.payment.amount;
             let fees = oopwm.payment.routing_fee;
@@ -1618,10 +1643,17 @@ where
                 payments_manager.check_budget(client_pk, total).await?;
             }
 
-            Ok(PayOfferPreflightResponse {
+            let invoice =
+                oopwm.metadata.bolt12_invoice.as_deref().cloned().expect(
+                    "Outbound offer payment must have invoice in metadata",
+                );
+            Ok(PayOfferPreflightResponseInner {
                 amount,
                 fees,
                 route: lx_route,
+                invoice,
+                ldk_route,
+                first_hop_fee,
             })
         }
     }
@@ -2007,11 +2039,57 @@ enum PreflightedPayOffer {
     },
 }
 
-/// Preflight (fetch the invoice, validate, and route) a new potential offer
-/// payment.
+impl PreflightedPayOffer {
+    fn new_ready(
+        req: PayOfferRequest,
+        invoice: Bolt12Invoice,
+        quantity: Option<NonZeroU64>,
+        validated: validate::ValidatedRoute,
+        first_hop_fee_policy: FirstHopFeePolicy,
+        client_pk: Option<ClientPk>,
+    ) -> anyhow::Result<Self> {
+        let validate::ValidatedRoute {
+            ldk_route,
+            lx_route,
+            first_hop_fee,
+        } = validated;
+        req.kind.expect_rail_or_unknown(PaymentRail::Offer)?;
+
+        // TODO(max): Include `payer_name` in `PayOfferRequest`
+        let payer_name = None;
+        let oopwm = OutboundOfferPaymentV2::new(
+            req.client_payment_id,
+            req.offer,
+            Arc::new(invoice),
+            req.kind,
+            route::amount(&ldk_route),
+            quantity,
+            route::fees(&ldk_route),
+            payer_name,
+            req.payer_note,
+            req.personal_note,
+            client_pk,
+            req.metadata,
+        )
+        .context("Failed to create payment")?;
+
+        Ok(Self::Ready {
+            oopwm,
+            intended_amount: req.amount,
+            ldk_route,
+            lx_route,
+            first_hop_fee,
+            first_hop_fee_policy,
+        })
+    }
+}
+
+/// Preflight (validate and route) a new potential offer payment, fetching its
+/// invoice unless the caller supplied one.
 async fn pay_offer_preflight_inner<CM, PS, FRA>(
-    req: PayOfferRequest,
+    mut req: PayOfferRequest,
     caller: PayCaller<'_>,
+    ldk_route: Option<LdkRouteValues>,
     router: &RouterType,
     channel_manager: &CM,
     offers_handler: &OffersHandler<CM>,
@@ -2083,6 +2161,41 @@ where
     // TODO(phlip9): actual_amount = amount * quantity
     let amount = req.amount;
 
+    // TODO(phlip9): Charge first-hop fees on offers
+    let first_hop_fee_policy = FirstHopFeePolicy::ZERO;
+
+    // Reuse the caller's invoice and precomputed route if supplied.
+    let supplied_invoice = req.invoice.take();
+    if let Some(LdkRouteValues {
+        route: ldk_route,
+        first_hop_fee,
+    }) = ldk_route
+    {
+        let invoice =
+            supplied_invoice.context("`ldk_route` requires `invoice`")?;
+        validate::offer_invoice(
+            &invoice,
+            &req,
+            quantity,
+            channel_manager,
+            offers_handler,
+        )?;
+        let lx_route = LxRoute::from_ldk(ldk_route.clone(), network_graph);
+        let validated = validate::ValidatedRoute {
+            ldk_route,
+            lx_route,
+            first_hop_fee,
+        };
+        return PreflightedPayOffer::new_ready(
+            req,
+            invoice,
+            quantity,
+            validated,
+            first_hop_fee_policy,
+            client_pk,
+        );
+    }
+
     // Compute Lightning balances
     let channels = channel_manager.list_channels();
     let num_channels = channels.len();
@@ -2101,21 +2214,26 @@ where
         lightning_balance.max_sendable,
     )?;
 
-    // TODO(max): Set the invoice request's human-readable name if the offer
-    // was resolved via BIP353.
-    let payer_note = req.payer_note.as_deref().map(str::to_owned);
-    let invoice = offers_handler
-        .fetch_invoice(
-            &mut SysRng::new(),
-            &offer.0,
-            amount,
-            quantity,
-            payer_note,
-            cid,
-        )
-        .await
-        .map(Bolt12Invoice)
-        .context("Couldn't fetch the offer's invoice")?;
+    let invoice = match supplied_invoice {
+        Some(invoice) => invoice,
+        None => {
+            // TODO(max): Set the invoice request's human-readable name if the
+            // offer was resolved via BIP353.
+            let payer_note = req.payer_note.as_deref().map(str::to_owned);
+            offers_handler
+                .fetch_invoice(
+                    &mut SysRng::new(),
+                    &req.offer.0,
+                    amount,
+                    quantity,
+                    payer_note,
+                    cid,
+                )
+                .await
+                .map(Bolt12Invoice)
+                .context("Couldn't fetch the offer's invoice")?
+        }
+    };
     validate::offer_invoice(
         &invoice,
         &req,
@@ -2137,9 +2255,6 @@ where
     let routing_context =
         RoutingContext::from_payment_params(channel_manager, payment_params);
 
-    // TODO(phlip9): Charge first-hop fees on offers
-    let first_hop_fee_policy = FirstHopFeePolicy::ZERO;
-
     // Check that the amount is OK wrt `max_sendable`.
     validate::outbound_lightning_amount(
         router,
@@ -2150,11 +2265,7 @@ where
     )
     .await?;
 
-    let validate::ValidatedRoute {
-        ldk_route,
-        lx_route,
-        first_hop_fee,
-    } = validate::can_route_amount(
+    let validated = validate::can_route_amount(
         router,
         network_graph,
         &routing_context,
@@ -2163,34 +2274,14 @@ where
     )
     .await?;
 
-    req.kind.expect_rail_or_unknown(PaymentRail::Offer)?;
-
-    // TODO(max): Include `payer_name` in `PayOfferRequest`
-    let payer_name = None;
-    let oopwm = OutboundOfferPaymentV2::new(
-        cid,
-        req.offer,
-        Arc::new(invoice),
-        req.kind,
-        route::amount(&ldk_route),
+    PreflightedPayOffer::new_ready(
+        req,
+        invoice,
         quantity,
-        route::fees(&ldk_route),
-        payer_name,
-        req.payer_note,
-        req.personal_note,
-        client_pk,
-        req.metadata,
-    )
-    .context("Failed to create payment")?;
-
-    Ok(PreflightedPayOffer::Ready {
-        oopwm,
-        intended_amount: amount,
-        ldk_route,
-        lx_route,
-        first_hop_fee,
+        validated,
         first_hop_fee_policy,
-    })
+        client_pk,
+    )
 }
 
 /// Create a BOLT12 payer proof.

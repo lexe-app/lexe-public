@@ -21,7 +21,7 @@ use crate::types::payments::PaymentHash;
 /// standardize a string encoding for invoices; this is the de-facto one.
 ///
 /// [`Offer`]: super::offer::Offer
-#[derive(Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Bolt12Invoice(pub LdkBolt12Invoice);
 
 const_assert_mem_size!(Bolt12Invoice, 1616);

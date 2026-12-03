@@ -36,6 +36,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     types::{
+        bolt12_invoice::Bolt12Invoice,
         bounded_string::BoundedString,
         continuation::LdkRouteContinuation,
         invoice::Invoice,
@@ -813,8 +814,23 @@ pub struct PayOfferPreflightResponse {
     /// The total amount of fees to-be-paid for the pre-flighted [`Offer`].
     pub fees: Amount,
     /// The route used in the preflight, to be used for informational purposes.
+    ///
+    /// See `invoice` and `ldk_route` for how to pay the offer along this
+    /// route.
     // Added in node,lsp-v0.7.8
     pub route: LxRoute,
+    /// The invoice fetched for this payment, which the caller should pass into
+    /// [`PayOfferRequest`] with `ldk_route`.
+    // Added in node-v0.10.11
+    pub invoice: Bolt12Invoice,
+    /// A precomputed route to `invoice` that the caller should pass into
+    /// [`PayOfferRequest`] to ensure that:
+    ///
+    /// 1) The preflighted fee that the user sees is actually what they pay
+    /// 2) `pay_offer` doesn't need to fetch an invoice or recompute the route,
+    ///    saving time and compute.
+    // Added in node-v0.10.11
+    pub ldk_route: LdkRouteContinuation,
 }
 
 /// The default [`PaymentKind`] for offer-rail request endpoints.
@@ -853,6 +869,17 @@ pub struct PayOfferRequest {
     // Added in `node-v0.9.11`
     #[serde(default = "default_offer_kind")]
     pub kind: PaymentKind,
+    /// The invoice from [`PayOfferPreflightResponse`], to pay instead of
+    /// fetching a new one. Must match this request's `client_payment_id`,
+    /// `offer`, `amount`, and `payer_note`.
+    // compat: Added in node-v0.10.11
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub invoice: Option<Bolt12Invoice>,
+    /// The precomputed route from [`PayOfferPreflightResponse`]. Requires
+    /// `invoice`.
+    // compat: Added in node-v0.10.11
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ldk_route: Option<LdkRouteContinuation>,
     /// Opaque JSON to store with the payment, returned as its `metadata`.
     // compat: Added in node-v0.10.10
     #[serde(default, skip_serializing_if = "Option::is_none")]

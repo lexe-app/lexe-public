@@ -837,6 +837,8 @@ impl TryFrom<PayOfferRequest> for PayOfferRequestRs {
                 .map(validate_note)
                 .transpose()?,
             kind: PaymentKindRs::from(value.kind),
+            invoice: None,
+            ldk_route: None,
             metadata: None,
             // The app shows the pending payment right away
             wait_timeout: None,

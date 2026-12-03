@@ -542,6 +542,26 @@ pub(super) async fn pay_offer(
     State(state): State<Arc<RouterState>>,
     LxJson(req): LxJson<PayOfferRequest>,
 ) -> Result<LxJson<PayOfferResponse>, NodeApiError> {
+    let ldk_route = req
+        .ldk_route
+        .as_ref()
+        .map(|continuation| {
+            let invoice = req
+                .invoice
+                .as_ref()
+                .context("`ldk_route` requires `invoice`")?;
+            let aad = LdkRouteAad {
+                amount_msat: Some(req.amount.msat()),
+                invoice_signable_hash: invoice.0.signable_hash(),
+                partner_pk: None,
+                partner_prop_fee: None,
+                partner_base_fee_msat: None,
+            };
+            continuation
+                .as_route_and_validate(&state.continuation_mac_key, &aad)
+        })
+        .transpose()
+        .map_err(NodeApiError::command)?;
     let user_exists_fn = state.user_cache.user_exists_fn();
     let caller = PayCaller::UserNode {
         lsp_info: &state.lsp_info,
@@ -552,6 +572,7 @@ pub(super) async fn pay_offer(
     lexe_ln::command::pay_offer(
         req,
         caller,
+        ldk_route,
         &state.router,
         &state.channel_manager,
         &state.offers_handler,
@@ -570,6 +591,7 @@ pub(super) async fn pay_offer_preflight(
     State(state): State<Arc<RouterState>>,
     LxJson(req): LxJson<PayOfferPreflightRequest>,
 ) -> Result<LxJson<PayOfferPreflightResponse>, NodeApiError> {
+    let amount_msat = req.amount.msat();
     let user_exists_fn = state.user_cache.user_exists_fn();
     let caller = PayCaller::UserNode {
         lsp_info: &state.lsp_info,
@@ -577,7 +599,7 @@ pub(super) async fn pay_offer_preflight(
         partners: &state.partners,
         user_pk: &state.user_pk,
     };
-    lexe_ln::command::pay_offer_preflight(
+    let preflight = lexe_ln::command::pay_offer_preflight(
         req,
         caller,
         &state.router,
@@ -589,8 +611,26 @@ pub(super) async fn pay_offer_preflight(
         auth.client_pk(),
     )
     .await
-    .map(LxJson)
-    .map_err(NodeApiError::command)
+    .map_err(NodeApiError::command)?;
+    let aad = LdkRouteAad {
+        amount_msat: Some(amount_msat),
+        invoice_signable_hash: preflight.invoice.0.signable_hash(),
+        partner_pk: None,
+        partner_prop_fee: None,
+        partner_base_fee_msat: None,
+    };
+    Ok(LxJson(PayOfferPreflightResponse {
+        amount: preflight.amount,
+        fees: preflight.fees,
+        route: preflight.route,
+        ldk_route: LdkRouteContinuation::from_route_and_sign(
+            &preflight.ldk_route,
+            preflight.first_hop_fee,
+            &state.continuation_mac_key,
+            &aad,
+        ),
+        invoice: preflight.invoice,
+    }))
 }
 
 pub(super) async fn create_payer_proof(
