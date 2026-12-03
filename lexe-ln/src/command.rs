@@ -110,7 +110,7 @@ use crate::{
     payments::{
         PaymentV2, PaymentWithMetadata,
         inbound::InboundInvoicePaymentV2,
-        manager::{NewPaymentResult, PaymentsManager, RetryParams},
+        manager::{LnInvoice, NewPaymentResult, PaymentsManager, RetryParams},
         outbound::{
             LxOutboundPaymentFailure, OUTBOUND_PAYMENT_RETRY_STRATEGY,
             OutboundInvoicePaymentStatus, OutboundInvoicePaymentV2,
@@ -1126,7 +1126,7 @@ where
     // payments manager. This also checks the caller's budget.
     let pwm = oipwm.into_enum();
     let retry = RetryParams {
-        invoice: invoice.clone(),
+        invoice: LnInvoice::Bolt11(invoice.clone()),
         amount: intended_amount,
         first_hop_fee_policy,
         first_hop_fee,

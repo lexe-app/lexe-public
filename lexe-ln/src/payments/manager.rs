@@ -227,8 +227,7 @@ pub(crate) struct InFlightRetryState {
     /// SCIDs of channels that failed during previous attempts.
     /// Used to exclude these channels when computing retry routes.
     pub failed_channel_scids: HashSet<u64>,
-    /// The invoice being paid (contains hash and secret).
-    pub invoice: Arc<Invoice>,
+    pub invoice: LnInvoice,
     /// The amount the payee should receive, excluding fees. Routes may
     /// deliver more to satisfy `htlc_minimum_msat`.
     pub amount: Amount,
@@ -245,12 +244,35 @@ pub(crate) struct InFlightRetryState {
 
 /// What [`PaymentsManager::new_payment`] needs to retry a payment's sends.
 pub struct RetryParams {
-    pub invoice: Arc<Invoice>,
+    pub invoice: LnInvoice,
     /// The amount the payee should receive, excluding fees.
     pub amount: Amount,
     pub first_hop_fee_policy: FirstHopFeePolicy,
     /// The extra fee the first route pays our first hop.
     pub first_hop_fee: Amount,
+}
+
+/// The invoice an outbound Lightning payment pays.
+#[derive(Clone, Debug)]
+pub enum LnInvoice {
+    Bolt11(Arc<Invoice>),
+    Bolt12(Arc<Bolt12Invoice>),
+}
+
+impl LnInvoice {
+    fn route_target(&self) -> RouteTarget<'_> {
+        match self {
+            Self::Bolt11(invoice) => RouteTarget::Bolt11(invoice),
+            Self::Bolt12(invoice) => RouteTarget::Bolt12(invoice),
+        }
+    }
+
+    fn payment_hash(&self) -> lightning::types::payment::PaymentHash {
+        match self {
+            Self::Bolt11(invoice) => invoice.payment_hash().into(),
+            Self::Bolt12(invoice) => invoice.0.payment_hash(),
+        }
+    }
 }
 
 /// The outcome of [`PaymentsManager::new_payment`]. Communicates whether the
@@ -264,7 +286,7 @@ pub enum NewPaymentResult {
 /// Data required for a single payment send retry attempt.
 struct RetryInfo {
     index: PaymentCreatedIndex,
-    invoice: Arc<Invoice>,
+    invoice: LnInvoice,
     amount: Amount,
     first_hop_fee_policy: FirstHopFeePolicy,
     failed_channel_scids: Vec<u64>,
@@ -521,10 +543,11 @@ where
     ) -> Result<(), LxOutboundPaymentFailure> {
         debug!("Attempting retry");
 
+        let target = retry.invoice.route_target();
         // TODO(a-mpch): Review if we should compute `num_usable_channels`
         let num_usable_channels = None;
         let payment_params = match route::build_payment_params(
-            RouteTarget::Bolt11(&retry.invoice),
+            target,
             num_usable_channels,
             retry.failed_channel_scids,
         ) {
@@ -602,13 +625,8 @@ where
             locked_data.budgets.commit(persisted_budget);
         }
 
-        // Build recipient onion fields (includes payment_metadata if present).
-        let recipient_fields = RouteTarget::Bolt11(&retry.invoice)
-            .recipient_onion(route.get_total_amount());
-
-        let payment_hash = lightning::types::payment::PaymentHash::from(
-            retry.invoice.payment_hash(),
-        );
+        let recipient_fields = target.recipient_onion(route.get_total_amount());
+        let payment_hash = retry.invoice.payment_hash();
         let Some(payment_id) = retry.index.id.ldk_outbound_id() else {
             return Err(LxOutboundPaymentFailure::LexeErr);
         };
@@ -3181,7 +3199,7 @@ mod test {
                 max_attempts: 3,
                 attempts_count: 1,
                 failed_channel_scids: HashSet::new(),
-                invoice: Arc::new(invoice),
+                invoice: LnInvoice::Bolt11(Arc::new(invoice)),
                 amount,
                 first_hop_fee_policy: FirstHopFeePolicy::ZERO,
                 latest_first_hop_fee: Amount::ZERO,
@@ -3238,7 +3256,7 @@ mod test {
             max_attempts: 3,
             attempts_count: 1,
             failed_channel_scids: HashSet::new(),
-            invoice: Arc::new(invoice),
+            invoice: LnInvoice::Bolt11(Arc::new(invoice)),
             amount,
             first_hop_fee_policy: FirstHopFeePolicy::ZERO,
             latest_first_hop_fee: Amount::ZERO,
