@@ -62,7 +62,7 @@ use lexe_ln::{
     esplora::FeeEstimates,
     event::{self, EventHandleError, EventId, LexeEventHandlerMethods},
     keys_manager::LexeKeysManager,
-    payments::outbound::LxOutboundPaymentFailure,
+    payments::{manager::FailedPathPart, outbound::LxOutboundPaymentFailure},
     scorer::LexeScorer,
     test_event::TestEventSender,
     traits::LexePersister,
@@ -576,16 +576,20 @@ async fn do_handle_event(
             failure,
             path,
             short_channel_id,
-            failed_within_blinded_path: _,
+            failed_within_blinded_path,
             // The self-reported HTLC hold time at each hop.
             // TODO(phlip9): use these metrics to improve route scoring.
             hold_times,
         } => {
             // Record path failure for in-memory retry tracking.
-            if let Some(scid) = short_channel_id {
+            if let Some(failed) = FailedPathPart::from_event(
+                short_channel_id,
+                failed_within_blinded_path,
+                &path,
+            ) {
                 let hash = PaymentHash::from(payment_hash);
                 let id = PaymentId::from_ldk_event(payment_id, hash);
-                ctx.payments_manager.record_path_failure(&id, scid).await;
+                ctx.payments_manager.record_path_failure(&id, failed).await;
             }
 
             let maybe_event = anonymize_path::failed_path(

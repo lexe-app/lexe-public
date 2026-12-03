@@ -52,6 +52,7 @@ use lightning::{
         channelmanager::{FailureCode, RecentPaymentDetails},
         outbound_payment::RetryableSendFailure,
     },
+    routing::router::{BlindedTail, Path},
 };
 use tokio::{sync::MutexGuard, time::Instant};
 use tracing::{debug, error, info, info_span, instrument, warn};
@@ -227,6 +228,9 @@ pub(crate) struct InFlightRetryState {
     /// SCIDs of channels that failed during previous attempts.
     /// Used to exclude these channels when computing retry routes.
     pub failed_channel_scids: HashSet<u64>,
+    /// Indexes of the invoice's blinded paths that failed during previous
+    /// attempts.
+    pub failed_blinded_path_idxs: HashSet<u64>,
     pub invoice: LnInvoice,
     /// The amount the payee should receive, excluding fees. Routes may
     /// deliver more to satisfy `htlc_minimum_msat`.
@@ -275,6 +279,30 @@ impl LnInvoice {
     }
 }
 
+/// The part of a failed payment path to avoid when retrying.
+pub enum FailedPathPart<'a> {
+    Channel(u64),
+    BlindedPath(&'a BlindedTail),
+}
+
+impl<'a> FailedPathPart<'a> {
+    /// From the fields of a [`PaymentPathFailed`] event.
+    ///
+    /// [`PaymentPathFailed`]: lightning::events::Event::PaymentPathFailed
+    pub fn from_event(
+        short_channel_id: Option<u64>,
+        failed_within_blinded_path: bool,
+        path: &'a Path,
+    ) -> Option<Self> {
+        match short_channel_id {
+            Some(scid) => Some(Self::Channel(scid)),
+            None if failed_within_blinded_path =>
+                path.blinded_tail.as_ref().map(Self::BlindedPath),
+            None => None,
+        }
+    }
+}
+
 /// The outcome of [`PaymentsManager::new_payment`]. Communicates whether the
 /// payment in the `new_payment` registration attempt is actually new or
 /// already exists.
@@ -290,6 +318,7 @@ struct RetryInfo {
     amount: Amount,
     first_hop_fee_policy: FirstHopFeePolicy,
     failed_channel_scids: Vec<u64>,
+    failed_blinded_path_idxs: Vec<u64>,
     /// The paying client, if the payment is budgeted.
     client_pk: Option<ClientPk>,
 }
@@ -546,7 +575,7 @@ where
         let target = retry.invoice.route_target();
         // TODO(a-mpch): Review if we should compute `num_usable_channels`
         let num_usable_channels = None;
-        let payment_params = match route::build_payment_params(
+        let mut payment_params = match route::build_payment_params(
             target,
             num_usable_channels,
             retry.failed_channel_scids,
@@ -555,6 +584,9 @@ where
             // Failed to build params (unlikely).
             Err(_) => return Err(LxOutboundPaymentFailure::LexeErr),
         };
+
+        payment_params.previously_failed_blinded_path_idxs =
+            retry.failed_blinded_path_idxs;
 
         // Create routing context and find a new route.
         let routing_context = RoutingContext::from_payment_params(
@@ -755,6 +787,7 @@ where
                 max_attempts: DEFAULT_MAX_RETRY_ATTEMPTS,
                 attempts_count: 1,
                 failed_channel_scids: HashSet::new(),
+                failed_blinded_path_idxs: HashSet::new(),
                 invoice: retry.invoice,
                 amount: retry.amount,
                 first_hop_fee_policy: retry.first_hop_fee_policy,
@@ -1521,14 +1554,18 @@ where
 
     /// Records a path failure for an in-flight payment.
     ///
-    /// Called in response to [`PaymentPathFailed`] events. Adds the SCID to the
-    /// set of failed channels to avoid on retry. Silently ignores if the
-    /// payment is not in-flight.
+    /// Called in response to [`PaymentPathFailed`] events. Adds the failed
+    /// part to those to avoid on retry. Silently ignores if the payment is not
+    /// in-flight.
     ///
     /// [`PaymentPathFailed`]: lightning::events::Event::PaymentPathFailed
-    pub async fn record_path_failure(&self, id: &PaymentId, scid: u64) {
+    pub async fn record_path_failure(
+        &self,
+        id: &PaymentId,
+        failed: FailedPathPart<'_>,
+    ) {
         let mut locked_data = self.data.lock().await;
-        locked_data.record_path_failure(id, scid);
+        locked_data.record_path_failure(id, failed);
     }
 
     /// Times out any pending inbound or outbound payments that have expired.
@@ -2197,13 +2234,25 @@ impl PaymentsData {
 
     /// Record a path failure for an in-flight payment.
     ///
-    /// Adds the SCID to the set of failed channels to avoid on retry.
+    /// Adds the failed part to those to avoid on retry.
     /// Silently ignores if the payment is not in-flight.
-    fn record_path_failure(&mut self, id: &PaymentId, scid: u64) {
+    fn record_path_failure(
+        &mut self,
+        id: &PaymentId,
+        failed: FailedPathPart<'_>,
+    ) {
         let Some(state) = self.get_in_flight_mut(id) else {
             return;
         };
-        state.failed_channel_scids.insert(scid);
+        match failed {
+            FailedPathPart::Channel(scid) => {
+                state.failed_channel_scids.insert(scid);
+            }
+            FailedPathPart::BlindedPath(tail) => {
+                let idxs = state.invoice.route_target().blinded_path_idxs(tail);
+                state.failed_blinded_path_idxs.extend(idxs);
+            }
+        }
     }
 
     /// Determines whether a failed payment should be retried.
@@ -2233,6 +2282,8 @@ impl PaymentsData {
 
         let failed_channel_scids =
             state.failed_channel_scids.iter().copied().collect();
+        let failed_blinded_path_idxs =
+            state.failed_blinded_path_idxs.iter().copied().collect();
         Some(RetryInfo {
             index: PaymentCreatedIndex {
                 created_at,
@@ -2242,6 +2293,7 @@ impl PaymentsData {
             amount: state.amount,
             first_hop_fee_policy: state.first_hop_fee_policy,
             failed_channel_scids,
+            failed_blinded_path_idxs,
             client_pk: pwm.metadata.client(),
         })
     }
@@ -3191,7 +3243,10 @@ mod test {
             let mut data = PaymentsData::from_vec(vec![]);
 
             // Unknown ID is a silent no-op
-            data.record_path_failure(&unknown_id, scids[0]);
+            data.record_path_failure(
+                &unknown_id,
+                FailedPathPart::Channel(scids[0]),
+            );
             assert!(data.get_in_flight(&unknown_id).is_none());
 
             // Start in-flight state
@@ -3199,6 +3254,7 @@ mod test {
                 max_attempts: 3,
                 attempts_count: 1,
                 failed_channel_scids: HashSet::new(),
+                failed_blinded_path_idxs: HashSet::new(),
                 invoice: LnInvoice::Bolt11(Arc::new(invoice)),
                 amount,
                 first_hop_fee_policy: FirstHopFeePolicy::ZERO,
@@ -3208,7 +3264,7 @@ mod test {
 
             // Adding SCIDs accumulates them
             for scid in &scids {
-                data.record_path_failure(&id, *scid);
+                data.record_path_failure(&id, FailedPathPart::Channel(*scid));
             }
 
             let state = data.get_in_flight(&id).unwrap();
@@ -3256,6 +3312,7 @@ mod test {
             max_attempts: 3,
             attempts_count: 1,
             failed_channel_scids: HashSet::new(),
+            failed_blinded_path_idxs: HashSet::new(),
             invoice: LnInvoice::Bolt11(Arc::new(invoice)),
             amount,
             first_hop_fee_policy: FirstHopFeePolicy::ZERO,

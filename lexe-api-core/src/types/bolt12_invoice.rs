@@ -308,7 +308,10 @@ pub(crate) mod arb {
 
         // --- Build invoice from invoice request --- //
 
-        let payment_paths = vec![payment_path(payee_node_keypair.public_key())];
+        let num_paths = rng.gen_range_u32(1..4);
+        let payment_paths = (0..num_paths)
+            .map(|id| payment_path(payee_node_keypair.public_key(), id))
+            .collect::<Vec<_>>();
         let payment_preimage = payment_preimage
             .unwrap_or_else(|| PaymentPreimage(rng.gen_bytes()));
         let payment_hash = PaymentHash::from(payment_preimage);
@@ -388,16 +391,16 @@ pub(crate) mod arb {
         )
     }
 
-    /// A dummy blinded path; an invoice requires at least one, but nothing
-    /// here is ever routed over.
+    /// A dummy blinded path, distinct for each `id`. An invoice requires at
+    /// least one, though nothing here is ever routed over.
     // TODO(nicole): make this more comprehensive
-    fn payment_path(node_pk: PublicKey) -> BlindedPaymentPath {
+    fn payment_path(node_pk: PublicKey, id: u32) -> BlindedPaymentPath {
         BlindedPaymentPath::from_blinded_path_and_payinfo(
             node_pk,
             node_pk,
             vec![BlindedHop {
                 blinded_node_id: node_pk,
-                encrypted_payload: Vec::new(),
+                encrypted_payload: id.to_be_bytes().to_vec(),
             }],
             BlindedPayInfo {
                 fee_base_msat: 0,

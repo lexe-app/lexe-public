@@ -32,9 +32,9 @@ use lightning::{
     },
     routing::{
         router::{
-            DefaultRouter, InFlightHtlcs, MAX_PATH_LENGTH_ESTIMATE, Path,
-            Payee, PaymentParameters, Route, RouteParameters,
-            RouteParametersConfig, Router,
+            BlindedTail, DefaultRouter, InFlightHtlcs,
+            MAX_PATH_LENGTH_ESTIMATE, Path, Payee, PaymentParameters, Route,
+            RouteParameters, RouteParametersConfig, Router,
         },
         scoring::ProbabilisticScoringFeeParameters,
     },
@@ -792,6 +792,29 @@ impl RouteTarget<'_> {
             }
         }
     }
+
+    /// Returns the indices of the invoice's blinded paths matching `tail`, for
+    /// [`PaymentParameters::previously_failed_blinded_path_idxs`].
+    ///
+    /// Matches nothing if LDK already advanced `tail` (for example, when we
+    /// are the introduction node).
+    pub fn blinded_path_idxs(
+        self,
+        tail: &BlindedTail,
+    ) -> impl Iterator<Item = u64> {
+        let paths = match self {
+            Self::Node(_) | Self::Bolt11(_) => &[][..],
+            Self::Bolt12(invoice) => invoice.0.payment_paths(),
+        };
+        paths
+            .iter()
+            .zip(0..)
+            .filter(|(path, _)| {
+                path.blinded_hops() == tail.hops.as_slice()
+                    && path.blinding_point() == tail.blinding_point
+            })
+            .map(|(_, idx)| idx)
+    }
 }
 
 /// Get a [`PaymentParameters`] for a [`RouteTarget`] in Lexe's default way.
@@ -1131,8 +1154,34 @@ mod test {
     use lexe_common::secp256k1_ctx::SECP256K1;
     use lightning::types::payment::{PaymentHash, PaymentSecret};
     use lightning_invoice::{Currency, InvoiceBuilder};
+    use proptest::{arbitrary::any, prop_assert, proptest};
 
     use super::*;
+
+    #[test]
+    fn blinded_path_idxs_match_route_hints() {
+        proptest!(|(invoice in any::<Bolt12Invoice>())| {
+            let target = RouteTarget::Bolt12(&invoice);
+            let params =
+                build_payment_params(target, None, Vec::new()).unwrap();
+            let Payee::Blinded { route_hints: hints, .. } = &params.payee
+            else {
+                panic!("BOLT12 payee must be blinded");
+            };
+            prop_assert!(!hints.is_empty());
+
+            for (hint, idx) in hints.iter().zip(0..) {
+                let tail = BlindedTail {
+                    trampoline_hops: Vec::new(),
+                    hops: hint.blinded_hops().to_vec(),
+                    blinding_point: hint.blinding_point(),
+                    excess_final_cltv_expiry_delta: 0,
+                    final_value_msat: 0,
+                };
+                prop_assert!(target.blinded_path_idxs(&tail).eq([idx]));
+            }
+        });
+    }
 
     /// `send_payment_with_route` recomputes `max_path_length` from the actual
     /// amount, MPP total, and block height, and rejects the route if that
