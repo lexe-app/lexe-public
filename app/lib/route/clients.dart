@@ -1490,8 +1490,8 @@ class _StepButton extends StatelessWidget {
   );
 }
 
-/// The flow's budget as a sentence, e.g. "This credential can spend at most
-/// ₿20,000 every 2 weeks."
+/// The flow's budget as a sentence, e.g. "This credential can spend ₿20,000
+/// every 2 weeks."
 class _BudgetSummary extends StatelessWidget {
   const _BudgetSummary({required this.flow});
 
@@ -1530,7 +1530,7 @@ class _BudgetSummary extends StatelessWidget {
             intervalCount: budgetReset.intervalCount,
           ).replaceAll(" ", "\u00a0");
           spans = [
-            const TextSpan(text: "This credential can spend at\u00a0most "),
+            const TextSpan(text: "This credential can spend "),
             TextSpan(
               text: currency_format.formatMsatAmount(msats),
               style: (msats > 0)
