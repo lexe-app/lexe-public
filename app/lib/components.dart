@@ -22,7 +22,6 @@ import 'package:lexeapp/style.dart'
     show Fonts, LxBreakpoints, LxColors, LxIcons, LxRadius, Space;
 import 'package:lexeapp/types.dart' show BalanceKind, BalanceState, FiatAmount;
 import 'package:lexeapp/url.dart' as url;
-import 'package:rxdart_ext/rxdart_ext.dart';
 
 // TODO(phlip9): frb no longer exposing consts?
 // ignore: constant_identifier_names
@@ -1567,48 +1566,6 @@ const double _currencyRowHeight = 58.0;
 /// title.
 const double _compactCurrencyRowHeight = 44.0;
 
-typedef StateStreamWidgetBuilder<T> =
-    Widget Function(BuildContext context, T data);
-
-/// A small helper [Widget] that builds a new widget every time a [StateStream]
-/// gets an update.
-///
-/// This widget can be more convenient than a standard [StreamBuilder] because
-/// [StateStream]s always have an initial value and never error.
-class StateStreamBuilder<T> extends StreamBuilder<T> {
-  StateStreamBuilder({
-    super.key,
-    required StateStream<T> stream,
-    required StateStreamWidgetBuilder builder,
-  }) : super(
-         stream: stream,
-         initialData: stream.value,
-         builder: (BuildContext context, AsyncSnapshot<T> snapshot) =>
-             builder(context, snapshot.data),
-       );
-}
-
-typedef ValueStreamWidgetBuilder<T> =
-    Widget Function(BuildContext context, T? data);
-
-/// A small helper [Widget] that builds a new widget every time a [ValueStream]
-/// gets an update.
-///
-/// The main difference with [StateStreamBuilder] is that the stream value might
-/// be [null] if there was an error.
-class ValueStreamBuilder<T> extends StreamBuilder<T> {
-  ValueStreamBuilder({
-    super.key,
-    required ValueStream<T> stream,
-    required ValueStreamWidgetBuilder<T> builder,
-  }) : super(
-         stream: stream,
-         initialData: stream.value,
-         builder: (BuildContext context, AsyncSnapshot<T> snapshot) =>
-             builder(context, snapshot.data),
-       );
-}
-
 /// The receipt-style separator on various confirm pages.
 class ReceiptSeparator extends SizedBox {
   const ReceiptSeparator({super.key})
@@ -1728,49 +1685,6 @@ class ZigZagPainter extends CustomPainter {
     return this.color != oldDelegate.color ||
         this.zigWidth != oldDelegate.zigWidth ||
         this.strokeWidth != oldDelegate.strokeWidth;
-  }
-}
-
-/// A dashed line that spans the width of its container.
-class DashPainter extends CustomPainter {
-  const DashPainter({
-    required this.color,
-    this.dashWidth = 4.0,
-    this.dashSpace = 4.0,
-    this.dashThickness = 1.5,
-  });
-
-  final Color color;
-  final double dashWidth;
-  final double dashSpace;
-  final double dashThickness;
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    final dashAndSpace = this.dashWidth + this.dashSpace;
-
-    final numDashes = ((size.width / dashAndSpace)).ceil();
-
-    final path = Path()..moveTo(0.0, 0.0);
-
-    for (var idx = 0; idx < numDashes; idx += 1) {
-      path.relativeLineTo(this.dashWidth, 0.0);
-      path.relativeMoveTo(this.dashSpace, 0.0);
-    }
-
-    final paint = Paint()
-      ..color = this.color
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = this.dashThickness;
-    canvas.drawPath(path, paint);
-  }
-
-  @override
-  bool shouldRepaint(covariant DashPainter oldDelegate) {
-    return this.color != oldDelegate.color ||
-        this.dashWidth != oldDelegate.dashWidth ||
-        this.dashSpace != oldDelegate.dashSpace ||
-        this.dashThickness != oldDelegate.dashThickness;
   }
 }
 
