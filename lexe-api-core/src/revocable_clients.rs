@@ -1,14 +1,12 @@
 //! Information about a client
 
-use std::{
-    collections::HashMap,
-    sync::{Arc, RwLock, RwLockReadGuard},
-};
+use std::collections::HashMap;
 
 use anyhow::anyhow;
+#[cfg(any(test, feature = "test-utils"))]
+use lexe_common::api::revocable_clients::GetRevocableClientStatus;
 use lexe_common::{
-    api::revocable_clients::{GetRevocableClientStatus, RevocableClientStatus},
-    time::TimestampMs,
+    api::revocable_clients::RevocableClientStatus, time::TimestampMs,
 };
 use lexe_crypto::ed25519;
 #[cfg(any(test, feature = "test-utils"))]
@@ -25,89 +23,6 @@ use crate::vfs::{SINGLETON_DIRECTORY, VfsFileId};
 pub mod models;
 /// Authorization scopes: `ClientPermissions`, `Scope`s, and `Permission`s.
 pub mod scopes;
-
-/// Trait to access a [`RevocableClientsHandle`].
-//
-// Required only to decouple the shared `VerifiedClientAuthorization` request
-// extractor from a concrete `RouterState`.
-pub trait ListRevocableClientsHandle {
-    fn list_revocable_clients_handle(&self) -> &RevocableClientsHandle;
-}
-
-impl<T: ListRevocableClientsHandle + ?Sized> ListRevocableClientsHandle
-    for Arc<T>
-{
-    fn list_revocable_clients_handle(&self) -> &RevocableClientsHandle {
-        (**self).list_revocable_clients_handle()
-    }
-}
-
-/// The [`RevocableClients`] store behind its locks. Share via
-/// `Arc<RevocableClientsHandle>`.
-#[derive(Debug)]
-pub struct RevocableClientsHandle {
-    /// The in-memory store. The TLS client cert verifier reads it and cannot
-    /// await, so its lock is sync.
-    clients: RwLock<RevocableClients>,
-    /// A writer cannot hold the sync lock on `clients` across its persist, so
-    /// it holds this lock across the whole write instead.
-    persist_lock: futures::lock::Mutex<()>,
-}
-
-impl RevocableClientsHandle {
-    pub fn new(clients: RevocableClients) -> Self {
-        Self {
-            clients: RwLock::new(clients),
-            persist_lock: futures::lock::Mutex::new(()),
-        }
-    }
-
-    pub fn read(&self) -> RwLockReadGuard<'_, RevocableClients> {
-        self.clients.read().unwrap()
-    }
-
-    /// Take the persist lock. The guard gives access to the store's `RwLock`
-    /// through [`clients`](RevocableClientsPersistGuard::clients).
-    pub async fn persist_lock(&self) -> RevocableClientsPersistGuard<'_> {
-        let guard = self.persist_lock.lock().await;
-        RevocableClientsPersistGuard {
-            clients: &self.clients,
-            _guard: guard,
-        }
-    }
-}
-
-/// Holds a [`RevocableClientsHandle`]'s persist lock, and is the only way to
-/// write the store.
-pub struct RevocableClientsPersistGuard<'a> {
-    clients: &'a RwLock<RevocableClients>,
-    _guard: futures::lock::MutexGuard<'a, ()>,
-}
-
-impl RevocableClientsPersistGuard<'_> {
-    pub fn clients(&self) -> &RwLock<RevocableClients> {
-        self.clients
-    }
-}
-
-impl GetRevocableClientStatus for RevocableClientsHandle {
-    fn get_client_status(
-        &self,
-        client_pk: &ed25519::PublicKey,
-        now: TimestampMs,
-    ) -> Option<RevocableClientStatus> {
-        let clients = self.read();
-        let client = clients.clients.get(client_pk)?;
-        let status = if client.is_revoked {
-            RevocableClientStatus::Revoked
-        } else if client.is_expired_at(now) {
-            RevocableClientStatus::Expired
-        } else {
-            RevocableClientStatus::Valid
-        };
-        Some(status)
-    }
-}
 
 /// All revocable clients which have ever been created.
 ///
@@ -142,6 +57,37 @@ impl RevocableClients {
             .iter()
             .filter(|(_k, v)| !v.is_revoked)
             .filter(move |(_k, v)| !v.is_expired_at(now))
+    }
+
+    /// The status of `client_pk` at `now`, or [`None`] if no such client
+    /// exists.
+    pub fn client_status(
+        &self,
+        client_pk: &ed25519::PublicKey,
+        now: TimestampMs,
+    ) -> Option<RevocableClientStatus> {
+        let client = self.clients.get(client_pk)?;
+        let status = if client.is_revoked {
+            RevocableClientStatus::Revoked
+        } else if client.is_expired_at(now) {
+            RevocableClientStatus::Expired
+        } else {
+            RevocableClientStatus::Valid
+        };
+        Some(status)
+    }
+}
+
+// `RevocableClientsHandle` lives in `lexe-api`, which `lexe-tls` can't depend
+// on, so `lexe-tls`'s tests use a bare `RevocableClients` instead.
+#[cfg(any(test, feature = "test-utils"))]
+impl GetRevocableClientStatus for RevocableClients {
+    fn get_client_status(
+        &self,
+        client_pk: &ed25519::PublicKey,
+        now: TimestampMs,
+    ) -> Option<RevocableClientStatus> {
+        self.client_status(client_pk, now)
     }
 }
 

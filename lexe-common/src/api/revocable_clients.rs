@@ -12,7 +12,7 @@ use crate::time::TimestampMs;
 /// This trait exists mainly so `RevocableClients` can live in `lexe-api-core`
 /// rather than `lexe-common`.
 ///
-/// Implemented by `lexe_api_core::revocable_clients::RevocableClientsHandle`.
+/// Implemented by `lexe_api::revocable_clients::RevocableClientsHandle`.
 pub trait GetRevocableClientStatus: fmt::Debug + Send + Sync {
     /// The status of the revocable client identified by `client_pk` at `now`,
     /// or [`None`] if no client with this pubkey exists.

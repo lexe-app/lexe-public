@@ -16,7 +16,7 @@ use lexe_api_core::{
     error::{CommonApiError, CommonErrorKind},
     models::nwc::UpdateNwcClientRequest,
     revocable_clients::{
-        ListRevocableClientsHandle, RevocableClient, RevocableClients,
+        RevocableClient, RevocableClients,
         models::UpdateClientWithBudgetRequest,
         scopes::{ClientPermissions, Permission, PermissionSet, Scope},
     },
@@ -24,7 +24,10 @@ use lexe_api_core::{
 use lexe_common::time::TimestampMs;
 use lexe_tls::shared_seed::ClientCertKind;
 
-use crate::tls_acceptor::VerifiedTlsClientCert;
+use crate::{
+    revocable_clients::ListRevocableClientsHandle,
+    tls_acceptor::VerifiedTlsClientCert,
+};
 
 /// Represents the authorization given to an mTLS client whose client cert we
 /// have authenticated. Includes the client's [`PermissionSet`] resolved from
@@ -49,7 +52,7 @@ use crate::tls_acceptor::VerifiedTlsClientCert;
 /// [`require_update_covered`]: Self::require_update_covered
 /// [`require_unlimited_budget`]: Self::require_unlimited_budget
 /// [`ClientPermissions`]: lexe_api_core::revocable_clients::scopes::ClientPermissions
-/// [`RevocableClientsHandle`]: lexe_api_core::revocable_clients::RevocableClientsHandle
+/// [`RevocableClientsHandle`]: crate::revocable_clients::RevocableClientsHandle
 #[derive(Clone)]
 pub struct VerifiedClientAuthorization {
     /// The verified cert kind: ephemeral (root seed) or revocable.

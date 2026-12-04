@@ -565,7 +565,7 @@ mod test {
 
     use certs::RevocableClientCert;
     use lexe_api_core::revocable_clients::{
-        RevocableClient, RevocableClients, RevocableClientsHandle,
+        RevocableClient, RevocableClients,
         scopes::{ClientPermissions, Scope},
     };
     use lexe_common::{env::DeployEnv, root_seed::RootSeed, time::TimestampMs};
@@ -624,9 +624,7 @@ mod test {
                 eph_ca_cert.serialize_der_self_signed().unwrap();
             let rev_ca_cert =
                 RevocableIssuingCaCert::from_root_seed(server_seed);
-            let clients = Arc::new(RevocableClientsHandle::new(
-                RevocableClients::default(),
-            ));
+            let clients = Arc::new(RevocableClients::default());
 
             node_run_server_config(
                 &mut rng,
@@ -735,7 +733,7 @@ mod test {
             revocable_clients
                 .clients
                 .insert(*rev_client_cert_pk, rev_client);
-            Arc::new(RevocableClientsHandle::new(revocable_clients))
+            Arc::new(revocable_clients)
         };
 
         // SDK client config

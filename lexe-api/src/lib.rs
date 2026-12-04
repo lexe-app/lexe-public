@@ -12,6 +12,8 @@ pub mod auth;
 pub mod credentials;
 /// A client and helpers that enforce common REST semantics across Lexe crates.
 pub mod rest;
+/// Revocable client types, and the handle to the `RevocableClients` store.
+pub mod revocable_clients;
 /// Webserver utilities.
 pub mod server;
 /// TLS acceptor wrapper for injecting client certs into server-side handlers.
