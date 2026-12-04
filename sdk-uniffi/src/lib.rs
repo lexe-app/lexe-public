@@ -1066,7 +1066,10 @@ impl AsyncLexeWallet {
             .transpose()
             .context("Invalid partner_pk")?;
 
-        let partner_prop_fee = partner_prop_fee_ppm.map(Ppm::new);
+        let partner_prop_fee = partner_prop_fee_ppm
+            .map(Ppm::try_from)
+            .transpose()
+            .context("Invalid partner_prop_fee")?;
 
         let partner_base_fee = partner_base_fee_sats
             .map(SdkAmount::try_from_sats_u64)
@@ -1152,7 +1155,10 @@ impl AsyncLexeWallet {
             .transpose()
             .context("Invalid partner_pk")?;
 
-        let partner_prop_fee = partner_prop_fee_ppm.map(Ppm::new);
+        let partner_prop_fee = partner_prop_fee_ppm
+            .map(Ppm::try_from)
+            .transpose()
+            .context("Invalid partner_prop_fee")?;
 
         let partner_base_fee = partner_base_fee_sats
             .map(SdkAmount::try_from_sats_u64)
@@ -1490,7 +1496,10 @@ impl AsyncLexeWallet {
             .transpose()
             .context("Invalid partner_pk")?;
 
-        let partner_prop_fee = partner_prop_fee_ppm.map(Ppm::new);
+        let partner_prop_fee = partner_prop_fee_ppm
+            .map(Ppm::try_from)
+            .transpose()
+            .context("Invalid partner_prop_fee")?;
 
         let partner_base_fee = partner_base_fee_sats
             .map(SdkAmount::try_from_sats_u64)
@@ -2505,7 +2514,10 @@ impl BlockingLexeWallet {
             .transpose()
             .context("Invalid partner_pk")?;
 
-        let partner_prop_fee = partner_prop_fee_ppm.map(Ppm::new);
+        let partner_prop_fee = partner_prop_fee_ppm
+            .map(Ppm::try_from)
+            .transpose()
+            .context("Invalid partner_prop_fee")?;
 
         let partner_base_fee = partner_base_fee_sats
             .map(SdkAmount::try_from_sats_u64)
@@ -2591,7 +2603,10 @@ impl BlockingLexeWallet {
             .transpose()
             .context("Invalid partner_pk")?;
 
-        let partner_prop_fee = partner_prop_fee_ppm.map(Ppm::new);
+        let partner_prop_fee = partner_prop_fee_ppm
+            .map(Ppm::try_from)
+            .transpose()
+            .context("Invalid partner_prop_fee")?;
 
         let partner_base_fee = partner_base_fee_sats
             .map(SdkAmount::try_from_sats_u64)
@@ -2923,7 +2938,10 @@ impl BlockingLexeWallet {
             .transpose()
             .context("Invalid partner_pk")?;
 
-        let partner_prop_fee = partner_prop_fee_ppm.map(Ppm::new);
+        let partner_prop_fee = partner_prop_fee_ppm
+            .map(Ppm::try_from)
+            .transpose()
+            .context("Invalid partner_prop_fee")?;
 
         let partner_base_fee = partner_base_fee_sats
             .map(SdkAmount::try_from_sats_u64)
