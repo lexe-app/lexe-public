@@ -1929,11 +1929,11 @@ where
     validate::has_usable_channels(num_channels, num_usable_channels)?;
 
     // Construct payment parameters, which are amount-agnostic.
+    let previously_failed_channels = Vec::new();
     let payment_params = route::build_payment_params(
         Either::Right(&invoice),
         Some(num_usable_channels),
-        // For initial sends, we don't have any failed channels to avoid.
-        Vec::new(),
+        previously_failed_channels,
     )
     .context("Couldn't build payment parameters")?;
 
@@ -2125,11 +2125,11 @@ where
     // know the full routing fees, min/max htlc, etc...
     let route_target = offer
         .preflight_routable_node(&network_graph.read_only(), lsp_node_pk)?;
+    let previously_failed_channels = Vec::new();
     let payment_params = route::build_payment_params(
         Either::Left(route_target),
         Some(num_usable_channels),
-        // For initial sends, we don't have any failed channels to avoid.
-        Vec::new(),
+        previously_failed_channels,
     )
     .context("Couldn't build payment parameters")?;
 

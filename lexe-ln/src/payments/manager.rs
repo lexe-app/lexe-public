@@ -523,10 +523,11 @@ where
     ) -> Result<(), LxOutboundPaymentFailure> {
         debug!("Attempting retry");
 
+        // TODO(a-mpch): Review if we should compute `num_usable_channels`
+        let num_usable_channels = None;
         let payment_params = match route::build_payment_params(
             Either::Right(retry.invoice.as_ref()),
-            // TODO(a-mpch): Review if we should compute `num_usable_channels`
-            None, // Don't need channel count for retry
+            num_usable_channels,
             retry.failed_channel_scids,
         ) {
             Ok(params) => params,
