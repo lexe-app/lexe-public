@@ -955,6 +955,58 @@ class SplitAmountText extends StatelessWidget {
   }
 }
 
+/// Centered rich text wrapped so its lines are as even as possible, in no
+/// more lines than it needs.
+class BalancedText extends StatelessWidget {
+  const BalancedText(this.span, {super.key});
+
+  final InlineSpan span;
+
+  /// The narrowest width at which the text still wraps into as few lines as at
+  /// [maxWidth]. Each step lays it out just narrower than its longest line,
+  /// which moves a word down, until that would take another line.
+  double balancedWidth(BuildContext context, double maxWidth) {
+    final painter = TextPainter(
+      // Measure what `Text.rich` draws: the span over the default text style.
+      text: TextSpan(
+        style: DefaultTextStyle.of(context).style,
+        children: [this.span],
+      ),
+      textAlign: TextAlign.center,
+      textDirection: Directionality.of(context),
+      textScaler: MediaQuery.textScalerOf(context),
+    );
+    double longestLine() => painter.computeLineMetrics().fold(
+      0.0,
+      (longest, line) => max(longest, line.width),
+    );
+
+    painter.layout(maxWidth: maxWidth);
+    final lines = painter.computeLineMetrics().length;
+    var width = longestLine();
+    while (true) {
+      painter.layout(maxWidth: width - 0.5);
+      if (painter.computeLineMetrics().length > lines) break;
+      width = longestLine();
+    }
+    painter.dispose();
+
+    // Round up so the drawn text can't wrap differently from the measured.
+    return width.ceilToDouble();
+  }
+
+  @override
+  Widget build(BuildContext context) => LayoutBuilder(
+    builder: (context, constraints) => Center(
+      heightFactor: 1,
+      child: SizedBox(
+        width: this.balancedWidth(context, constraints.maxWidth),
+        child: Text.rich(this.span, textAlign: TextAlign.center),
+      ),
+    ),
+  );
+}
+
 /// Text entry field for a user to set a payment's note or description.
 class PaymentNoteInput extends StatefulWidget {
   const PaymentNoteInput({
