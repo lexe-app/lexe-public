@@ -2782,6 +2782,9 @@ where
     authz.require_unlimited_budget(payments_manager).await?;
 
     let mut rng = SysRng::new();
+    let rev_client_cert = RevocableClientCert::generate_from_rng(&mut rng);
+    let pubkey = *rev_client_cert.public_key();
+    let client_pk = ClientPk::Revocable(pubkey);
 
     if let Some(label) = &req.label
         && label.len() > RevocableClient::MAX_LABEL_LEN
@@ -2791,9 +2794,16 @@ where
             RevocableClient::MAX_LABEL_LEN
         )));
     }
+    let budget_update = UpdateBudgetParams::from(req.budget);
+    payments_manager
+        .check_upsert_budget(
+            &client_pk,
+            budget_update.clone(),
+            default_fiat_currency,
+        )
+        .await
+        .map_err(CommonApiError::general)?;
 
-    let rev_client_cert = RevocableClientCert::generate_from_rng(&mut rng);
-    let pubkey = *rev_client_cert.public_key();
     let now = TimestampMs::now();
     let revocable_client = RevocableClient {
         pubkey,
@@ -2816,52 +2826,33 @@ where
         .map(|permission| Cow::Borrowed(permission.as_str()))
         .collect();
 
-    // Check the budget before adding the client, so that an invalid budget
-    // leaves the clients untouched.
-    let client_pk = ClientPk::Revocable(pubkey);
-    let budget_update = UpdateBudgetParams::from(req.budget);
-    payments_manager
-        .check_upsert_budget(
-            &client_pk,
-            budget_update.clone(),
-            default_fiat_currency,
-        )
-        .await
-        .map_err(CommonApiError::general)?;
+    let mut updated_clients = persist_lock.clients().read().unwrap().clone();
 
-    let (clients_file, evicted) = {
-        let mut revocable_clients = persist_lock.clients().write().unwrap();
+    authz.require_create_covered(&revocable_client, &updated_clients)?;
 
-        authz.require_create_covered(&revocable_client, &revocable_clients)?;
+    // We don't allow more than `MAX_LEN` clients for DoS reasons. We also
+    // don't delete revoked clients immediately. If we're above the limit,
+    // we'll prune the oldest revoked client(s).
+    let evicted = maybe_evict_revoked_clients(
+        &mut updated_clients.clients,
+        now,
+        RevocableClients::MAX_LEN,
+    )
+    .map_err(CommonApiError::general)?;
 
-        // We don't allow more than `MAX_LEN` clients for DoS reasons. We also
-        // don't delete revoked clients immediately. If we're above the limit,
-        // we'll prune the oldest revoked client(s).
-        let evicted = maybe_evict_revoked_clients(
-            &mut revocable_clients.clients,
-            now,
-            RevocableClients::MAX_LEN,
-        )
-        .map_err(CommonApiError::general)?;
+    let existing = updated_clients.clients.insert(pubkey, revocable_client);
 
-        let existing =
-            revocable_clients.clients.insert(pubkey, revocable_client);
+    if existing.is_some() {
+        debug_panic_release_log!("Somehow overwrote existing client {pubkey}");
+    }
 
-        if existing.is_some() {
-            debug_panic_release_log!(
-                "Somehow overwrote existing client {pubkey}"
-            );
-        }
-
-        let clients_file = persister.encrypt_json::<RevocableClients>(
-            RevocableClients::VFS_FILE_ID.clone(),
-            &revocable_clients,
-        );
-        (clients_file, evicted)
-    };
+    let clients_file = persister.encrypt_json::<RevocableClients>(
+        RevocableClients::VFS_FILE_ID.clone(),
+        &updated_clients,
+    );
 
     // Persist the clients atomically with the new client's budget, deleting
-    // the evicted clients' budgets.
+    // the evicted clients' budgets. This also commits the budgets in memory.
     let upserts = vec![clients_file];
     let deletions = evicted.into_iter().map(ClientPk::Revocable).collect();
     let budget = payments_manager
@@ -2873,17 +2864,10 @@ where
             deletions,
         )
         .await
-        .inspect_err(|_| {
-            // Don't leave the client in memory without a budget.
-            persist_lock
-                .clients()
-                .write()
-                .unwrap()
-                .clients
-                .remove(&pubkey);
-        })
         .context("Failed to persist the client and its budget")
         .map_err(CommonApiError::general)?;
+    // Commit the new client in memory.
+    *persist_lock.clients().write().unwrap() = updated_clients;
 
     Ok(CreateRevocableClientResponse {
         // Always `Some` since `node-v0.8.11`.
@@ -2962,8 +2946,6 @@ where
         authz.require_unlimited_budget(payments_manager).await?;
     }
 
-    // Validate the budget update before updating the client, so that an
-    // invalid budget update leaves the client untouched.
     let client_pk = ClientPk::Revocable(req.client.pubkey);
     let budget_has_update = !req.budget.is_noop();
     if budget_has_update {
@@ -2977,52 +2959,38 @@ where
             .map_err(CommonApiError::general)?;
     }
 
-    let (clients_file, updated_client, budget_update) = {
-        let mut revocable_clients = persist_lock.clients().write().unwrap();
+    let mut updated_clients = persist_lock.clients().read().unwrap().clone();
 
-        authz.require_update_covered(&req, &revocable_clients)?;
-        let UpdateClientWithBudgetRequest {
-            client: client_update,
-            budget: budget_update,
-        } = req;
+    authz.require_update_covered(&req, &updated_clients)?;
+    let UpdateClientWithBudgetRequest {
+        client: client_update,
+        budget: budget_update,
+    } = req;
 
-        // Get the client
-        let pubkey = client_update.pubkey;
-        let client =
-            revocable_clients.clients.get_mut(&pubkey).ok_or_else(|| {
-                CommonApiError::general(format!(
-                    "No revocable client with pk {pubkey}"
-                ))
-            })?;
+    // Get the client
+    let pubkey = client_update.pubkey;
+    let client = updated_clients.clients.get_mut(&pubkey).ok_or_else(|| {
+        CommonApiError::general(format!("No revocable client with pk {pubkey}"))
+    })?;
 
-        // Update
-        let updated_client = client
-            .update(client_update)
-            .map_err(CommonApiError::general)?;
-        *client = updated_client.clone();
+    // Update
+    let updated_client = client
+        .update(client_update)
+        .map_err(CommonApiError::general)?;
+    *client = updated_client.clone();
 
-        // Generate the new file
-        let clients_file = persister.encrypt_json::<RevocableClients>(
-            RevocableClients::VFS_FILE_ID.clone(),
-            &revocable_clients,
-        );
+    // Generate the new file
+    let clients_file = persister.encrypt_json::<RevocableClients>(
+        RevocableClients::VFS_FILE_ID.clone(),
+        &updated_clients,
+    );
 
-        (clients_file, updated_client, budget_update)
-    };
-
-    // NOTE: If persist fails, the persisted state will be out of sync until the
-    // next successful persist (or until the next boot). Ideally we ensure
-    // consistency by holding a `tokio::sync::RwLock` during the persist, but
-    // `RevocableClients` is read in the `ClientCertVerifier` which is sync.
-    // Since the in-memory struct represents the user's intention and is
-    // sufficient to enforce the server's client policies, this is probably OK.
-    // Using `Arc<tokio::sync::RwLock<Arc<RwLock<RevocableClients>>>>` or
-    // similar doesn't seem worth the minimal consistency benefit.
     let budget = if budget_has_update {
-        // Persist the client atomically with its reconfigured budget.
+        // Persist the client atomically with its reconfigured budget. This
+        // also commits the budget in memory.
         let upserts = vec![clients_file];
         let deletions = Vec::new();
-        payments_manager
+        let budget = payments_manager
             .upsert_budget(
                 client_pk,
                 budget_update,
@@ -3032,7 +3000,10 @@ where
             )
             .await
             .context("Failed to persist the client and its budget")
-            .map_err(CommonApiError::general)?
+            .map_err(CommonApiError::general)?;
+        // Commit the client in memory.
+        *persist_lock.clients().write().unwrap() = updated_clients;
+        budget
     } else {
         let retries = Retries::from_count(0);
         persister
@@ -3040,6 +3011,7 @@ where
             .await
             .context("Failed to persist updated RevocableClients")
             .map_err(CommonApiError::general)?;
+        *persist_lock.clients().write().unwrap() = updated_clients;
         payments_manager
             .budget_info(&client_pk)
             .await
