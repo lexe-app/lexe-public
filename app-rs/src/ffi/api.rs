@@ -237,9 +237,11 @@ impl TryFrom<UpdateUserSettingsRequest> for UpdateUserSettingsRequestRs {
             .context("Invalid fiat currency code")?;
         // TODO(nicole): Expose auto-withdrawal settings in the app.
         let auto_withdraw_destination = None;
+        let auto_withdraw_paused = None;
         let auto_withdraw_threshold = None;
         Ok(Self {
             auto_withdraw_destination,
+            auto_withdraw_paused,
             auto_withdraw_threshold,
             preferred_fiat_currency,
         })

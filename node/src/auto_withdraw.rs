@@ -103,6 +103,9 @@ impl AutoWithdrawCtx {
     async fn withdraw_if_needed(&self) -> anyhow::Result<()> {
         let (maybe_threshold, maybe_destination) = {
             let locked_settings = self.settings.read().await;
+            if locked_settings.auto_withdraw_paused {
+                return Ok(());
+            }
             let maybe_threshold = locked_settings.auto_withdraw_threshold;
             let maybe_destination =
                 locked_settings.auto_withdraw_destination.clone();

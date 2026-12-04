@@ -2214,6 +2214,7 @@ impl TryFrom<UpdateUserSettingsRequest> for command::UpdateUserSettingsRequest {
             .context("Invalid fiat currency code")?;
         Ok(Self {
             auto_withdraw_destination: req.new_auto_withdraw_destination,
+            auto_withdraw_paused: None,
             auto_withdraw_threshold: req.new_auto_withdraw_threshold,
             preferred_fiat_currency,
         })

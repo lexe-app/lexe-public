@@ -219,6 +219,11 @@ pub struct SetupGDrive {
 pub struct UserSettings {
     /// Where auto-withdrawals are sent.
     pub auto_withdraw_destination: Option<AutoWithdrawDestination>,
+    /// Whether auto-withdrawal is paused. Auto-withdrawal runs only when it
+    /// isn't paused and both the threshold and destination are set.
+    // compat: Added in node-v0.10.11
+    #[serde(default)]
+    pub auto_withdraw_paused: bool,
     /// Withdraw all funds to [`Self::auto_withdraw_destination`] once the
     /// total balance, on-chain and Lightning, exceeds this amount.
     pub auto_withdraw_threshold: Option<Amount>,
@@ -281,6 +286,13 @@ pub struct UpdateUserSettingsRequest {
     /// permissions, and a client with no spending limit.
     #[serde(default, skip_serializing_if = "none", with = "optopt")]
     pub auto_withdraw_destination: Option<Option<AutoWithdrawDestination>>,
+    /// Whether to pause auto-withdrawal.
+    ///
+    /// Resuming (`Some(false)`) requires the `CloseChannel` and `PayOnchain`
+    /// permissions, and a client with no spending limit.
+    // compat: Added in node-v0.10.11
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub auto_withdraw_paused: Option<bool>,
     /// The new auto-withdrawal threshold.
     ///
     /// `Some(None)` clears it.

@@ -152,22 +152,26 @@ pub(super) async fn update_user_settings(
 ) -> Result<LxJson<UserSettings>, NodeApiError> {
     let UpdateUserSettingsRequest {
         auto_withdraw_destination,
+        auto_withdraw_paused,
         auto_withdraw_threshold,
         preferred_fiat_currency,
     } = req;
 
     // The current implementation of auto-withdrawal closes channels, so
     // require both `Permission::CloseChannel` and `Permission::PayOnchain` for
-    // setting the auto-withdraw destination or threshold.
+    // setting the auto-withdraw destination or threshold, or resuming
+    // auto-withdrawal.
     // TODO(nicole): remove CloseChannel once we use ShutdownScript or splicing
     let sets_destination = matches!(auto_withdraw_destination, Some(Some(_)));
     let sets_threshold = matches!(auto_withdraw_threshold, Some(Some(_)));
-    if sets_destination || sets_threshold {
+    let resumes = auto_withdraw_paused == Some(false);
+    if sets_destination || sets_threshold || resumes {
         let require_for_auto_withdraw = |permission: Permission| {
             auth.require(permission).map_err(|e| {
                 let msg = format!(
-                    "Setting an auto-withdraw destination or threshold \
-                     requires the {permission} permission"
+                    "Setting an auto-withdraw destination or threshold, or \
+                     resuming auto-withdrawal, requires the {permission} \
+                     permission"
                 );
                 CommonApiError::new(e.kind, msg)
             })
@@ -182,8 +186,9 @@ pub(super) async fn update_user_settings(
             .map_err(|e| match e.kind {
                 CommonErrorKind::InsufficientScope => CommonApiError::new(
                     e.kind,
-                    "Setting an auto-withdraw destination or threshold \
-                     requires a client with no spending limit"
+                    "Setting an auto-withdraw destination or threshold, or \
+                     resuming auto-withdrawal, requires a client with no \
+                     spending limit"
                         .to_owned(),
                 ),
                 _ => e,
@@ -214,12 +219,15 @@ pub(super) async fn update_user_settings(
             .unwrap_or_else(|| {
                 locked_settings.auto_withdraw_destination.clone()
             });
+        let auto_withdraw_paused = auto_withdraw_paused
+            .unwrap_or(locked_settings.auto_withdraw_paused);
         let auto_withdraw_threshold = auto_withdraw_threshold
             .unwrap_or(locked_settings.auto_withdraw_threshold);
         let preferred_fiat_currency =
             preferred_fiat_currency.or(locked_settings.preferred_fiat_currency);
         UserSettings {
             auto_withdraw_destination,
+            auto_withdraw_paused,
             auto_withdraw_threshold,
             preferred_fiat_currency,
         }
