@@ -12,7 +12,7 @@
 //! # use lexe_common::ppm::Ppm;
 //! # use lexe_common::ln::amount::Amount;
 //! let amount = Amount::from_sats_u32(100_000);
-//! let fee_rate = Ppm::new(3000); // 0.3%
+//! let fee_rate = Ppm::try_from(3000).unwrap(); // 0.3%
 //! let fee = amount * fee_rate;
 //! assert_eq!(fee, Amount::from_sats_u32(300));
 //! ```
@@ -54,8 +54,8 @@ use crate::{dec, ln::amount::Amount};
 /// A convenient, const-friendly way to build a [`Ppm`] from a ppm literal
 /// or percent literal.
 ///
-/// Ex: `ppm!(1230)` -> `Ppm::new(1230)`
-/// Ex: `ppm!(0.123%)` -> `Ppm::new(1230)`
+/// Ex: `ppm!(1230)` -> `Ppm::const_new(1230)`
+/// Ex: `ppm!(0.123%)` -> `Ppm::const_new(1230)`
 #[macro_export]
 macro_rules! ppm {
     ($whole:tt . $frac:tt %) => {
@@ -65,7 +65,7 @@ macro_rules! ppm {
         const { $crate::ppm::Ppm::const_from_percent($crate::dec!($whole)) }
     };
     ($amount:expr) => {
-        const { $crate::ppm::Ppm::new($amount) }
+        const { $crate::ppm::Ppm::const_new($amount) }
     }
 }
 
@@ -94,14 +94,15 @@ impl Ppm {
     /// A [`Ppm`] of zero.
     pub const ZERO: Self = Self(0);
 
-    /// Construct a [`Ppm`] from an `i32` value.
+    /// Construct a [`Ppm`] in a const context, as [`ppm!`] does. Prefer the
+    /// fallible [`TryFrom`] impls for runtime values.
     ///
     /// # Panics
     ///
     /// Panics at compile time (in const context) or runtime if `value` is
     /// outside the valid range `[0, 1_000_000]`.
     #[inline]
-    pub const fn new(value: i32) -> Self {
+    pub const fn const_new(value: i32) -> Self {
         assert!(value >= 0, "Ppm value must be non-negative");
         assert!(value <= Self::MAX.0, "Ppm value must be <= 1_000_000");
         Self(value)
@@ -144,7 +145,7 @@ impl Ppm {
             let exp = 6 - scale;
             let base = 10_i128.pow(exp);
             let ppm = dec.mantissa() * base;
-            Ppm::new(ppm as i32)
+            Ppm::const_new(ppm as i32)
         } else {
             // `dec` has >6 digits after the decimal point (though the extra
             // digits may be `0`)
@@ -157,7 +158,7 @@ impl Ppm {
             assert!(mantissa % base == 0);
 
             let ppm = mantissa / base;
-            Ppm::new(ppm as i32)
+            Ppm::const_new(ppm as i32)
         }
     }
 
@@ -377,7 +378,7 @@ mod test {
     #[test]
     fn const_construction() {
         /// Test const construction.
-        const TEST_PPM: Ppm = Ppm::new(3000);
+        const TEST_PPM: Ppm = Ppm::const_new(3000);
 
         assert_eq!(TEST_PPM.to_i32(), 3000);
         assert_eq!(Ppm::ZERO.to_i32(), 0);
@@ -387,41 +388,41 @@ mod test {
     #[test]
     fn macros() {
         assert_eq!(ppm!(0), Ppm::ZERO);
-        assert_eq!(ppm!(1230), Ppm::new(1230));
-        assert_eq!(ppm!(1_000_000), Ppm::new(1_000_000));
+        assert_eq!(ppm!(1230), Ppm::const_new(1230));
+        assert_eq!(ppm!(1_000_000), Ppm::const_new(1_000_000));
 
         assert_eq!(ppm!(0%), Ppm::ZERO);
         assert_eq!(ppm!(0.0%), Ppm::ZERO);
-        assert_eq!(ppm!(0.123%), Ppm::new(1230));
-        assert_eq!(ppm!(0.1230%), Ppm::new(1230));
-        assert_eq!(ppm!(0.12300%), Ppm::new(1230));
-        assert_eq!(ppm!(0.3%), Ppm::new(3000));
-        assert_eq!(ppm!(1%), Ppm::new(10_000));
-        assert_eq!(ppm!(1.0%), Ppm::new(10_000));
-        assert_eq!(ppm!(50%), Ppm::new(500_000));
+        assert_eq!(ppm!(0.123%), Ppm::const_new(1230));
+        assert_eq!(ppm!(0.1230%), Ppm::const_new(1230));
+        assert_eq!(ppm!(0.12300%), Ppm::const_new(1230));
+        assert_eq!(ppm!(0.3%), Ppm::const_new(3000));
+        assert_eq!(ppm!(1%), Ppm::const_new(10_000));
+        assert_eq!(ppm!(1.0%), Ppm::const_new(10_000));
+        assert_eq!(ppm!(50%), Ppm::const_new(500_000));
         assert_eq!(ppm!(100%), Ppm::MAX);
         assert_eq!(ppm!(100.0%), Ppm::MAX);
-        assert_eq!(ppm!(0.0001%), Ppm::new(1));
+        assert_eq!(ppm!(0.0001%), Ppm::const_new(1));
     }
 
     #[test]
     fn to_decimal() {
         assert_eq!(Ppm::ZERO.to_decimal(), dec!(0));
-        assert_eq!(Ppm::new(1).to_decimal(), dec!(0.000001));
-        assert_eq!(Ppm::new(1000).to_decimal(), dec!(0.001));
-        assert_eq!(Ppm::new(10_000).to_decimal(), dec!(0.01));
-        assert_eq!(Ppm::new(100_000).to_decimal(), dec!(0.1));
+        assert_eq!(Ppm::const_new(1).to_decimal(), dec!(0.000001));
+        assert_eq!(Ppm::const_new(1000).to_decimal(), dec!(0.001));
+        assert_eq!(Ppm::const_new(10_000).to_decimal(), dec!(0.01));
+        assert_eq!(Ppm::const_new(100_000).to_decimal(), dec!(0.1));
         assert_eq!(Ppm::MAX.to_decimal(), dec!(1));
     }
 
     #[test]
     fn to_percent() {
         assert_eq!(Ppm::ZERO.to_percent(), dec!(0));
-        assert_eq!(Ppm::new(1).to_percent(), dec!(0.0001));
-        assert_eq!(Ppm::new(1000).to_percent(), dec!(0.1));
-        assert_eq!(Ppm::new(3000).to_percent(), dec!(0.3));
-        assert_eq!(Ppm::new(10_000).to_percent(), dec!(1));
-        assert_eq!(Ppm::new(100_000).to_percent(), dec!(10));
+        assert_eq!(Ppm::const_new(1).to_percent(), dec!(0.0001));
+        assert_eq!(Ppm::const_new(1000).to_percent(), dec!(0.1));
+        assert_eq!(Ppm::const_new(3000).to_percent(), dec!(0.3));
+        assert_eq!(Ppm::const_new(10_000).to_percent(), dec!(1));
+        assert_eq!(Ppm::const_new(100_000).to_percent(), dec!(10));
         assert_eq!(Ppm::MAX.to_percent(), dec!(100));
     }
 
@@ -429,13 +430,13 @@ mod test {
     fn try_from_decimal() {
         // Basic conversions
         assert_eq!(Ppm::try_from(dec!(0)).unwrap(), Ppm::ZERO);
-        assert_eq!(Ppm::try_from(dec!(0.005)).unwrap(), Ppm::new(5000));
-        assert_eq!(Ppm::try_from(dec!(0.1)).unwrap(), Ppm::new(100_000));
+        assert_eq!(Ppm::try_from(dec!(0.005)).unwrap(), Ppm::const_new(5000));
+        assert_eq!(Ppm::try_from(dec!(0.1)).unwrap(), Ppm::const_new(100_000));
         assert_eq!(Ppm::try_from(dec!(1)).unwrap(), Ppm::MAX);
 
         // Rounding
-        assert_eq!(Ppm::try_from(dec!(0.0000014)).unwrap(), Ppm::new(1));
-        assert_eq!(Ppm::try_from(dec!(0.0000016)).unwrap(), Ppm::new(2));
+        assert_eq!(Ppm::try_from(dec!(0.0000014)).unwrap(), Ppm::const_new(1));
+        assert_eq!(Ppm::try_from(dec!(0.0000016)).unwrap(), Ppm::const_new(2));
 
         // Errors
         assert!(matches!(Ppm::try_from(dec!(-0.001)), Err(Error::Negative)));
@@ -480,7 +481,7 @@ mod test {
     #[test]
     fn from_str() {
         assert_eq!("0".parse::<Ppm>().unwrap(), Ppm::ZERO);
-        assert_eq!("3000".parse::<Ppm>().unwrap(), Ppm::new(3000));
+        assert_eq!("3000".parse::<Ppm>().unwrap(), Ppm::const_new(3000));
         assert_eq!("1000000".parse::<Ppm>().unwrap(), Ppm::MAX);
 
         assert!("-1".parse::<Ppm>().is_err());
@@ -497,7 +498,7 @@ mod test {
         }
 
         let foo = Foo {
-            ppm: Ppm::new(3000),
+            ppm: Ppm::const_new(3000),
         };
         let json = serde_json::to_string(&foo).unwrap();
         assert_eq!(json, r#"{"ppm":3000}"#);

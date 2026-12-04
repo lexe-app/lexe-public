@@ -2024,7 +2024,8 @@ mod partner_fee_arbitrary_impl {
 
             let user_pk = any::<UserPk>();
             // 5000 ppm (0.5%) to 500_000 ppm (50%)
-            let prop_fee = option::of((5_000i32..=500_000).prop_map(Ppm::new));
+            let prop_fee =
+                option::of((5_000i32..=500_000).prop_map(Ppm::const_new));
             // 0 to 10_000 sats
             let base_fee =
                 option::of((0u32..=10_000).prop_map(Amount::from_sats_u32));
