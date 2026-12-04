@@ -15,7 +15,7 @@ import 'package:lexeapp/service/fiat_rates.dart' show FiatRateService;
 /// The node is authoritative for these settings, unlike the app-local
 /// settings in [AppHandle.settingsDb].
 ///
-/// On fetch, user settings are locally cached in [LxAppData].
+/// The preferred fiat currency is locally cached in [LxAppData].
 class UserSettingsService {
   UserSettingsService({
     required AppHandle app,
@@ -34,6 +34,10 @@ class UserSettingsService {
   /// The user's preferred fiat currency. `null` if we haven't stored one yet.
   ValueListenable<String?> get preferredFiatCurrency =>
       this._appData.preferredFiatCurrency;
+
+  /// The settings in the node's latest reply. `null` until the first fetch.
+  ValueListenable<UserSettings?> get userSettings => this._userSettings;
+  final ValueNotifier<UserSettings?> _userSettings = ValueNotifier(null);
 
   /// Notifies after each completed fetch, successful or otherwise.
   Listenable get completed => this._completed;
@@ -60,10 +64,17 @@ class UserSettingsService {
 
     switch (res) {
       case Ok(:final ok):
-        info("user-settings: $ok");
-        this._appData.update(
-          AppData(preferredFiatCurrency: ok.preferredFiatCurrency),
+        // Leave out the withdrawal address, for privacy.
+        final fiatCurrency = ok.preferredFiatCurrency;
+        final autoWithdraw =
+            ok.autoWithdrawThresholdSats != null &&
+            ok.autoWithdrawAddress != null;
+        final paused = ok.autoWithdrawPaused;
+        info(
+          "user-settings: fiat currency: $fiatCurrency, "
+          "auto-withdraw: $autoWithdraw, paused: $paused",
         );
+        this._storeUserSettings(ok);
 
         if (ok.preferredFiatCurrency == null) {
           // If an earlier update never reached the node, the app still has
@@ -85,7 +96,12 @@ class UserSettingsService {
   }
 
   /// Update the node's settings. Settings left `null` are unchanged.
-  Future<Result<void, String>> update({String? preferredFiatCurrency}) async {
+  Future<Result<void, String>> update({
+    String? autoWithdrawAddress,
+    bool? autoWithdrawPaused,
+    int? autoWithdrawThresholdSats,
+    String? preferredFiatCurrency,
+  }) async {
     assert(!this.isDisposed);
 
     // Skip if we're currently updating
@@ -94,11 +110,14 @@ class UserSettingsService {
     this._isUpdating.value = true;
 
     // Update the cache before we hit the network, so the UI reflects the new
-    // settings immediately instead of a round-trip later.
+    // fiat currency immediately instead of a round-trip later.
     final rollback = this._appData.preferredFiatCurrency.value;
     this._appData.update(AppData(preferredFiatCurrency: preferredFiatCurrency));
 
     final req = UpdateUserSettingsRequest(
+      autoWithdrawAddress: autoWithdrawAddress,
+      autoWithdrawPaused: autoWithdrawPaused,
+      autoWithdrawThresholdSats: autoWithdrawThresholdSats,
       preferredFiatCurrency: preferredFiatCurrency,
     );
     final res = await Result.tryFfiAsync(
@@ -109,9 +128,7 @@ class UserSettingsService {
 
     switch (res) {
       case Ok(:final ok):
-        this._appData.update(
-          AppData(preferredFiatCurrency: ok.preferredFiatCurrency),
-        );
+        this._storeUserSettings(ok);
         return Ok(null);
       case Err(:final err):
         // Undo the optimistic update.
@@ -121,9 +138,18 @@ class UserSettingsService {
     }
   }
 
+  /// Stores the node's settings, caching the fiat currency in [LxAppData].
+  void _storeUserSettings(UserSettings settings) {
+    this._userSettings.value = settings;
+    this._appData.update(
+      AppData(preferredFiatCurrency: settings.preferredFiatCurrency),
+    );
+  }
+
   void dispose() {
     assert(!this.isDisposed);
 
+    this._userSettings.dispose();
     this._completed.dispose();
     this._isFetching.dispose();
     this._isUpdating.dispose();

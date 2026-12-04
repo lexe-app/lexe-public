@@ -147,7 +147,7 @@ import 'package:lexeapp/route/send/state.dart'
         SendState_NeedAmount,
         SendState_Preflighted;
 import 'package:lexeapp/route/settings.dart'
-    show FiatCurrencyPage, SettingsPage;
+    show AutoWithdrawPage, FiatCurrencyPage, SettingsPage;
 import 'package:lexeapp/route/show_qr.dart' show ShowQrPage;
 import 'package:lexeapp/route/signup.dart'
     show
@@ -1385,6 +1385,7 @@ class _LexeDesignPageState extends State<LexeDesignPage> {
               app: mockApp,
               appData: appData,
             ),
+            network: this.widget.config.network,
             userSettingsService: UserSettingsService(
               app: mockApp,
               appData: appData,
@@ -1392,6 +1393,20 @@ class _LexeDesignPageState extends State<LexeDesignPage> {
           );
         },
         sublist: [
+          Component("SettingsPage", subtitle: "fetch error", (_) {
+            final appData = LxAppData(mockAppErr.appDataDb());
+            return SettingsPage(
+              fiatRateService: FiatRateService.start(
+                app: mockAppErr,
+                appData: appData,
+              ),
+              network: this.widget.config.network,
+              userSettingsService: UserSettingsService(
+                app: mockAppErr,
+                appData: appData,
+              ),
+            );
+          }),
           Component("FiatCurrencyPage", (_) {
             final appData = LxAppData(mockApp.appDataDb());
             return FiatCurrencyPage(
@@ -1405,6 +1420,21 @@ class _LexeDesignPageState extends State<LexeDesignPage> {
               ),
             );
           }),
+          Component(
+            "AutoWithdrawPage",
+            subtitle: "on",
+            (_) => AutoWithdrawPage(
+              fiatRate: mockFiatRate.value,
+              fiatRates: mockFiatRates.value,
+              network: this.widget.config.network,
+              unpauseOnSave: false,
+              settings: mocks.userSettingsAutoWithdraw,
+              userSettingsService: UserSettingsService(
+                app: mockApp,
+                appData: LxAppData(mockApp.appDataDb()),
+              ),
+            ),
+          ),
         ],
       ),
       Component(

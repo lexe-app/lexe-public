@@ -19,6 +19,7 @@ use lexe::types::{
 };
 use lexe_api::{
     models::command::{
+        AutoWithdrawDestination,
         CloseChannelPreflightResponse as CloseChannelPreflightResponseRs,
         CloseChannelRequest as CloseChannelRequestRs,
         CreateInvoiceRequest as CreateInvoiceRequestRs,
@@ -145,6 +146,9 @@ impl From<OnchainDescriptorsRs> for OnchainDescriptors {
 /// The user's Lexe node settings.
 /// flutter_rust_bridge:dart_metadata=("freezed")
 pub struct UserSettings {
+    pub auto_withdraw_address: Option<String>,
+    pub auto_withdraw_paused: bool,
+    pub auto_withdraw_threshold_sats: Option<u64>,
     /// The user-preferred fiat currency, as an ISO 4217 code, e.g. "USD".
     /// `null` if the user has never set one.
     pub preferred_fiat_currency: Option<String>,
@@ -157,14 +161,32 @@ impl UserSettings {
     pub fn default_fiat_currency() -> String {
         UserSettingsRs::DEFAULT_FIAT_CURRENCY.as_str().to_owned()
     }
+
+    /// See [`UserSettingsRs::MIN_AUTO_WITHDRAW_THRESHOLD_SATS`].
+    ///
+    /// flutter_rust_bridge:sync
+    pub fn min_auto_withdraw_threshold_sats() -> u32 {
+        UserSettingsRs::MIN_AUTO_WITHDRAW_THRESHOLD_SATS
+    }
 }
 
 impl From<UserSettingsRs> for UserSettings {
     fn from(settings: UserSettingsRs) -> Self {
+        let auto_withdraw_address = match settings.auto_withdraw_destination {
+            Some(AutoWithdrawDestination::Address { address }) =>
+                Some(address.assume_checked_ref().to_string()),
+            Some(AutoWithdrawDestination::Unknown) | None => None,
+        };
+        let auto_withdraw_threshold_sats = settings
+            .auto_withdraw_threshold
+            .map(|threshold| threshold.sats_u64());
         let preferred_fiat_currency = settings
             .preferred_fiat_currency
             .map(|code| code.as_str().to_owned());
         Self {
+            auto_withdraw_address,
+            auto_withdraw_paused: settings.auto_withdraw_paused,
+            auto_withdraw_threshold_sats,
             preferred_fiat_currency,
         }
     }
@@ -223,25 +245,36 @@ impl From<&NodeInfoRs> for Balance {
 
 /// flutter_rust_bridge:dart_metadata=("freezed")
 pub struct UpdateUserSettingsRequest {
+    pub auto_withdraw_address: Option<String>,
+    pub auto_withdraw_paused: Option<bool>,
+    pub auto_withdraw_threshold_sats: Option<u64>,
     pub preferred_fiat_currency: Option<String>,
 }
 
 impl TryFrom<UpdateUserSettingsRequest> for UpdateUserSettingsRequestRs {
     type Error = anyhow::Error;
     fn try_from(value: UpdateUserSettingsRequest) -> Result<Self, Self::Error> {
+        let auto_withdraw_destination = value
+            .auto_withdraw_address
+            .as_deref()
+            .map(bitcoin::Address::from_str)
+            .transpose()
+            .map_err(|_| anyhow!("The bitcoin address isn't valid."))?
+            .map(|address| Some(AutoWithdrawDestination::Address { address }));
+        let auto_withdraw_threshold = value
+            .auto_withdraw_threshold_sats
+            .map(Amount::try_from_sats_u64)
+            .transpose()?
+            .map(Some);
         let preferred_fiat_currency = value
             .preferred_fiat_currency
             .as_deref()
             .map(IsoCurrencyCode::from_str)
             .transpose()
             .context("Invalid fiat currency code")?;
-        // TODO(nicole): Expose auto-withdrawal settings in the app.
-        let auto_withdraw_destination = None;
-        let auto_withdraw_paused = None;
-        let auto_withdraw_threshold = None;
         Ok(Self {
             auto_withdraw_destination,
-            auto_withdraw_paused,
+            auto_withdraw_paused: value.auto_withdraw_paused,
             auto_withdraw_threshold,
             preferred_fiat_currency,
         })

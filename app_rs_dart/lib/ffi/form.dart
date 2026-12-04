@@ -10,6 +10,7 @@
 
 import '../frb_generated.dart';
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
+import 'types.dart';
 
 /// Validate whether `password` has an appropriate length.
 ///
@@ -43,3 +44,13 @@ bool isMnemonicWord({required String word}) =>
 /// flutter_rust_bridge:sync
 List<String> parseMnemonicPhrase({required String raw}) =>
     AppRs.instance.api.crateFfiFormParseMnemonicPhrase(raw: raw);
+
+/// Parse an on-chain address from a bare address, a `bitcoin:` URI, or a Lexe
+/// link wrapping either. Returns the first one valid for `network`, if any.
+///
+/// flutter_rust_bridge:sync
+String? parseOnchainAddress({required Network network, required String text}) =>
+    AppRs.instance.api.crateFfiFormParseOnchainAddress(
+      network: network,
+      text: text,
+    );

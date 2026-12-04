@@ -446,8 +446,12 @@ sealed class UpdatePersonalNote with _$UpdatePersonalNote {
 /// flutter_rust_bridge:dart_metadata=("freezed")
 @freezed
 sealed class UpdateUserSettingsRequest with _$UpdateUserSettingsRequest {
-  const factory UpdateUserSettingsRequest({String? preferredFiatCurrency}) =
-      _UpdateUserSettingsRequest;
+  const factory UpdateUserSettingsRequest({
+    String? autoWithdrawAddress,
+    bool? autoWithdrawPaused,
+    int? autoWithdrawThresholdSats,
+    String? preferredFiatCurrency,
+  }) = _UpdateUserSettingsRequest;
 }
 
 /// The user's Lexe node settings.
@@ -455,13 +459,24 @@ sealed class UpdateUserSettingsRequest with _$UpdateUserSettingsRequest {
 @freezed
 sealed class UserSettings with _$UserSettings {
   const UserSettings._();
-  const factory UserSettings({String? preferredFiatCurrency}) = _UserSettings;
+  const factory UserSettings({
+    String? autoWithdrawAddress,
+    required bool autoWithdrawPaused,
+    int? autoWithdrawThresholdSats,
+    String? preferredFiatCurrency,
+  }) = _UserSettings;
 
   /// See [`UserSettingsRs::DEFAULT_FIAT_CURRENCY`].
   ///
   /// flutter_rust_bridge:sync
   static String defaultFiatCurrency() =>
       AppRs.instance.api.crateFfiApiUserSettingsDefaultFiatCurrency();
+
+  /// See [`UserSettingsRs::MIN_AUTO_WITHDRAW_THRESHOLD_SATS`].
+  ///
+  /// flutter_rust_bridge:sync
+  static int minAutoWithdrawThresholdSats() =>
+      AppRs.instance.api.crateFfiApiUserSettingsMinAutoWithdrawThresholdSats();
 }
 
 /// See [`WithdrawLnurlRequestRs`].

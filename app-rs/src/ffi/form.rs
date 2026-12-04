@@ -1,7 +1,11 @@
 //! Form field validators.
 
+use lexe_common::ln::network::Network as NetworkRs;
 use lexe_crypto::password;
+use lexe_payment_uri::{LexePayUrl, LexeUri, PaymentUri};
 use secrecy::Zeroize;
+
+use crate::ffi::types::Network;
 
 /// Validate whether `password` has an appropriate length.
 ///
@@ -65,6 +69,29 @@ pub fn parse_mnemonic_phrase(raw: String) -> anyhow::Result<Vec<String>> {
     Ok(words)
 }
 
+/// Parse an on-chain address from a bare address, a `bitcoin:` URI, or a Lexe
+/// link wrapping either. Returns the first one valid for `network`, if any.
+///
+/// flutter_rust_bridge:sync
+pub fn parse_onchain_address(network: Network, text: &str) -> Option<String> {
+    let payment_uri = match PaymentUri::parse(text).ok()? {
+        PaymentUri::LexePayUrl(LexePayUrl { payment_uri })
+        | PaymentUri::LexeUri(LexeUri { payment_uri }) => *payment_uri,
+        payment_uri => payment_uri,
+    };
+    let addresses = match payment_uri {
+        PaymentUri::Address(address) => vec![address],
+        PaymentUri::Bip321Uri(uri) => uri.onchain,
+        _ => return None,
+    };
+
+    let network = NetworkRs::from(network).to_bitcoin();
+    addresses
+        .into_iter()
+        .find_map(|address| address.require_network(network).ok())
+        .map(|address| address.to_string())
+}
+
 #[cfg(test)]
 mod test {
     use super::*;
@@ -124,5 +151,26 @@ mod test {
         words[5] = "notaword";
         let err = parse_mnemonic_phrase(words.join(" ")).unwrap_err();
         assert!(err.to_string().contains("unknown word"));
+    }
+
+    #[test]
+    fn parse_onchain_address_from_uri() {
+        const ADDR: &str = "bc1qxy2kgdygjrsqtzq2n0yrf2493p83kkfjhx0wlh";
+        const TESTNET_ADDR: &str = "tb1qw508d6qejxtdg4y5r3zarvary0c5xw7kxpjzsx";
+        let parse = |text: &str| parse_onchain_address(Network::Mainnet, text);
+        let addr = Some(ADDR.to_owned());
+
+        assert_eq!(parse(ADDR), addr);
+        assert_eq!(parse(&format!("bitcoin:{ADDR}?amount=0.1")), addr);
+        assert_eq!(parse(&format!("bitcoin:?bc={ADDR}")), addr);
+        assert_eq!(
+            parse(&format!("bitcoin:?tb={TESTNET_ADDR}&bc={ADDR}")),
+            addr
+        );
+        assert_eq!(parse(&format!("lexe:bitcoin:{ADDR}")), addr);
+
+        assert_eq!(parse(""), None);
+        assert_eq!(parse("bitcoin:satoshi@lexe.app"), None);
+        assert_eq!(parse(TESTNET_ADDR), None);
     }
 }

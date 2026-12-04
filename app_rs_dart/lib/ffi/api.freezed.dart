@@ -2374,22 +2374,22 @@ String toString() {
 /// @nodoc
 mixin _$UpdateUserSettingsRequest {
 
- String? get preferredFiatCurrency;
+ String? get autoWithdrawAddress; bool? get autoWithdrawPaused; int? get autoWithdrawThresholdSats; String? get preferredFiatCurrency;
 
 
 
 @override
 bool operator ==(Object other) {
-  return identical(this, other) || (other.runtimeType == runtimeType&&other is UpdateUserSettingsRequest&&(identical(other.preferredFiatCurrency, preferredFiatCurrency) || other.preferredFiatCurrency == preferredFiatCurrency));
+  return identical(this, other) || (other.runtimeType == runtimeType&&other is UpdateUserSettingsRequest&&(identical(other.autoWithdrawAddress, autoWithdrawAddress) || other.autoWithdrawAddress == autoWithdrawAddress)&&(identical(other.autoWithdrawPaused, autoWithdrawPaused) || other.autoWithdrawPaused == autoWithdrawPaused)&&(identical(other.autoWithdrawThresholdSats, autoWithdrawThresholdSats) || other.autoWithdrawThresholdSats == autoWithdrawThresholdSats)&&(identical(other.preferredFiatCurrency, preferredFiatCurrency) || other.preferredFiatCurrency == preferredFiatCurrency));
 }
 
 
 @override
-int get hashCode => Object.hash(runtimeType,preferredFiatCurrency);
+int get hashCode => Object.hash(runtimeType,autoWithdrawAddress,autoWithdrawPaused,autoWithdrawThresholdSats,preferredFiatCurrency);
 
 @override
 String toString() {
-  return 'UpdateUserSettingsRequest(preferredFiatCurrency: $preferredFiatCurrency)';
+  return 'UpdateUserSettingsRequest(autoWithdrawAddress: $autoWithdrawAddress, autoWithdrawPaused: $autoWithdrawPaused, autoWithdrawThresholdSats: $autoWithdrawThresholdSats, preferredFiatCurrency: $preferredFiatCurrency)';
 }
 
 
@@ -2403,9 +2403,12 @@ String toString() {
 
 
 class _UpdateUserSettingsRequest implements UpdateUserSettingsRequest {
-  const _UpdateUserSettingsRequest({this.preferredFiatCurrency});
+  const _UpdateUserSettingsRequest({this.autoWithdrawAddress, this.autoWithdrawPaused, this.autoWithdrawThresholdSats, this.preferredFiatCurrency});
   
 
+@override final  String? autoWithdrawAddress;
+@override final  bool? autoWithdrawPaused;
+@override final  int? autoWithdrawThresholdSats;
 @override final  String? preferredFiatCurrency;
 
 
@@ -2413,16 +2416,16 @@ class _UpdateUserSettingsRequest implements UpdateUserSettingsRequest {
 
 @override
 bool operator ==(Object other) {
-  return identical(this, other) || (other.runtimeType == runtimeType&&other is _UpdateUserSettingsRequest&&(identical(other.preferredFiatCurrency, preferredFiatCurrency) || other.preferredFiatCurrency == preferredFiatCurrency));
+  return identical(this, other) || (other.runtimeType == runtimeType&&other is _UpdateUserSettingsRequest&&(identical(other.autoWithdrawAddress, autoWithdrawAddress) || other.autoWithdrawAddress == autoWithdrawAddress)&&(identical(other.autoWithdrawPaused, autoWithdrawPaused) || other.autoWithdrawPaused == autoWithdrawPaused)&&(identical(other.autoWithdrawThresholdSats, autoWithdrawThresholdSats) || other.autoWithdrawThresholdSats == autoWithdrawThresholdSats)&&(identical(other.preferredFiatCurrency, preferredFiatCurrency) || other.preferredFiatCurrency == preferredFiatCurrency));
 }
 
 
 @override
-int get hashCode => Object.hash(runtimeType,preferredFiatCurrency);
+int get hashCode => Object.hash(runtimeType,autoWithdrawAddress,autoWithdrawPaused,autoWithdrawThresholdSats,preferredFiatCurrency);
 
 @override
 String toString() {
-  return 'UpdateUserSettingsRequest(preferredFiatCurrency: $preferredFiatCurrency)';
+  return 'UpdateUserSettingsRequest(autoWithdrawAddress: $autoWithdrawAddress, autoWithdrawPaused: $autoWithdrawPaused, autoWithdrawThresholdSats: $autoWithdrawThresholdSats, preferredFiatCurrency: $preferredFiatCurrency)';
 }
 
 
@@ -2434,22 +2437,22 @@ String toString() {
 /// @nodoc
 mixin _$UserSettings {
 
- String? get preferredFiatCurrency;
+ String? get autoWithdrawAddress; bool get autoWithdrawPaused; int? get autoWithdrawThresholdSats; String? get preferredFiatCurrency;
 
 
 
 @override
 bool operator ==(Object other) {
-  return identical(this, other) || (other.runtimeType == runtimeType&&other is UserSettings&&(identical(other.preferredFiatCurrency, preferredFiatCurrency) || other.preferredFiatCurrency == preferredFiatCurrency));
+  return identical(this, other) || (other.runtimeType == runtimeType&&other is UserSettings&&(identical(other.autoWithdrawAddress, autoWithdrawAddress) || other.autoWithdrawAddress == autoWithdrawAddress)&&(identical(other.autoWithdrawPaused, autoWithdrawPaused) || other.autoWithdrawPaused == autoWithdrawPaused)&&(identical(other.autoWithdrawThresholdSats, autoWithdrawThresholdSats) || other.autoWithdrawThresholdSats == autoWithdrawThresholdSats)&&(identical(other.preferredFiatCurrency, preferredFiatCurrency) || other.preferredFiatCurrency == preferredFiatCurrency));
 }
 
 
 @override
-int get hashCode => Object.hash(runtimeType,preferredFiatCurrency);
+int get hashCode => Object.hash(runtimeType,autoWithdrawAddress,autoWithdrawPaused,autoWithdrawThresholdSats,preferredFiatCurrency);
 
 @override
 String toString() {
-  return 'UserSettings(preferredFiatCurrency: $preferredFiatCurrency)';
+  return 'UserSettings(autoWithdrawAddress: $autoWithdrawAddress, autoWithdrawPaused: $autoWithdrawPaused, autoWithdrawThresholdSats: $autoWithdrawThresholdSats, preferredFiatCurrency: $preferredFiatCurrency)';
 }
 
 
@@ -2463,9 +2466,12 @@ String toString() {
 
 
 class _UserSettings extends UserSettings {
-  const _UserSettings({this.preferredFiatCurrency}): super._();
+  const _UserSettings({this.autoWithdrawAddress, required this.autoWithdrawPaused, this.autoWithdrawThresholdSats, this.preferredFiatCurrency}): super._();
   
 
+@override final  String? autoWithdrawAddress;
+@override final  bool autoWithdrawPaused;
+@override final  int? autoWithdrawThresholdSats;
 @override final  String? preferredFiatCurrency;
 
 
@@ -2473,16 +2479,16 @@ class _UserSettings extends UserSettings {
 
 @override
 bool operator ==(Object other) {
-  return identical(this, other) || (other.runtimeType == runtimeType&&other is _UserSettings&&(identical(other.preferredFiatCurrency, preferredFiatCurrency) || other.preferredFiatCurrency == preferredFiatCurrency));
+  return identical(this, other) || (other.runtimeType == runtimeType&&other is _UserSettings&&(identical(other.autoWithdrawAddress, autoWithdrawAddress) || other.autoWithdrawAddress == autoWithdrawAddress)&&(identical(other.autoWithdrawPaused, autoWithdrawPaused) || other.autoWithdrawPaused == autoWithdrawPaused)&&(identical(other.autoWithdrawThresholdSats, autoWithdrawThresholdSats) || other.autoWithdrawThresholdSats == autoWithdrawThresholdSats)&&(identical(other.preferredFiatCurrency, preferredFiatCurrency) || other.preferredFiatCurrency == preferredFiatCurrency));
 }
 
 
 @override
-int get hashCode => Object.hash(runtimeType,preferredFiatCurrency);
+int get hashCode => Object.hash(runtimeType,autoWithdrawAddress,autoWithdrawPaused,autoWithdrawThresholdSats,preferredFiatCurrency);
 
 @override
 String toString() {
-  return 'UserSettings(preferredFiatCurrency: $preferredFiatCurrency)';
+  return 'UserSettings(autoWithdrawAddress: $autoWithdrawAddress, autoWithdrawPaused: $autoWithdrawPaused, autoWithdrawThresholdSats: $autoWithdrawThresholdSats, preferredFiatCurrency: $preferredFiatCurrency)';
 }
 
 

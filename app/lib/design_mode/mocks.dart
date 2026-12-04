@@ -147,6 +147,9 @@ class MockAppHandle extends AppHandle {
   final WalletFundingState? walletFundingState;
   final GDriveStatus gDriveStatus;
 
+  /// The settings [getUserSettings] returns.
+  UserSettings userSettings = userSettingsDefault;
+
   // Wallet balance
   Balance balance;
 
@@ -196,15 +199,24 @@ class MockAppHandle extends AppHandle {
   );
 
   @override
-  Future<UserSettings> getUserSettings() =>
-      Future.value(const UserSettings(preferredFiatCurrency: "USD"));
+  Future<UserSettings> getUserSettings() => Future.value(this.userSettings);
 
   @override
   Future<UserSettings> updateUserSettings({
     required UpdateUserSettingsRequest req,
-  }) => Future.value(
-    UserSettings(preferredFiatCurrency: req.preferredFiatCurrency),
-  );
+  }) async {
+    final current = await this.getUserSettings();
+    this.userSettings = UserSettings(
+      autoWithdrawAddress:
+          req.autoWithdrawAddress ?? current.autoWithdrawAddress,
+      autoWithdrawPaused: req.autoWithdrawPaused ?? current.autoWithdrawPaused,
+      autoWithdrawThresholdSats:
+          req.autoWithdrawThresholdSats ?? current.autoWithdrawThresholdSats,
+      preferredFiatCurrency:
+          req.preferredFiatCurrency ?? current.preferredFiatCurrency,
+    );
+    return this.userSettings;
+  }
 
   @override
   Future<OpenChannelPreflightResponse> openChannelPreflight({
@@ -1238,6 +1250,18 @@ const Balance balanceLightningOnly = Balance(
   lightningUsableSats: 60000 - 1000,
   lightningMaxSendableSats: 60000 - 1000 - 1198,
   onchainSats: 0,
+);
+
+const UserSettings userSettingsDefault = UserSettings(
+  autoWithdrawPaused: false,
+  preferredFiatCurrency: "USD",
+);
+
+const UserSettings userSettingsAutoWithdraw = UserSettings(
+  autoWithdrawAddress: "bcrt1q2nfxmhd4n3c8834pj72xagvyr9gl57n5r94fsl",
+  autoWithdrawPaused: false,
+  autoWithdrawThresholdSats: 1000000,
+  preferredFiatCurrency: "USD",
 );
 
 // App store screenshot wallet amounts.

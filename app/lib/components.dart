@@ -2800,12 +2800,14 @@ class InfoCard extends StatelessWidget {
     this.header,
     this.description,
     this.bodyPadding = Space.s300,
+    this.color = LxColors.grey1000,
   });
 
   final Widget? header;
   final List<Widget> children;
   final double bodyPadding;
   final Widget? description;
+  final Color color;
 
   @override
   Widget build(BuildContext context) {
@@ -2831,7 +2833,7 @@ class InfoCard extends StatelessWidget {
                 child: header,
               ),
             ),
-          _InfoCard(children: this.children),
+          _InfoCard(color: this.color, children: this.children),
           if (description != null)
             Padding(
               padding: EdgeInsets.only(
@@ -2967,15 +2969,16 @@ class AccessRow extends StatelessWidget {
 
 /// Inner [InfoCard]
 class _InfoCard extends StatelessWidget {
-  const _InfoCard({required this.children});
+  const _InfoCard({required this.color, required this.children});
 
+  final Color color;
   final List<Widget> children;
 
   @override
   Widget build(BuildContext context) {
     return Card(
       clipBehavior: Clip.hardEdge,
-      color: LxColors.grey1000,
+      color: this.color,
       elevation: 0.0,
       margin: const EdgeInsets.all(0),
       child: Padding(
