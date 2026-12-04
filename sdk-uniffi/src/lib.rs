@@ -2136,15 +2136,18 @@ impl AsyncLexeWallet {
     /// Set `clear_auto_withdraw_destination` to remove the destination
     /// (conflicts with `auto_withdraw_destination`). Set
     /// `clear_auto_withdraw_threshold` to remove the threshold (conflicts with
-    /// `auto_withdraw_threshold_sats`). Setting `auto_withdraw_destination` or
-    /// `auto_withdraw_threshold_sats` requires the `close_channel` and
-    /// `pay_onchain` permissions, and a client with no spending limit.
+    /// `auto_withdraw_threshold_sats`). Set `auto_withdraw_paused` to pause
+    /// (`true`) or resume (`false`) auto-withdrawals. Setting
+    /// `auto_withdraw_destination` or `auto_withdraw_threshold_sats`, or
+    /// resuming, requires the `close_channel` and `pay_onchain` permissions,
+    /// and a client with no spending limit.
     #[uniffi::method(default(
         auto_withdraw_destination = None,
         clear_auto_withdraw_destination = false,
         auto_withdraw_threshold_sats = None,
         clear_auto_withdraw_threshold = false,
         preferred_fiat_currency = None,
+        auto_withdraw_paused = None,
     ))]
     pub async fn update_user_settings(
         &self,
@@ -2153,6 +2156,7 @@ impl AsyncLexeWallet {
         auto_withdraw_threshold_sats: Option<u64>,
         clear_auto_withdraw_threshold: bool,
         preferred_fiat_currency: Option<String>,
+        auto_withdraw_paused: Option<bool>,
     ) -> Result<UserSettings, FfiError> {
         let auto_withdraw_destination = auto_withdraw_destination
             .map(SdkAutoWithdrawDestination::try_from)
@@ -2161,7 +2165,6 @@ impl AsyncLexeWallet {
             .map(SdkAmount::try_from_sats_u64)
             .transpose()
             .context("Invalid auto_withdraw_threshold")?;
-        let auto_withdraw_paused = None;
         let req = SdkUpdateUserSettingsRequest::new(
             auto_withdraw_destination,
             clear_auto_withdraw_destination,
@@ -3578,15 +3581,18 @@ impl BlockingLexeWallet {
     /// Set `clear_auto_withdraw_destination` to remove the destination
     /// (conflicts with `auto_withdraw_destination`). Set
     /// `clear_auto_withdraw_threshold` to remove the threshold (conflicts with
-    /// `auto_withdraw_threshold_sats`). Setting `auto_withdraw_destination` or
-    /// `auto_withdraw_threshold_sats` requires the `close_channel` and
-    /// `pay_onchain` permissions, and a client with no spending limit.
+    /// `auto_withdraw_threshold_sats`). Set `auto_withdraw_paused` to pause
+    /// (`true`) or resume (`false`) auto-withdrawals. Setting
+    /// `auto_withdraw_destination` or `auto_withdraw_threshold_sats`, or
+    /// resuming, requires the `close_channel` and `pay_onchain` permissions,
+    /// and a client with no spending limit.
     #[uniffi::method(default(
         auto_withdraw_destination = None,
         clear_auto_withdraw_destination = false,
         auto_withdraw_threshold_sats = None,
         clear_auto_withdraw_threshold = false,
         preferred_fiat_currency = None,
+        auto_withdraw_paused = None,
     ))]
     pub fn update_user_settings(
         &self,
@@ -3595,6 +3601,7 @@ impl BlockingLexeWallet {
         auto_withdraw_threshold_sats: Option<u64>,
         clear_auto_withdraw_threshold: bool,
         preferred_fiat_currency: Option<String>,
+        auto_withdraw_paused: Option<bool>,
     ) -> Result<UserSettings, FfiError> {
         let auto_withdraw_destination = auto_withdraw_destination
             .map(SdkAutoWithdrawDestination::try_from)
@@ -3603,7 +3610,6 @@ impl BlockingLexeWallet {
             .map(SdkAmount::try_from_sats_u64)
             .transpose()
             .context("Invalid auto_withdraw_threshold")?;
-        let auto_withdraw_paused = None;
         let req = SdkUpdateUserSettingsRequest::new(
             auto_withdraw_destination,
             clear_auto_withdraw_destination,
@@ -5263,6 +5269,8 @@ impl BudgetArgs {
 pub struct UserSettings {
     /// Where auto-withdrawals are sent. `None` if not set.
     pub auto_withdraw_destination: Option<AutoWithdrawDestination>,
+    /// Whether auto-withdrawals are paused.
+    pub auto_withdraw_paused: bool,
     /// The total balance, in satoshis, above which auto-withdrawal runs. At
     /// least 100,000. `None` if not set.
     pub auto_withdraw_threshold_sats: Option<u64>,
@@ -5276,6 +5284,7 @@ impl From<SdkUserSettings> for UserSettings {
             auto_withdraw_destination: settings
                 .auto_withdraw_destination
                 .map(AutoWithdrawDestination::from),
+            auto_withdraw_paused: settings.auto_withdraw_paused,
             auto_withdraw_threshold_sats: settings
                 .auto_withdraw_threshold
                 .map(|amt| amt.sats_u64()),

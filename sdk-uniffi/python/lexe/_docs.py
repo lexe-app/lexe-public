@@ -1692,6 +1692,10 @@ Args:
         Conflicts with ``auto_withdraw_threshold_sats``.
     preferred_fiat_currency: A new preferred fiat currency, as an uppercase
         ISO 4217 code, e.g. ``"USD"``, or ``None`` to leave it unchanged.
+    auto_withdraw_paused: ``True`` to pause auto-withdrawals, ``False`` to
+        resume them, or ``None`` to leave them unchanged. Resuming requires
+        the ``close_channel`` and ``pay_onchain`` permissions, and a client
+        with no spending limit.
 
 Returns:
     The updated :class:`UserSettings`.
@@ -1709,11 +1713,6 @@ Example::
             address="bc1q...",
         ),
         auto_withdraw_threshold_sats=1_000_000,
-    )
-
-    # Clear the auto-withdraw destination, disabling auto-withdraws.
-    settings = wallet.update_user_settings(
-        clear_auto_withdraw_destination=True,
     )
 """)
 
@@ -2912,6 +2911,10 @@ Args:
         Conflicts with ``auto_withdraw_threshold_sats``.
     preferred_fiat_currency: A new preferred fiat currency, as an uppercase
         ISO 4217 code, e.g. ``"USD"``, or ``None`` to leave it unchanged.
+    auto_withdraw_paused: ``True`` to pause auto-withdrawals, ``False`` to
+        resume them, or ``None`` to leave them unchanged. Resuming requires
+        the ``close_channel`` and ``pay_onchain`` permissions, and a client
+        with no spending limit.
 
 Returns:
     The updated :class:`UserSettings`.
@@ -2929,11 +2932,6 @@ Example::
             address="bc1q...",
         ),
         auto_withdraw_threshold_sats=1_000_000,
-    )
-
-    # Clear the auto-withdraw destination, disabling auto-withdraws.
-    settings = await wallet.update_user_settings(
-        clear_auto_withdraw_destination=True,
     )
 """)
 
@@ -3664,8 +3662,8 @@ The user's node settings.
 ``auto_withdraw_destination`` to run auto-withdrawals. While online, the node
 periodically checks its total balance (on-chain and Lightning), and once the
 balance exceeds ``auto_withdraw_threshold_sats``, the node withdraws all funds
-to ``auto_withdraw_destination``. Auto-withdrawals will be paused while
-on-chain fees are high.
+to ``auto_withdraw_destination``. Auto-withdrawals wait while on-chain fees are
+high. Set ``auto_withdraw_paused`` to pause auto-withdrawals.
 
 **Preferred fiat currency**: Set a ``preferred_fiat_currency`` for the node to
 default to when needed. Apps such as the Lexe app may also use it, e.g. to
@@ -3674,6 +3672,7 @@ display fiat amounts.
 Attributes:
     auto_withdraw_destination: Where auto-withdrawals are sent, as an
         :class:`AutoWithdrawDestination`. ``None`` if not set.
+    auto_withdraw_paused: Whether auto-withdrawals are paused.
     auto_withdraw_threshold_sats: The total balance, in satoshis, above which
         auto-withdrawal runs. At least 100,000. ``None`` if not set.
     preferred_fiat_currency: The preferred fiat currency, as an ISO 4217
