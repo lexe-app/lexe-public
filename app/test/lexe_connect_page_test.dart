@@ -70,6 +70,8 @@ void main() {
     );
     expect(find.text("\$20.00 USD"), findsOneWidget);
     expect(find.text("every month · UTC\u22127"), findsOneWidget);
+    // The credential is budgeted, so there is no warning card.
+    expect(find.textContaining("can spend your entire balance"), findsNothing);
 
     await tester.tap(find.text("\$20.00 USD"));
     await tester.pumpAndSettle();
@@ -78,6 +80,11 @@ void main() {
     await tester.tap(find.text("Save"));
     await tester.pumpAndSettle();
     expect(find.text("No limit"), findsOneWidget);
+    // The credential is now unbudgeted, so the warning card shows.
+    expect(
+      find.textContaining("can spend your entire balance"),
+      findsOneWidget,
+    );
 
     await tester.ensureVisible(find.text("Approve"));
     await tester.pumpAndSettle();

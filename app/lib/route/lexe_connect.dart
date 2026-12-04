@@ -322,13 +322,19 @@ class _LexeConnectPageState extends State<LexeConnectPage> {
           RequesterHeader(requester: request.requester),
           const SizedBox(height: Space.s400),
 
+          // Show the warning card when the credential is unbudgeted.
           if (canApprove && request.canSpend)
-            Padding(
-              padding: const EdgeInsets.only(bottom: Space.s200),
-              child: const WarningCard(
-                emphasis: "This app can spend your funds.",
-                detail: "Only approve connections you initiated.",
-              ),
+            ListenableBuilder(
+              listenable: this.budgetEditor,
+              builder: (context, _) => (this.budget() != null)
+                  ? const SizedBox.shrink()
+                  : const Padding(
+                      padding: EdgeInsets.only(bottom: Space.s200),
+                      child: WarningCard(
+                        emphasis: "This app can spend your entire balance.",
+                        detail: "Set a budget below to limit its spending.",
+                      ),
+                    ),
             ),
 
           // Access
