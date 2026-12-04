@@ -3336,8 +3336,8 @@ Auto-withdraw
     auto-withdrawals. While online, the node periodically checks its
     total balance (on-chain and Lightning), and once the balance
     exceeds the threshold, the node withdraws all funds to the
-    destination. Auto-withdrawals will be paused while on-chain fees
-    are high.
+    destination. Auto-withdrawals wait while on-chain fees are high,
+    and can be paused.
 
 Preferred fiat currency
     Set a preferred fiat currency for the node to default to when
@@ -3390,6 +3390,18 @@ pub struct UpdateUserSettingsArgs {
     #[arg(long)]
     clear_auto_withdraw_destination: bool,
 
+    /// Pause auto-withdrawals.
+    #[arg(long, conflicts_with = "resume_auto_withdraw")]
+    pause_auto_withdraw: bool,
+
+    #[arg(
+        long,
+        help = "Resume auto-withdrawals.\n\
+        Requires the close_channel and pay_onchain permissions, and a\n\
+        client with no spending limit."
+    )]
+    resume_auto_withdraw: bool,
+
     #[arg(
         long,
         conflicts_with = "clear_auto_withdraw_threshold",
@@ -3417,7 +3429,13 @@ impl UpdateUserSettingsArgs {
         let auto_withdraw_destination = self
             .auto_withdraw_address
             .map(|address| AutoWithdrawDestination::Address { address });
-        let auto_withdraw_paused = None;
+        let auto_withdraw_paused = if self.pause_auto_withdraw {
+            Some(true)
+        } else if self.resume_auto_withdraw {
+            Some(false)
+        } else {
+            None
+        };
         let req = UpdateUserSettingsRequest::new(
             auto_withdraw_destination,
             self.clear_auto_withdraw_destination,
