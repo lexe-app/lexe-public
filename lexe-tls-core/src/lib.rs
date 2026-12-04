@@ -39,6 +39,7 @@ pub fn external_client_config_builder()
     // Ring's default ciphersuites, key exchange groups and signature
     // algorithms, not `LEXE_CRYPTO_PROVIDER`'s.
     #[allow(clippy::disallowed_methods)]
+    #[allow(deprecated)] // We intentionally use ring
     let provider = rustls::crypto::ring::default_provider();
     #[allow(clippy::disallowed_methods)]
     ClientConfig::builder_with_provider(Arc::new(provider))
@@ -78,6 +79,7 @@ pub static LEXE_ALPN_PROTOCOLS: LazyLock<Vec<Vec<u8>>> =
 pub static LEXE_CRYPTO_PROVIDER: LazyLock<Arc<rustls::crypto::CryptoProvider>> =
     LazyLock::new(|| {
         #[allow(clippy::disallowed_methods)] // We customize it here
+        #[allow(deprecated)] // We intentionally use ring
         let mut provider = rustls::crypto::ring::default_provider();
         LEXE_CIPHER_SUITES.clone_into(&mut provider.cipher_suites);
         LEXE_KEY_EXCHANGE_GROUPS.clone_into(&mut provider.kx_groups);
