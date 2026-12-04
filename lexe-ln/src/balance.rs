@@ -38,11 +38,13 @@ pub const EST_OUTBOUND_SHARD_BASE_FEE_SAT: u32 = 3 * 1;
 
 /// Computes our [`LightningBalance`] summed over all channels.
 /// Also returns the number of channels marked as usable.
+///
+/// `lsp_fees` is `None` if we are the LSP, which pays neither a first-hop fee
+/// nor its own forwarding fees.
 pub fn all_channel_balances<PS: LexePersister>(
     chain_monitor: &LexeChainMonitorType<PS>,
     channels: &[ChannelDetails],
-    lsp_fees: LspFees,
-    caller_is_lsp: bool,
+    lsp_fees: Option<LspFees>,
 ) -> (LightningBalance, usize) {
     let est_shard_base_fee =
         Amount::from_sats_u32(EST_OUTBOUND_SHARD_BASE_FEE_SAT);
@@ -50,14 +52,19 @@ pub fn all_channel_balances<PS: LexePersister>(
     // TODO(nicole): We shouldn't be computing the mins separately otherwise our
     //               maximum is not guaranteed to be reachable. Also consider
     //               just hardcoding `lsp_usernode` fees instead of taking min.
-    let min_lsp_prop_fee = cmp::min(
-        lsp_fees.lsp_usernode_prop_fee,
-        lsp_fees.lsp_external_prop_fee,
-    );
-    let min_lsp_base_fee = cmp::min(
-        lsp_fees.lsp_usernode_base_fee,
-        lsp_fees.lsp_external_base_fee,
-    );
+    let (min_lsp_prop_fee, min_lsp_base_fee) = match lsp_fees {
+        Some(lsp_fees) => (
+            cmp::min(
+                lsp_fees.lsp_usernode_prop_fee,
+                lsp_fees.lsp_external_prop_fee,
+            ),
+            cmp::min(
+                lsp_fees.lsp_usernode_base_fee,
+                lsp_fees.lsp_external_base_fee,
+            ),
+        ),
+        None => (Ppm::ZERO, Amount::ZERO),
+    };
 
     let mut total_balance = LightningBalance::ZERO;
     let mut num_usable_channels = 0;
@@ -92,8 +99,7 @@ pub fn all_channel_balances<PS: LexePersister>(
 
     // The most we can send once our own first hop fee is paid: the amount `A`
     // where `A` plus its first-hop fee exhausts the HTLC limits.
-    let limit_after_first_hop_fee = if caller_is_lsp {
-        // The LSP pays no first-hop fee.
+    let limit_after_first_hop_fee = if lsp_fees.is_none() {
         total_htlc_limit
     } else {
         let FirstHopFeePolicy {

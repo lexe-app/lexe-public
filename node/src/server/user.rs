@@ -92,7 +92,6 @@ pub(super) async fn node_info(
     State(state): State<Arc<RouterState>>,
 ) -> LxJson<NodeInfo> {
     let channels = state.channel_manager.list_channels();
-    let caller_is_lsp = false;
     LxJson(lexe_ln::command::node_info(
         state.version.clone(),
         state.measurement,
@@ -102,8 +101,7 @@ pub(super) async fn node_info(
         &state.wallet,
         &state.chain_monitor,
         &channels,
-        state.lsp_info.lsp_fees(),
-        caller_is_lsp,
+        Some(state.lsp_info.lsp_fees()),
     ))
 }
 
@@ -464,7 +462,7 @@ pub(super) async fn pay_invoice(
         .map_err(NodeApiError::command)?;
     let user_exists_fn = state.user_cache.user_exists_fn();
     let caller = PayCaller::UserNode {
-        lsp_node_pk: &state.lsp_info.node_pk,
+        lsp_info: &state.lsp_info,
         user_exists_fn: &user_exists_fn,
         partners: &state.partners,
         user_pk: &state.user_pk,
@@ -478,7 +476,6 @@ pub(super) async fn pay_invoice(
         &state.payments_manager,
         &state.network_graph,
         &state.chain_monitor,
-        state.lsp_info.lsp_fees(),
         auth.client_pk(),
     )
     .await
@@ -500,7 +497,7 @@ pub(super) async fn pay_invoice_preflight(
     };
     let user_exists_fn = state.user_cache.user_exists_fn();
     let caller = PayCaller::UserNode {
-        lsp_node_pk: &state.lsp_info.node_pk,
+        lsp_info: &state.lsp_info,
         user_exists_fn: &user_exists_fn,
         partners: &state.partners,
         user_pk: &state.user_pk,
@@ -513,7 +510,6 @@ pub(super) async fn pay_invoice_preflight(
         &state.payments_manager,
         &state.network_graph,
         &state.chain_monitor,
-        state.lsp_info.lsp_fees(),
         auth.client_pk(),
     )
     .await
@@ -546,7 +542,6 @@ pub(super) async fn pay_offer(
     State(state): State<Arc<RouterState>>,
     LxJson(req): LxJson<PayOfferRequest>,
 ) -> Result<LxJson<PayOfferResponse>, NodeApiError> {
-    let caller_is_lsp = false;
     lexe_ln::command::pay_offer(
         req,
         &state.router,
@@ -554,10 +549,9 @@ pub(super) async fn pay_offer(
         &state.payments_manager,
         &state.chain_monitor,
         &state.network_graph,
-        state.lsp_info.lsp_fees(),
+        Some(state.lsp_info.lsp_fees()),
         &state.lsp_info.node_pk,
         auth.client_pk(),
-        caller_is_lsp,
     )
     .await
     .map(LxJson)
@@ -569,7 +563,6 @@ pub(super) async fn pay_offer_preflight(
     State(state): State<Arc<RouterState>>,
     LxJson(req): LxJson<PayOfferPreflightRequest>,
 ) -> Result<LxJson<PayOfferPreflightResponse>, NodeApiError> {
-    let caller_is_lsp = false;
     lexe_ln::command::pay_offer_preflight(
         req,
         &state.router,
@@ -577,10 +570,9 @@ pub(super) async fn pay_offer_preflight(
         &state.payments_manager,
         &state.chain_monitor,
         &state.network_graph,
-        state.lsp_info.lsp_fees(),
+        Some(state.lsp_info.lsp_fees()),
         &state.lsp_info.node_pk,
         auth.client_pk(),
-        caller_is_lsp,
     )
     .await
     .map(LxJson)
@@ -966,13 +958,11 @@ fn check_hba_claim_min_balance(
     state: &RouterState,
 ) -> Result<(), NodeApiError> {
     let channels = state.channel_manager.list_channels();
-    let caller_is_lsp = false;
     let (lightning_balance, _num_usable_channels) =
         lexe_ln::balance::all_channel_balances(
             &state.chain_monitor,
             &channels,
-            state.lsp_info.lsp_fees(),
-            caller_is_lsp,
+            Some(state.lsp_info.lsp_fees()),
         );
     let onchain_balance = Amount::try_from(state.wallet.get_balance().total())
         .map_err(NodeApiError::command)?;

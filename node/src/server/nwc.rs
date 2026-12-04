@@ -328,13 +328,11 @@ async fn get_balance(
     _: Empty,
 ) -> Result<GetBalanceResponse, NwcError> {
     let channels = state.channel_manager.list_channels();
-    let caller_is_lsp = false;
     let (lightning_balance, _num_usable_channels) =
         lexe_ln::balance::all_channel_balances(
             &state.chain_monitor,
             &channels,
-            state.lsp_info.lsp_fees(),
-            caller_is_lsp,
+            Some(state.lsp_info.lsp_fees()),
         );
     let max_sendable = lightning_balance.max_sendable;
 
@@ -410,7 +408,7 @@ async fn pay_invoice(
     };
     let user_exists_fn = state.user_cache.user_exists_fn();
     let caller = PayCaller::UserNode {
-        lsp_node_pk: &state.lsp_info.node_pk,
+        lsp_info: &state.lsp_info,
         user_exists_fn: &user_exists_fn,
         partners: &state.partners,
         user_pk: &state.user_pk,
@@ -426,7 +424,6 @@ async fn pay_invoice(
         &state.payments_manager,
         &state.network_graph,
         &state.chain_monitor,
-        state.lsp_info.lsp_fees(),
         client_pk,
     )
     .await

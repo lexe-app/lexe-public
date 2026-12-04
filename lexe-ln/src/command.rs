@@ -173,8 +173,8 @@ pub enum CreateInvoiceCaller<'a> {
 /// a partner fee.
 pub enum PayCaller<'a> {
     UserNode {
-        /// The node pk of our first hop, i.e. the LSP.
-        lsp_node_pk: &'a NodePk,
+        /// Our first hop.
+        lsp_info: &'a LspInfo,
         /// Async closure to check whether a given [`UserPk`] exists.
         user_exists_fn: &'a UserExistsFn,
         partners: &'a PartnersInfo,
@@ -185,9 +185,19 @@ pub enum PayCaller<'a> {
 }
 
 impl PayCaller<'_> {
-    /// Validate the request's partner fee params against `amount`, resolving
-    /// them into [`PartnerFeeFields`] if a partner fee was requested, and the
-    /// concrete first-hop fees to apply.
+    /// The LSP, if a user node is paying through it.
+    fn lsp_info(&self) -> Option<&LspInfo> {
+        match self {
+            Self::UserNode {
+                lsp_info,
+                user_exists_fn: _,
+                partners: _,
+                user_pk: _,
+            } => Some(lsp_info),
+            Self::Lsp => None,
+        }
+    }
+
     async fn validate_and_compute_first_hop_fees(
         &self,
         partner_pk: Option<&UserPk>,
@@ -208,15 +218,14 @@ impl PayCaller<'_> {
                 Ok((None, FirstHopFeePolicy::ZERO))
             }
             Self::UserNode {
-                lsp_node_pk,
+                lsp_info,
                 user_exists_fn,
                 partners,
                 user_pk,
             } => {
                 match partner_pk {
                     Some(partner_pk) => {
-                        // Partners can't take first-hop fees when paying LSP
-                        if payee_node_pk == **lsp_node_pk {
+                        if payee_node_pk == lsp_info.node_pk {
                             bail!("Can't set a partner fee when paying LSP");
                         }
                         let pff = validate::outbound_partner_fee(
@@ -232,7 +241,7 @@ impl PayCaller<'_> {
                         let policy = FirstHopFeePolicy {
                             base_fee: partner_base_fee.unwrap_or(Amount::ZERO),
                             prop_fee: partner_prop_fee.unwrap_or(Ppm::ZERO),
-                            // Lexe's floor applies even with partner fees.
+                            // Lexe's minimum fee still applies.
                             min_fee: FirstHopFeePolicy::DEFAULT.min_fee,
                         };
                         Ok((Some(pff), policy))
@@ -244,11 +253,9 @@ impl PayCaller<'_> {
                             "Must include a `partner_pk` in order to set \
                             partner fees"
                         );
-                        // No first-hop fees if payee is LSP
-                        if payee_node_pk == **lsp_node_pk {
+                        if payee_node_pk == lsp_info.node_pk {
                             return Ok((None, FirstHopFeePolicy::ZERO));
                         }
-                        // Otherwise, default Lexe fees
                         Ok((None, FirstHopFeePolicy::DEFAULT))
                     }
                 }
@@ -267,8 +274,7 @@ pub fn node_info<CM, PM, PS, RMH>(
     wallet: &OnchainWallet,
     chain_monitor: &LexeChainMonitorType<PS>,
     channels: &[ChannelDetails],
-    lsp_fees: LspFees,
-    caller_is_lsp: bool,
+    lsp_fees: Option<LspFees>,
 ) -> NodeInfo
 where
     CM: LexeChannelManager<PS>,
@@ -281,12 +287,7 @@ where
     let num_channels = channels.len();
 
     let (lightning_balance, num_usable_channels) =
-        balance::all_channel_balances(
-            chain_monitor,
-            channels,
-            lsp_fees,
-            caller_is_lsp,
-        );
+        balance::all_channel_balances(chain_monitor, channels, lsp_fees);
 
     let onchain_balance = wallet.get_balance();
     let best_block_height = channel_manager.current_best_block().height;
@@ -1023,7 +1024,6 @@ pub async fn pay_invoice<CM, PS, FRA>(
     payments_manager: &PaymentsManager<CM, PS, FRA>,
     network_graph: &NetworkGraphType,
     chain_monitor: &LexeChainMonitorType<PS>,
-    lsp_fees: LspFees,
     client_pk: Option<ClientPk>,
 ) -> anyhow::Result<PayInvoiceResponse>
 where
@@ -1043,7 +1043,6 @@ where
         payments_manager,
         network_graph,
         chain_monitor,
-        lsp_fees,
         client_pk,
     )
     .await?;
@@ -1061,7 +1060,6 @@ async fn pay_invoice_start<CM, PS, FRA>(
     payments_manager: &PaymentsManager<CM, PS, FRA>,
     network_graph: &NetworkGraphType,
     chain_monitor: &LexeChainMonitorType<PS>,
-    lsp_fees: LspFees,
     client_pk: Option<ClientPk>,
 ) -> anyhow::Result<PayInvoiceResponse>
 where
@@ -1079,7 +1077,6 @@ where
         payments_manager,
         network_graph,
         chain_monitor,
-        lsp_fees,
         client_pk,
     )
     .await?;
@@ -1236,7 +1233,6 @@ pub async fn pay_invoice_preflight<CM, PS, FRA>(
     payments_manager: &PaymentsManager<CM, PS, FRA>,
     network_graph: &NetworkGraphType,
     chain_monitor: &LexeChainMonitorType<PS>,
-    lsp_fees: LspFees,
     client_pk: Option<ClientPk>,
 ) -> anyhow::Result<PayInvoicePreflightResponseInner>
 where
@@ -1267,7 +1263,6 @@ where
         payments_manager,
         network_graph,
         chain_monitor,
-        lsp_fees,
         client_pk,
     )
     .await?;
@@ -1404,10 +1399,9 @@ pub async fn pay_offer<CM, PS, FRA>(
     payments_manager: &PaymentsManager<CM, PS, FRA>,
     chain_monitor: &LexeChainMonitorType<PS>,
     network_graph: &NetworkGraphType,
-    lsp_fees: LspFees,
+    lsp_fees: Option<LspFees>,
     lsp_node_pk: &NodePk,
     client_pk: Option<ClientPk>,
-    caller_is_lsp: bool,
 ) -> anyhow::Result<PayOfferResponse>
 where
     CM: LexeChannelManager<PS>,
@@ -1427,7 +1421,6 @@ where
         lsp_fees,
         lsp_node_pk,
         client_pk,
-        caller_is_lsp,
     )
     .await?;
     wait_for_payment(payments_manager, &id, start, wait_timeout).await;
@@ -1442,10 +1435,9 @@ async fn pay_offer_start<CM, PS, FRA>(
     payments_manager: &PaymentsManager<CM, PS, FRA>,
     chain_monitor: &LexeChainMonitorType<PS>,
     network_graph: &NetworkGraphType,
-    lsp_fees: LspFees,
+    lsp_fees: Option<LspFees>,
     lsp_node_pk: &NodePk,
     client_pk: Option<ClientPk>,
-    caller_is_lsp: bool,
 ) -> anyhow::Result<PayOfferResponse>
 where
     CM: LexeChannelManager<PS>,
@@ -1465,7 +1457,6 @@ where
         lsp_fees,
         lsp_node_pk,
         client_pk,
-        caller_is_lsp,
     )
     .await?;
 
@@ -1590,10 +1581,9 @@ pub async fn pay_offer_preflight<CM, PS, FRA>(
     payments_manager: &PaymentsManager<CM, PS, FRA>,
     chain_monitor: &LexeChainMonitorType<PS>,
     network_graph: &NetworkGraphType,
-    lsp_fees: LspFees,
+    lsp_fees: Option<LspFees>,
     lsp_node_pk: &NodePk,
     client_pk: Option<ClientPk>,
-    caller_is_lsp: bool,
 ) -> anyhow::Result<PayOfferPreflightResponse>
 where
     CM: LexeChannelManager<PS>,
@@ -1623,7 +1613,6 @@ where
         lsp_fees,
         lsp_node_pk,
         client_pk,
-        caller_is_lsp,
     )
     .await?;
 
@@ -1814,7 +1803,6 @@ async fn pay_invoice_preflight_inner<CM, PS, FRA>(
     payments_manager: &PaymentsManager<CM, PS, FRA>,
     network_graph: &NetworkGraphType,
     chain_monitor: &LexeChainMonitorType<PS>,
-    lsp_fees: LspFees,
     client_pk: Option<ClientPk>,
 ) -> anyhow::Result<PreflightedPayInvoice>
 where
@@ -1913,13 +1901,11 @@ where
     // Compute Lightning balances
     let channels = channel_manager.list_channels();
     let num_channels = channels.len();
-    let caller_is_lsp = matches!(caller, PayCaller::Lsp);
     let (lightning_balance, num_usable_channels) =
         balance::all_channel_balances(
             chain_monitor,
             &channels,
-            lsp_fees,
-            caller_is_lsp,
+            caller.lsp_info().map(LspInfo::lsp_fees),
         );
 
     // Check that the user has at least one usable channel.
@@ -1940,11 +1926,9 @@ where
 
     // `max_sendable` assumes User->LSP->X fees, but paying the LSP directly
     // costs no fees, so only our HTLC limits bound the amount.
-    let pays_lsp = matches!(
-        caller,
-        PayCaller::UserNode { lsp_node_pk, .. }
-            if invoice.payee_node_pk() == *lsp_node_pk
-    );
+    let pays_lsp = caller
+        .lsp_info()
+        .is_some_and(|lsp_info| invoice.payee_node_pk() == lsp_info.node_pk);
     let max_sendable = if pays_lsp {
         channels
             .iter()
@@ -2034,10 +2018,9 @@ async fn pay_offer_preflight_inner<CM, PS, FRA>(
     payments_manager: &PaymentsManager<CM, PS, FRA>,
     chain_monitor: &LexeChainMonitorType<PS>,
     network_graph: &NetworkGraphType,
-    lsp_fees: LspFees,
+    lsp_fees: Option<LspFees>,
     lsp_node_pk: &NodePk,
     client_pk: Option<ClientPk>,
-    caller_is_lsp: bool,
 ) -> anyhow::Result<PreflightedPayOffer>
 where
     CM: LexeChannelManager<PS>,
@@ -2104,12 +2087,7 @@ where
     let channels = channel_manager.list_channels();
     let num_channels = channels.len();
     let (lightning_balance, num_usable_channels) =
-        balance::all_channel_balances(
-            chain_monitor,
-            &channels,
-            lsp_fees,
-            caller_is_lsp,
-        );
+        balance::all_channel_balances(chain_monitor, &channels, lsp_fees);
 
     // Check that the user has at least one usable channel.
     validate::has_usable_channels(num_channels, num_usable_channels)?;
