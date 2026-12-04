@@ -996,9 +996,11 @@ mod node {
         WalletExtractor(wallet): WalletExtractor,
         LxJson(req): LxJson<UpdateUserSettingsRequest>,
     ) -> Result<LxJson<UserSettings>, SdkApiError> {
+        let auto_withdraw_paused = None;
         let req = SdkUpdateUserSettingsRequest::new(
             req.auto_withdraw_destination,
             req.clear_auto_withdraw_destination,
+            auto_withdraw_paused,
             req.auto_withdraw_threshold,
             req.clear_auto_withdraw_threshold,
             req.preferred_fiat_currency,

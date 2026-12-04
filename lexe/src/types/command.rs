@@ -2111,7 +2111,9 @@ impl TryFrom<Budget> for BudgetParams {
 /// Lightning), and once the balance exceeds `auto_withdraw_threshold`, the node
 /// withdraws all funds to `auto_withdraw_destination`.
 ///
-/// Auto-withdrawals will be paused while on-chain fees are high.
+/// Auto-withdrawals wait while on-chain fees are high.
+///
+/// Set `auto_withdraw_paused` to pause auto-withdrawals.
 ///
 /// ### Preferred fiat currency
 ///
@@ -2121,6 +2123,8 @@ impl TryFrom<Budget> for BudgetParams {
 pub struct UserSettings {
     /// Where auto-withdrawals are sent. `None` if not set.
     pub auto_withdraw_destination: Option<AutoWithdrawDestination>,
+    /// Whether auto-withdrawals are paused.
+    pub auto_withdraw_paused: bool,
     /// The total balance above which auto-withdrawal runs. At least 100,000
     /// sats. `None` if not set.
     pub auto_withdraw_threshold: Option<Amount>,
@@ -2132,6 +2136,7 @@ impl From<command::UserSettings> for UserSettings {
     fn from(settings: command::UserSettings) -> Self {
         Self {
             auto_withdraw_destination: settings.auto_withdraw_destination,
+            auto_withdraw_paused: settings.auto_withdraw_paused,
             auto_withdraw_threshold: settings.auto_withdraw_threshold,
             preferred_fiat_currency: settings
                 .preferred_fiat_currency
@@ -2151,6 +2156,13 @@ pub struct UpdateUserSettingsRequest {
     ///   `close_channel` and `pay_onchain` permissions, and a client with no
     ///   spending limit.
     pub new_auto_withdraw_destination: Option<Option<AutoWithdrawDestination>>,
+    /// Pause or resume auto-withdrawals.
+    ///
+    /// - `None`: leave unchanged.
+    /// - `Some(true)`: pause.
+    /// - `Some(false)`: resume. Requires the `close_channel` and `pay_onchain`
+    ///   permissions, and a client with no spending limit.
+    pub new_auto_withdraw_paused: Option<bool>,
     /// The updated auto-withdraw threshold.
     ///
     /// - `None`: leave the threshold unchanged.
@@ -2180,6 +2192,7 @@ impl UpdateUserSettingsRequest {
     pub fn new(
         auto_withdraw_destination: Option<AutoWithdrawDestination>,
         clear_auto_withdraw_destination: bool,
+        new_auto_withdraw_paused: Option<bool>,
         auto_withdraw_threshold: Option<Amount>,
         clear_auto_withdraw_threshold: bool,
         new_preferred_fiat_currency: Option<String>,
@@ -2197,6 +2210,7 @@ impl UpdateUserSettingsRequest {
 
         Ok(Self {
             new_auto_withdraw_destination,
+            new_auto_withdraw_paused,
             new_auto_withdraw_threshold,
             new_preferred_fiat_currency,
         })
@@ -2214,7 +2228,7 @@ impl TryFrom<UpdateUserSettingsRequest> for command::UpdateUserSettingsRequest {
             .context("Invalid fiat currency code")?;
         Ok(Self {
             auto_withdraw_destination: req.new_auto_withdraw_destination,
-            auto_withdraw_paused: None,
+            auto_withdraw_paused: req.new_auto_withdraw_paused,
             auto_withdraw_threshold: req.new_auto_withdraw_threshold,
             preferred_fiat_currency,
         })

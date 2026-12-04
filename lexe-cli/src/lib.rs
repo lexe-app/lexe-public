@@ -3417,9 +3417,11 @@ impl UpdateUserSettingsArgs {
         let auto_withdraw_destination = self
             .auto_withdraw_address
             .map(|address| AutoWithdrawDestination::Address { address });
+        let auto_withdraw_paused = None;
         let req = UpdateUserSettingsRequest::new(
             auto_withdraw_destination,
             self.clear_auto_withdraw_destination,
+            auto_withdraw_paused,
             self.auto_withdraw_threshold_sats,
             self.clear_auto_withdraw_threshold,
             self.preferred_fiat_currency,

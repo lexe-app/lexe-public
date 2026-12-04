@@ -2161,9 +2161,11 @@ impl AsyncLexeWallet {
             .map(SdkAmount::try_from_sats_u64)
             .transpose()
             .context("Invalid auto_withdraw_threshold")?;
+        let auto_withdraw_paused = None;
         let req = SdkUpdateUserSettingsRequest::new(
             auto_withdraw_destination,
             clear_auto_withdraw_destination,
+            auto_withdraw_paused,
             auto_withdraw_threshold,
             clear_auto_withdraw_threshold,
             preferred_fiat_currency,
@@ -3601,9 +3603,11 @@ impl BlockingLexeWallet {
             .map(SdkAmount::try_from_sats_u64)
             .transpose()
             .context("Invalid auto_withdraw_threshold")?;
+        let auto_withdraw_paused = None;
         let req = SdkUpdateUserSettingsRequest::new(
             auto_withdraw_destination,
             clear_auto_withdraw_destination,
+            auto_withdraw_paused,
             auto_withdraw_threshold,
             clear_auto_withdraw_threshold,
             preferred_fiat_currency,
