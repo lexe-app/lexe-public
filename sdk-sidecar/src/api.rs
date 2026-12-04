@@ -353,6 +353,7 @@ pub struct UpdateUserSettingsRequest {
     pub auto_withdraw_destination: Option<AutoWithdrawDestination>,
     #[serde(default)]
     pub clear_auto_withdraw_destination: bool,
+    pub auto_withdraw_paused: Option<bool>,
     pub auto_withdraw_threshold: Option<Amount>,
     #[serde(default)]
     pub clear_auto_withdraw_threshold: bool,
