@@ -2772,6 +2772,49 @@ class WarningCard extends StatelessWidget {
   }
 }
 
+/// A slim grey banner telling the user to approve only what they started
+/// themselves. Quieter than a [WarningCard].
+class PhishingNotice extends StatelessWidget {
+  const PhishingNotice({super.key, required this.text});
+
+  final String text;
+
+  @override
+  Widget build(BuildContext context) => Container(
+    width: double.infinity,
+    padding: const EdgeInsets.symmetric(
+      horizontal: Space.s300,
+      vertical: Space.s200,
+    ),
+    decoration: ShapeDecoration(
+      color: LxColors.grey875,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(LxRadius.r200),
+      ),
+    ),
+    child: Row(
+      children: [
+        const Icon(
+          LxIcons.notice,
+          size: Fonts.size200,
+          color: LxColors.grey500,
+        ),
+        const SizedBox(width: Space.s200),
+        Expanded(
+          child: Text(
+            this.text,
+            style: Fonts.fontUI.copyWith(
+              fontSize: Fonts.size100,
+              color: LxColors.grey450,
+              height: 1.4,
+            ),
+          ),
+        ),
+      ],
+    ),
+  );
+}
+
 /// A [Column] of [InfoRow]s, surrounded by a white rounded card. Includes
 /// optional header text above the card.
 class InfoCard extends StatelessWidget {

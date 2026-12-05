@@ -86,7 +86,13 @@ void main() {
       findsOneWidget,
     );
 
-    await tester.ensureVisible(find.text("Approve"));
+    // Approve is far enough down the page that it is only built once scrolled
+    // to.
+    await tester.scrollUntilVisible(
+      find.text("Approve"),
+      100,
+      scrollable: find.byType(Scrollable).first,
+    );
     await tester.pumpAndSettle();
     await tester.tap(find.text("Approve"));
     await tester.pump();

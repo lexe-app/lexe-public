@@ -22,9 +22,9 @@ import 'package:lexeapp/components.dart'
         LxCloseButton,
         LxCloseButtonKind,
         LxOutlinedButton,
+        PhishingNotice,
         ScrollableSinglePageBody,
-        SuccessCheckmarkModal,
-        WarningCard;
+        SuccessCheckmarkModal;
 import 'package:lexeapp/prelude.dart';
 import 'package:lexeapp/style.dart' show Fonts, LxColors, LxIcons, Space;
 
@@ -169,10 +169,8 @@ class _LnurlAuthPageState extends State<LnurlAuthPage> {
           ),
           const SizedBox(height: Space.s400),
 
-          // Scam warning
-          WarningCard(
-            emphasis: "Only approve ${actionText.warning} you initiated.",
-            detail: "Anyone who sent you this link can login to your account.",
+          PhishingNotice(
+            text: "Only approve ${actionText.warning} you yourself started.",
           ),
           const SizedBox(height: Space.s200),
 

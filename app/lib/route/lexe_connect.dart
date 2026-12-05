@@ -40,6 +40,7 @@ import 'package:lexeapp/components.dart'
         LxCloseButton,
         LxCloseButtonKind,
         LxOutlinedButton,
+        PhishingNotice,
         ScrollableSinglePageBody,
         WarningCard,
         satsCode,
@@ -321,6 +322,14 @@ class _LexeConnectPageState extends State<LexeConnectPage> {
         body: [
           RequesterHeader(requester: request.requester),
           const SizedBox(height: Space.s400),
+
+          if (canApprove)
+            const Padding(
+              padding: EdgeInsets.only(bottom: Space.s200),
+              child: PhishingNotice(
+                text: "Only approve connections you yourself started.",
+              ),
+            ),
 
           // Show the warning card when the credential is unbudgeted.
           if (canApprove && request.canSpend)
