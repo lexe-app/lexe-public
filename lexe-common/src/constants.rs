@@ -332,5 +332,6 @@ mod test {
         X509Certificate::from_der(GTS_ROOT_R2_CA_CERT_DER).unwrap();
         X509Certificate::from_der(GTS_ROOT_R3_CA_CERT_DER).unwrap();
         X509Certificate::from_der(GTS_ROOT_R4_CA_CERT_DER).unwrap();
+        X509Certificate::from_der(GS_ROOT_R4_CA_CERT_DER).unwrap();
     }
 }
