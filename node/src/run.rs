@@ -740,8 +740,10 @@ impl UserNode {
         let (process_events_tx, process_events_rx) = notify::channel();
 
         // Init onion messenger
+        let intercept_scid_lookup = None;
         let offers_handler = Arc::new(OffersHandler::new(
             channel_manager.clone(),
+            intercept_scid_lookup,
             keys_manager.clone(),
             network.to_bitcoin(),
             process_events_tx.clone(),

@@ -47,6 +47,7 @@ use lexe_tokio::{
 #[cfg(doc)]
 use lightning::events::Event::PaymentFailed;
 use lightning::{
+    blinded_path::payment::BlindedPaymentPath,
     events::PaymentPurpose,
     ln::{
         channelmanager::{FailureCode, RecentPaymentDetails},
@@ -256,25 +257,39 @@ pub struct RetryParams {
     pub first_hop_fee: Amount,
 }
 
-/// The invoice an outbound Lightning payment pays.
+/// A lightning invoice (BOLT11 or BOLT12).
 #[derive(Clone, Debug)]
 pub enum LnInvoice {
     Bolt11(Arc<Invoice>),
-    Bolt12(Arc<Bolt12Invoice>),
+    Bolt12 {
+        invoice: Arc<Bolt12Invoice>,
+        // `invoice.payment_paths()`, but possibly advanced by one hop to
+        // support LSP->Usernode offer payments.
+        blinded_paths: Vec<BlindedPaymentPath>,
+    },
 }
 
 impl LnInvoice {
     pub fn route_target(&self) -> RouteTarget<'_> {
         match self {
             Self::Bolt11(invoice) => RouteTarget::Bolt11(invoice),
-            Self::Bolt12(invoice) => RouteTarget::Bolt12(invoice),
+            Self::Bolt12 {
+                invoice,
+                blinded_paths,
+            } => RouteTarget::Bolt12 {
+                invoice,
+                blinded_paths,
+            },
         }
     }
 
     pub fn payment_hash(&self) -> lightning::types::payment::PaymentHash {
         match self {
             Self::Bolt11(invoice) => invoice.payment_hash().into(),
-            Self::Bolt12(invoice) => invoice.0.payment_hash(),
+            Self::Bolt12 {
+                invoice,
+                blinded_paths: _,
+            } => invoice.0.payment_hash(),
         }
     }
 }

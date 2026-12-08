@@ -82,14 +82,17 @@ use lexe_tls::{
 };
 use lexe_tokio::events_bus::{EventsBus, EventsRx};
 use lightning::{
-    blinded_path::IntroductionNode,
+    blinded_path::{IntroductionNode, payment::BlindedPaymentPath},
     ln::{
         channel_state::ChannelDetails, channelmanager::provided_init_features,
         msgs::RoutingMessageHandler, outbound_payment::RetryableSendFailure,
         peer_handler::PeerDetails,
     },
     offers::payer_proof::PaidBolt12Invoice,
-    routing::{gossip::NodeId, router::Route},
+    routing::{
+        gossip::NodeId,
+        router::{Payee, Route},
+    },
     sign::{NodeSigner, Recipient},
     util::config::UserConfig,
 };
@@ -200,7 +203,7 @@ impl PayCaller<'_> {
 
     fn offer_first_hop_fees(
         &self,
-        invoice: &Bolt12Invoice,
+        blinded_paths: &[BlindedPaymentPath],
         network_graph: &NetworkGraphType,
     ) -> FirstHopFeePolicy {
         // LSP doesn't pay first-hop fees
@@ -216,15 +219,15 @@ impl PayCaller<'_> {
         let lsp_node_id = NodeId::from_pubkey(&lsp_node_pk.0);
         let graph = network_graph.read_only();
         let lsp_introduces_path =
-            invoice.0.payment_paths().iter().any(|path| {
-                match path.introduction_node() {
+            blinded_paths
+                .iter()
+                .any(|path| match path.introduction_node() {
                     IntroductionNode::NodeId(node_id) =>
                         node_id == lsp_node_pk.as_inner(),
                     IntroductionNode::DirectedShortChannelId(..) =>
                         path.public_introduction_node_id(&graph)
                             == Some(&lsp_node_id),
-                }
-            });
+                });
 
         if lsp_introduces_path {
             FirstHopFeePolicy::ZERO
@@ -1512,6 +1515,7 @@ where
         oopwm,
         intended_amount,
         ldk_route,
+        blinded_paths,
         first_hop_fee,
         first_hop_fee_policy,
     ) = match preflighted {
@@ -1525,12 +1529,14 @@ where
             intended_amount,
             ldk_route,
             lx_route: _,
+            blinded_paths,
             first_hop_fee,
             first_hop_fee_policy,
         } => (
             oopwm,
             intended_amount,
             ldk_route,
+            blinded_paths,
             first_hop_fee,
             first_hop_fee_policy,
         ),
@@ -1540,7 +1546,10 @@ where
         .metadata
         .bolt12_invoice
         .clone()
-        .map(LnInvoice::Bolt12)
+        .map(|invoice| LnInvoice::Bolt12 {
+            invoice,
+            blinded_paths,
+        })
         .expect("Outbound offer payment must have invoice in metadata");
 
     // Pre-flight looks good, now we can register this payment in the Lexe
@@ -1667,6 +1676,7 @@ where
             intended_amount: _,
             ldk_route,
             lx_route,
+            blinded_paths: _,
             first_hop_fee,
             first_hop_fee_policy: _,
         } => {
@@ -2064,6 +2074,8 @@ enum PreflightedPayOffer {
         ldk_route: Route,
         /// The Lexe route for client consumption.
         lx_route: LxRoute,
+        /// The invoice's paths to route retries over.
+        blinded_paths: Vec<BlindedPaymentPath>,
         /// The fee added to the route's first hop.
         first_hop_fee: Amount,
         /// The policy used to derive `first_hop_fee`.
@@ -2079,6 +2091,7 @@ impl PreflightedPayOffer {
     fn new_ready(
         req: PayOfferRequest,
         invoice: Bolt12Invoice,
+        blinded_paths: Vec<BlindedPaymentPath>,
         quantity: Option<NonZeroU64>,
         validated: validate::ValidatedRoute,
         first_hop_fee_policy: FirstHopFeePolicy,
@@ -2117,6 +2130,7 @@ impl PreflightedPayOffer {
             intended_amount: req.amount,
             ldk_route,
             lx_route,
+            blinded_paths,
             first_hop_fee,
             first_hop_fee_policy,
         })
@@ -2216,8 +2230,16 @@ where
             channel_manager,
             offers_handler,
         )?;
+        // Retries route over the paths the preflight routed over.
+        let blinded_paths = match ldk_route.route_params.as_ref() {
+            Some(params) => match &params.payment_params.payee {
+                Payee::Blinded { route_hints, .. } => route_hints.clone(),
+                Payee::Clear { .. } => bail!("`ldk_route` isn't for an offer"),
+            },
+            None => bail!("`ldk_route` lacks its payment parameters"),
+        };
         let first_hop_fee_policy =
-            caller.offer_first_hop_fees(&invoice, network_graph);
+            caller.offer_first_hop_fees(&blinded_paths, network_graph);
         let lx_route = LxRoute::from_ldk(ldk_route.clone(), network_graph);
         let validated = validate::ValidatedRoute {
             ldk_route,
@@ -2227,6 +2249,7 @@ where
         return PreflightedPayOffer::new_ready(
             req,
             invoice,
+            blinded_paths,
             quantity,
             validated,
             first_hop_fee_policy,
@@ -2279,13 +2302,21 @@ where
         channel_manager,
         offers_handler,
     )?;
+
+    // Support LSP->Usernode offer payments
+    let blinded_paths =
+        offers_handler.maybe_advance_blinded_paths(&invoice.0).await;
+
     let first_hop_fee_policy =
-        caller.offer_first_hop_fees(&invoice, network_graph);
+        caller.offer_first_hop_fees(&blinded_paths, network_graph);
 
     // Construct payment parameters, which are amount-agnostic.
     let previously_failed_channels = Vec::new();
     let payment_params = route::build_payment_params(
-        RouteTarget::Bolt12(&invoice),
+        RouteTarget::Bolt12 {
+            invoice: &invoice,
+            blinded_paths: &blinded_paths,
+        },
         Some(num_usable_channels),
         previously_failed_channels,
     )
@@ -2317,6 +2348,7 @@ where
     PreflightedPayOffer::new_ready(
         req,
         invoice,
+        blinded_paths,
         quantity,
         validated,
         first_hop_fee_policy,
@@ -3406,7 +3438,7 @@ mod test {
                 partners: &partners,
                 user_pk: &user_pk,
             };
-            caller.offer_first_hop_fees(&invoice, &graph)
+            caller.offer_first_hop_fees(invoice.0.payment_paths(), &graph)
         };
 
         // A Lexe user's offer

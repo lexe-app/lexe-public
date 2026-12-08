@@ -315,8 +315,10 @@ impl RecoveryNode {
         // The recovery node never fetches invoices, so the handler never
         // needs to wake the peer manager.
         let (process_events_tx, _) = notify::channel();
+        let intercept_scid_lookup = None;
         let offers_msg_handler = Arc::new(OffersHandler::new(
             channel_manager.clone(),
+            intercept_scid_lookup,
             keys_manager.clone(),
             network.to_bitcoin(),
             process_events_tx,

@@ -767,7 +767,10 @@ pub enum RouteTarget<'a> {
     /// A node we have no invoice for, e.g. a probe target.
     Node(NodePk),
     Bolt11(&'a Invoice),
-    Bolt12(&'a Bolt12Invoice),
+    Bolt12 {
+        invoice: &'a Bolt12Invoice,
+        blinded_paths: &'a [BlindedPaymentPath],
+    },
 }
 
 impl RouteTarget<'_> {
@@ -778,7 +781,7 @@ impl RouteTarget<'_> {
         total_mpp_amount_msat: u64,
     ) -> RecipientOnionFields {
         match self {
-            Self::Node(_) | Self::Bolt12(_) =>
+            Self::Node(_) | Self::Bolt12 { .. } =>
                 RecipientOnionFields::spontaneous_empty(total_mpp_amount_msat),
             Self::Bolt11(invoice) => {
                 let payment_secret = invoice.payment_secret().into();
@@ -793,20 +796,20 @@ impl RouteTarget<'_> {
         }
     }
 
-    /// Returns the indices of the invoice's blinded paths matching `tail`, for
+    /// Returns the indices of the blinded paths matching `tail`, for
     /// [`PaymentParameters::previously_failed_blinded_path_idxs`].
-    ///
-    /// Matches nothing if LDK already advanced `tail` (for example, when we
-    /// are the introduction node).
     pub fn blinded_path_idxs(
         self,
         tail: &BlindedTail,
     ) -> impl Iterator<Item = u64> {
-        let paths = match self {
-            Self::Node(_) | Self::Bolt11(_) => &[][..],
-            Self::Bolt12(invoice) => invoice.0.payment_paths(),
+        let blinded_paths = match self {
+            Self::Node(_) | Self::Bolt11(_) => &[],
+            Self::Bolt12 {
+                invoice: _,
+                blinded_paths,
+            } => blinded_paths,
         };
-        paths
+        blinded_paths
             .iter()
             .zip(0..)
             .filter(|(path, _)| {
@@ -853,10 +856,13 @@ pub fn build_payment_params(
             let expiry_time = invoice.expires_at()?.to_duration().as_secs();
             (payee, Some(expiry_time))
         }
-        RouteTarget::Bolt12(invoice) => {
+        RouteTarget::Bolt12 {
+            invoice,
+            blinded_paths,
+        } => {
             let invoice = &invoice.0;
             let payee = Payee::Blinded {
-                route_hints: invoice.payment_paths().to_vec(),
+                route_hints: blinded_paths.to_vec(),
                 features: Some(invoice.invoice_features().clone()),
             };
             let expiry_time = invoice
@@ -1161,7 +1167,10 @@ mod test {
     #[test]
     fn blinded_path_idxs_match_route_hints() {
         proptest!(|(invoice in any::<Bolt12Invoice>())| {
-            let target = RouteTarget::Bolt12(&invoice);
+            let target = RouteTarget::Bolt12 {
+                invoice: &invoice,
+                blinded_paths: invoice.0.payment_paths(),
+            };
             let params =
                 build_payment_params(target, None, Vec::new()).unwrap();
             let Payee::Blinded { route_hints: hints, .. } = &params.payee
