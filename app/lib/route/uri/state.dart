@@ -67,32 +67,8 @@ class NeedUriState {
   final ValueListenable<FiatRate?> fiatRate;
   final ValueListenable<FiatRates?> fiatRates;
 
-  Future<Result<BestPaymentUriMethods, String>> resolve(String uriStr) async {
-    // Parse and resolve the URI
-    // TODO(phlip9): this API should return a bare error enum and flutter should
-    // convert that to a human-readable error message (for translations).
-    final result = await Result.tryFfiAsync(
-      () => this.app.resolveBest(uriStr: uriStr, network: this.configNetwork),
-    );
-
-    // Check if resolving was successful.
-    final BestPaymentUriMethods best;
-    switch (result) {
-      case Ok(:final ok):
-        best = ok;
-      case Err(:final err):
-        error("Error resolving URI: $err");
-        return Err(err.message);
-    }
-
-    final uriStrShort = address_format.ellipsizeBtcAddress(uriStr);
-    info(
-      "Resolved input '$uriStrShort' to payment method: ${best.paymentMethod}, "
-      "claim method: ${best.claimMethod}, auth method: ${best.authMethod}",
-    );
-
-    return Ok(best);
-  }
+  Future<Result<BestPaymentUriMethods, String>> resolve(String uriStr) =>
+      resolveUri(this.app, this.configNetwork, uriStr);
 
   /// Preflight the payment if possible and return the next [SendState]
   Future<Result<SendState, String>> enterSendFlow(
@@ -153,4 +129,36 @@ class NeedUriState {
       fiatRate: this.fiatRate.value,
     );
   }
+}
+
+/// Resolve a URI to the best method of each kind.
+Future<Result<BestPaymentUriMethods, String>> resolveUri(
+  AppHandle app,
+  Network network,
+  String uriStr,
+) async {
+  // Parse and resolve the URI
+  // TODO(phlip9): this API should return a bare error enum and flutter should
+  // convert that to a human-readable error message (for translations).
+  final result = await Result.tryFfiAsync(
+    () => app.resolveBest(uriStr: uriStr, network: network),
+  );
+
+  // Check if resolving was successful.
+  final BestPaymentUriMethods best;
+  switch (result) {
+    case Ok(:final ok):
+      best = ok;
+    case Err(:final err):
+      error("Error resolving URI: $err");
+      return Err(err.message);
+  }
+
+  final uriStrShort = address_format.ellipsizeBtcAddress(uriStr);
+  info(
+    "Resolved input '$uriStrShort' to payment method: ${best.paymentMethod}, "
+    "claim method: ${best.claimMethod}, auth method: ${best.authMethod}",
+  );
+
+  return Ok(best);
 }

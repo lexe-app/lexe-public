@@ -10,8 +10,6 @@ import 'package:app_rs_dart/ffi/settings.dart'
     show Settings, WalletFundingState;
 import 'package:app_rs_dart/ffi/types.dart'
     show
-        BestPaymentUriMethods,
-        ClaimMethod,
         ClientPaymentId,
         Config,
         Payment,
@@ -30,7 +28,6 @@ import 'package:app_rs_dart/ffi/types.dart'
         PaymentKind_Unknown,
         PaymentKind_WaivedChannelFee,
         PaymentKind_WaivedLiquidityFee,
-        PaymentMethod,
         PaymentRail,
         PaymentRail_Invoice,
         PaymentRail_Offer,
@@ -63,8 +60,7 @@ import 'package:lexeapp/components.dart'
         ScrollableSinglePageBody,
         SliverPullToRefresh,
         SplitAmountText,
-        SubBalanceRow,
-        showModalAsyncFlow;
+        SubBalanceRow;
 import 'package:lexeapp/currency_format.dart' as currency_format;
 import 'package:lexeapp/date_format.dart' as date_format;
 import 'package:lexeapp/feature_flags.dart' show FeatureFlags;
@@ -73,8 +69,6 @@ import 'package:lexeapp/notifier_ext.dart';
 import 'package:lexeapp/prelude.dart';
 import 'package:lexeapp/route/buy.dart' show BuyPage;
 import 'package:lexeapp/route/channels.dart' show ChannelsPage;
-import 'package:lexeapp/route/claim/page.dart';
-import 'package:lexeapp/route/claim/state.dart' show ClaimFlowResult;
 import 'package:lexeapp/route/clients.dart';
 import 'package:lexeapp/route/debug.dart' show DebugPage;
 import 'package:lexeapp/route/initial_deposit/page.dart'
@@ -89,11 +83,8 @@ import 'package:lexeapp/route/profile.dart'
 import 'package:lexeapp/route/receive/page.dart' show ReceivePaymentPage;
 import 'package:lexeapp/route/scan.dart' show ScanPage;
 import 'package:lexeapp/route/security.dart';
-import 'package:lexeapp/route/send/page.dart' show SendPaymentPage;
-import 'package:lexeapp/route/send/state.dart' show SendFlowResult, SendState;
 import 'package:lexeapp/route/settings.dart' show SettingsPage;
-import 'package:lexeapp/route/uri/page.dart'
-    show NeedUriPage, SendOrClaimChoiceSheet, UriChoice, pushAuthFlow;
+import 'package:lexeapp/route/uri/page.dart' show NeedUriPage, pushUriFlow;
 import 'package:lexeapp/route/uri/state.dart'
     show
         NeedUriState,
@@ -101,7 +92,8 @@ import 'package:lexeapp/route/uri/state.dart'
         UriFlowResult_Claim,
         UriFlowResult_LexeConnect,
         UriFlowResult_LnurlAuth,
-        UriFlowResult_Send;
+        UriFlowResult_Send,
+        resolveUri;
 import 'package:lexeapp/service/background_error.dart'
     show BackgroundError, BackgroundErrorKind, BackgroundErrorService;
 import 'package:lexeapp/service/fiat_rates.dart' show FiatRateService;
@@ -307,80 +299,6 @@ class WalletPageState extends State<WalletPage> {
   /// Start a new burst refresh.
   void triggerBurstRefresh() => this.refreshService.triggerBurstRefresh();
 
-  /// Handle a payment method result; null on error or cancel
-  Future<UriFlowResult?> _handlePaymentMethod(
-    NeedUriState uriFlowCtx,
-    PaymentMethod paymentMethod,
-  ) async {
-    // Enter send flow; try immediately preflighting, showing a spinner
-    // during the wait and an error modal if something goes wrong.
-    // TODO(nicole): 2x showModalAsyncFlow causes a flicker effect; need to fix
-    final result = await showModalAsyncFlow(
-      context: this.context,
-      future: uriFlowCtx.enterSendFlow(paymentMethod),
-      // TODO(phlip9): error messages need work
-      errorBuilder: (context, err) => AlertDialog(
-        title: const Text("Issue with preflighting payment"),
-        content: Text(err),
-        scrollable: true,
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(context).pop(),
-            child: const Text("Close"),
-          ),
-        ],
-      ),
-    );
-    info("WalletPage: uriEvent: preflight result: $result");
-    if (!this.mounted || result == null) return null;
-
-    final SendState sendCtx;
-    switch (result) {
-      case Ok(:final ok):
-        sendCtx = ok;
-      case Err(:final err):
-        error("WalletPage: Failed to preflight payment: $err");
-        return null;
-    }
-
-    // If the user successfully sent a payment, we'll get the new payment's
-    // `PaymentCreatedIndex` from the flow. O/w canceling the flow will give us `null`.
-    final SendFlowResult? flowResult = await Navigator.of(this.context).push(
-      MaterialPageRoute(
-        builder: (context) =>
-            SendPaymentPage(sendCtx: sendCtx, startNewFlow: true),
-      ),
-    );
-
-    info("WalletPage: uriEvent: send-flowResult: $flowResult");
-
-    // User canceled
-    if (!this.mounted || flowResult == null) return null;
-
-    return UriFlowResult_Send(flowResult);
-  }
-
-  /// Handle a claim method result; null on error or cancel
-  Future<UriFlowResult?> _handleClaimMethod(
-    NeedUriState uriFlowCtx,
-    ClaimMethod claimMethod,
-  ) async {
-    // Enter claim flow
-    final claimCtx = uriFlowCtx.enterClaimFlow(claimMethod);
-
-    // Navigate to the appropriate claim page and get the flow result
-    final ClaimFlowResult? flowResult = await Navigator.of(this.context).push(
-      MaterialPageRoute(
-        builder: (context) =>
-            ClaimPaymentPage(claimCtx: claimCtx, startNewFlow: true),
-      ),
-    );
-    info("WalletPage: uriEvent: claim-flowResult: $flowResult");
-    if (!this.mounted || flowResult == null) return null;
-
-    return UriFlowResult_Claim(flowResult);
-  }
-
   /// When a user taps a payment URI (ex: "lightning:") in another app/browser,
   /// and chooses Lexe to handle it, we'll try to open a new send flow to handle
   /// it.
@@ -396,78 +314,16 @@ class WalletPageState extends State<WalletPage> {
     try {
       info("WalletPage: uriEvent: $uri");
 
-      // Wait for NodeInfo to be available (if not already)
-      final uriFlowCtxResult = await this.collectUriFlowContext();
-
-      // Canceled or timeout
-      if (!this.mounted || uriFlowCtxResult.isErr) return;
-      final uriFlowCtx = uriFlowCtxResult.unwrap();
-
-      // Resolve the URI to a payment/claim/auth method, with a spinner
-      // TODO(nicole): 2x showModalAsyncFlow causes a flicker effect; need to fix
-      final resolveResult = await showModalAsyncFlow(
+      // The user tapped a link to get here, so its page opens in place of
+      // this one, without animating in.
+      final flowResult = await pushUriFlow(
         context: this.context,
-        future: uriFlowCtx.resolve(uri),
-        errorBuilder: (context, err) => AlertDialog(
-          title: const Text("Issue with resolving URI"),
-          content: Text(err),
-          scrollable: true,
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.of(context).pop(),
-              child: const Text("Close"),
-            ),
-          ],
-        ),
+        app: this.widget.app,
+        best: resolveUri(this.widget.app, this.widget.config.network, uri),
+        fiatRate: this.fiatRateService.fiatRate,
+        fiatRates: this.fiatRateService.fiatRates,
+        uriFlowCtx: this.collectUriFlowContext(),
       );
-      // User canceled
-      if (!this.mounted || resolveResult == null) return;
-
-      final BestPaymentUriMethods best;
-      switch (resolveResult) {
-        case Ok(:final ok):
-          best = ok;
-        case Err(:final err):
-          error("WalletPage: Failed to resolve URI: $err");
-          return;
-      }
-
-      // Branch accordingly, entering the send, claim, or auth flow
-      final UriFlowResult? flowResult;
-      switch ((best.paymentMethod, best.claimMethod, best.authMethod)) {
-        case (final paymentMethod?, final claimMethod?, _):
-          final UriChoice? userChoice = await SendOrClaimChoiceSheet.show(
-            context: this.context,
-            paymentMethod: paymentMethod,
-            claimMethod: claimMethod,
-          );
-          if (userChoice == null) return;
-          flowResult = switch (userChoice) {
-            UriChoice.send => await this._handlePaymentMethod(
-              uriFlowCtx,
-              paymentMethod,
-            ),
-            UriChoice.claim => await this._handleClaimMethod(
-              uriFlowCtx,
-              claimMethod,
-            ),
-          };
-        case (final paymentMethod?, _, _):
-          flowResult = await this._handlePaymentMethod(
-            uriFlowCtx,
-            paymentMethod,
-          );
-        case (_, final claimMethod?, _):
-          flowResult = await this._handleClaimMethod(uriFlowCtx, claimMethod);
-        case (_, _, final authMethod?):
-          flowResult = await pushAuthFlow(this.context, uriFlowCtx, authMethod);
-        case _:
-          error(
-            "WalletPage: unreachable: Resolve didn't return a payment, claim, "
-            "or auth method for URI",
-          );
-          return;
-      }
 
       // Canceled or errored
       if (!this.mounted || flowResult == null) return;

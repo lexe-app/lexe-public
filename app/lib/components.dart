@@ -210,6 +210,15 @@ class MultistepFlow<T> extends StatelessWidget {
   }
 }
 
+/// A [MaterialPageRoute] that opens without animating in, for a page the user
+/// arrives at from outside the app. It still animates out.
+class DirectPageRoute<T> extends MaterialPageRoute<T> {
+  DirectPageRoute({required super.builder});
+
+  @override
+  Duration get transitionDuration => Duration.zero;
+}
+
 /// A tiny wrapper around [MaterialPageRoute] that just propagates the results
 /// of the current [Navigator.pop] to a [parentNavigator].
 class _PopToParentRoute<T> extends MaterialPageRoute<T> {
@@ -2493,13 +2502,19 @@ class LoadingSpinnerModal extends StatelessWidget {
   const LoadingSpinnerModal({super.key});
 
   @override
-  Widget build(BuildContext context) => const ModalCard(
-    child: SizedBox.square(
-      dimension: Space.s700,
-      child: CircularProgressIndicator(
-        strokeWidth: 5.0,
-        color: LxColors.fgSecondary,
-      ),
+  Widget build(BuildContext context) =>
+      const ModalCard(child: LoadingSpinner());
+}
+
+class LoadingSpinner extends StatelessWidget {
+  const LoadingSpinner({super.key});
+
+  @override
+  Widget build(BuildContext context) => const SizedBox.square(
+    dimension: Space.s700,
+    child: CircularProgressIndicator(
+      strokeWidth: 5.0,
+      color: LxColors.fgSecondary,
     ),
   );
 }

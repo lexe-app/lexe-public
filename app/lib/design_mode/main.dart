@@ -1,7 +1,7 @@
 // An alternate application entrypoint specifically for designing pages
 // and components in isolation, without actually touching any real backends.
 
-import 'dart:async' show Timer, unawaited;
+import 'dart:async' show TimeoutException, Timer, unawaited;
 import 'dart:convert' show utf8;
 
 import 'package:app_rs_dart/app_rs_dart.dart' as app_rs_dart;
@@ -157,7 +157,7 @@ import 'package:lexeapp/route/signup.dart'
         SignupCtx,
         SignupGDriveAuthPage,
         SignupPage;
-import 'package:lexeapp/route/uri/page.dart' show NeedUriPage;
+import 'package:lexeapp/route/uri/page.dart' show NeedUriPage, OpenUriPage;
 import 'package:lexeapp/route/uri/state.dart' show NeedUriState;
 import 'package:lexeapp/route/wallet.dart'
     show WalletActionButton, WalletBanner, WalletPage, WalletPageState;
@@ -726,6 +726,66 @@ class _LexeDesignPageState extends State<LexeDesignPage> {
               startNewFlow: true,
               uriFlowCtx: mockUriFlowCtx,
               expectClaimFlow: true,
+            ),
+          ),
+        ],
+      ),
+      Component(
+        "OpenUriPage",
+        subtitle: "lexeconnect",
+        (context) => OpenUriPage(
+          app: mockApp,
+          best: mockUriFlowCtx.resolve("https://lexe.app/connect"),
+          fiatRate: mockFiatRate,
+          fiatRates: mockFiatRates,
+          uriFlowCtx: Future.value(Ok(mockUriFlowCtx)),
+        ),
+        sublist: [
+          Component(
+            "OpenUriPage",
+            subtitle: "lnurl-auth",
+            (context) => OpenUriPage(
+              app: mockApp,
+              best: mockUriFlowCtx.resolve("keyauth://lexe.app"),
+              fiatRate: mockFiatRate,
+              fiatRates: mockFiatRates,
+              uriFlowCtx: Future.value(Ok(mockUriFlowCtx)),
+            ),
+          ),
+          Component(
+            "OpenUriPage",
+            subtitle: "pay flow",
+            (context) => OpenUriPage(
+              app: mockApp,
+              best: mockUriFlowCtx.resolve("lnurl@lexe.app"),
+              fiatRate: mockFiatRate,
+              fiatRates: mockFiatRates,
+              uriFlowCtx: Future.value(Ok(mockUriFlowCtx)),
+            ),
+          ),
+          Component(
+            "OpenUriPage",
+            subtitle: "pay or claim",
+            (context) => OpenUriPage(
+              app: mockApp,
+              best: mockUriFlowCtx.resolve("lnurlw://lexe.app"),
+              fiatRate: mockFiatRate,
+              fiatRates: mockFiatRates,
+              uriFlowCtx: Future.value(Ok(mockUriFlowCtx)),
+            ),
+          ),
+          Component(
+            "OpenUriPage",
+            subtitle: "node timeout",
+            (context) => OpenUriPage(
+              app: mockApp,
+              best: mockUriFlowCtx.resolve("lnurl@lexe.app"),
+              fiatRate: mockFiatRate,
+              fiatRates: mockFiatRates,
+              uriFlowCtx: Future.delayed(
+                const Duration(seconds: 2),
+                () => Err(TimeoutException(null)),
+              ),
             ),
           ),
         ],

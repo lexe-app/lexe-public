@@ -1,3 +1,7 @@
+import 'dart:async' show TimeoutException;
+
+import 'package:app_rs_dart/ffi/api.dart' show FiatRate, FiatRates;
+import 'package:app_rs_dart/ffi/app.dart' show AppHandle;
 import 'package:app_rs_dart/ffi/types.dart'
     show
         AuthMethod,
@@ -11,15 +15,20 @@ import 'package:app_rs_dart/ffi/types.dart'
         PaymentMethod_LnurlPay,
         PaymentMethod_Offer,
         PaymentMethod_Onchain;
+import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:flutter/material.dart';
 import 'package:lexeapp/clipboard.dart' show LxClipboard;
 import 'package:lexeapp/components.dart'
     show
         AnimatedFillButton,
+        DirectPageRoute,
         ErrorMessage,
         ErrorMessageSection,
         HeadingText,
+        LoadingSpinner,
         LxBackButton,
+        LxCloseButton,
+        LxCloseButtonKind,
         LxFilledButton,
         MultistepFlow,
         ScrollableSinglePageBody,
@@ -362,6 +371,218 @@ class _NeedUriPageInnerState extends State<NeedUriPageInner> {
       ),
     );
   }
+}
+
+/// Opens the send, claim or approval flow for a URI from outside the app.
+Future<UriFlowResult?> pushUriFlow({
+  required BuildContext context,
+  required AppHandle app,
+  required Future<Result<BestPaymentUriMethods, String>> best,
+  required ValueListenable<FiatRate?> fiatRate,
+  required ValueListenable<FiatRates?> fiatRates,
+  required Future<Result<NeedUriState, TimeoutException>> uriFlowCtx,
+}) async {
+  // The page pops with the result of whichever flow it becomes.
+  final Object? flowResult = await Navigator.of(context).push(
+    DirectPageRoute(
+      builder: (_) => OpenUriPage(
+        app: app,
+        best: best,
+        fiatRate: fiatRate,
+        fiatRates: fiatRates,
+        uriFlowCtx: uriFlowCtx,
+      ),
+    ),
+  );
+  info("pushUriFlow: flowResult: $flowResult");
+
+  return switch (flowResult) {
+    SendFlowResult() => UriFlowResult_Send(flowResult),
+    ClaimFlowResult() => UriFlowResult_Claim(flowResult),
+    LexeConnectFlowResult() => UriFlowResult_LexeConnect(flowResult),
+    LnurlAuthFlowResult.approved => const UriFlowResult_LnurlAuth(),
+    _ => null,
+  };
+}
+
+/// Shows a spinner while a URI from outside the app loads, then becomes the
+/// send, claim or approval flow for it.
+class OpenUriPage extends StatefulWidget {
+  const OpenUriPage({
+    super.key,
+    required this.app,
+    required this.best,
+    required this.fiatRate,
+    required this.fiatRates,
+    required this.uriFlowCtx,
+  });
+
+  final AppHandle app;
+
+  /// The URI, once resolved.
+  final Future<Result<BestPaymentUriMethods, String>> best;
+
+  final ValueListenable<FiatRate?> fiatRate;
+  final ValueListenable<FiatRates?> fiatRates;
+
+  /// Completes once the node's balance is known.
+  final Future<Result<NeedUriState, TimeoutException>> uriFlowCtx;
+
+  @override
+  State<OpenUriPage> createState() => _OpenUriPageState();
+}
+
+class _OpenUriPageState extends State<OpenUriPage> {
+  /// The flow for the URI, or why it failed to load. Null while loading.
+  final ValueNotifier<Result<Widget, String>?> flow = ValueNotifier(null);
+
+  @override
+  void dispose() {
+    this.flow.dispose();
+    super.dispose();
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    this.load();
+  }
+
+  /// False once the user backs out, while the page is still mounted to
+  /// animate out.
+  bool get isCurrent => ModalRoute.isCurrentOf(this.context) == true;
+
+  Future<void> load() async {
+    final flow = await this.loadFlow();
+    if (!this.mounted) return;
+
+    // The user canceled
+    if (flow == null) {
+      if (this.isCurrent) await Navigator.of(this.context).maybePop();
+      return;
+    }
+
+    if (flow case Err(:final err)) error("OpenUriPage: Failed to open: $err");
+    this.flow.value = flow;
+  }
+
+  /// Enter the flow for the URI; null on cancel.
+  Future<Result<Widget, String>?> loadFlow() async {
+    final BestPaymentUriMethods best;
+    switch (await this.widget.best) {
+      case Ok(:final ok):
+        best = ok;
+      case Err(:final err):
+        return Err(err);
+    }
+
+    // An approval needs no balance, so it doesn't wait for the node.
+    if (best case BestPaymentUriMethods(
+      paymentMethod: null,
+      claimMethod: null,
+      :final authMethod?,
+    )) {
+      return Ok(this._authFlow(authMethod));
+    }
+
+    final uriFlowCtx = (await this.widget.uriFlowCtx).ok;
+    if (uriFlowCtx == null) {
+      return const Err("Timed out connecting to your node. Please try again.");
+    }
+
+    switch ((best.paymentMethod, best.claimMethod)) {
+      case (final paymentMethod?, final claimMethod?):
+        if (!this.mounted || !this.isCurrent) return null;
+        final UriChoice? userChoice = await SendOrClaimChoiceSheet.show(
+          context: this.context,
+          paymentMethod: paymentMethod,
+          claimMethod: claimMethod,
+        );
+        return switch (userChoice) {
+          UriChoice.send => await this._sendFlow(uriFlowCtx, paymentMethod),
+          UriChoice.claim => Ok(this._claimFlow(uriFlowCtx, claimMethod)),
+          null => null,
+        };
+
+      case (final paymentMethod?, null):
+        return this._sendFlow(uriFlowCtx, paymentMethod);
+
+      case (null, final claimMethod?):
+        return Ok(this._claimFlow(uriFlowCtx, claimMethod));
+
+      case (null, null):
+        return const Err(
+          "Failed to resolve the URI. This is a bug -- please report.",
+        );
+    }
+  }
+
+  Future<Result<Widget, String>> _sendFlow(
+    NeedUriState uriFlowCtx,
+    PaymentMethod paymentMethod,
+  ) async {
+    final result = await uriFlowCtx.enterSendFlow(paymentMethod);
+    return result.map(
+      (sendCtx) => SendPaymentPage(sendCtx: sendCtx, startNewFlow: true),
+    );
+  }
+
+  Widget _claimFlow(NeedUriState uriFlowCtx, ClaimMethod claimMethod) =>
+      ClaimPaymentPage(
+        claimCtx: uriFlowCtx.enterClaimFlow(claimMethod),
+        startNewFlow: true,
+      );
+
+  Widget _authFlow(AuthMethod authMethod) => switch (authMethod) {
+    AuthMethod_LexeConnect(:final field0) => LexeConnectPage(
+      app: this.widget.app,
+      fiatRate: this.widget.fiatRate,
+      fiatRates: this.widget.fiatRates,
+      request: field0,
+    ),
+    AuthMethod_LnurlAuth(:final field0) => LnurlAuthPage(
+      app: this.widget.app,
+      request: field0,
+    ),
+  };
+
+  @override
+  Widget build(BuildContext context) => ValueListenableBuilder(
+    valueListenable: this.flow,
+    builder: (_context, flow, _widget) {
+      final Widget body;
+      switch (flow) {
+        case Ok(:final ok):
+          return ok;
+        case Err(:final err):
+          body = ScrollableSinglePageBody(
+            body: [
+              ErrorMessageSection(
+                ErrorMessage(title: "Couldn't open link", message: err),
+              ),
+            ],
+          );
+        case null:
+          body = const Center(child: LoadingSpinner());
+      }
+
+      return Scaffold(
+        // The app bar has no visible bounds, so the spinner centers on the
+        // screen.
+        extendBodyBehindAppBar: flow == null,
+        // Matches the app bar of the send and claim pages.
+        appBar: AppBar(
+          leadingWidth: Space.appBarLeadingWidth,
+          leading: const LxBackButton(isLeading: true),
+          actions: const [
+            LxCloseButton(kind: LxCloseButtonKind.closeFromRoot),
+            SizedBox(width: Space.appBarTrailingPadding),
+          ],
+        ),
+        body: body,
+      );
+    },
+  );
 }
 
 /// Opens the approval page for an [AuthMethod].
