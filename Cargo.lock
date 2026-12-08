@@ -2767,6 +2767,7 @@ dependencies = [
  "axum",
  "base64 0.21.7",
  "bcs",
+ "bech32",
  "bitcoin",
  "bytes",
  "chrono",

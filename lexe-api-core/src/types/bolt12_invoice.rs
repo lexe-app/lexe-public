@@ -1,4 +1,10 @@
-use lexe_serde::base64_or_bytes;
+use std::{fmt, str::FromStr};
+
+use anyhow::{Context, anyhow, ensure};
+use bech32::{
+    EncodeError, Hrp, NoChecksum, primitives::decode::CheckedHrpstring,
+};
+use lexe_serde::base64_or_bytes::FromBase64;
 use lexe_std::const_assert_mem_size;
 use lightning::{
     offers::invoice::Bolt12Invoice as LdkBolt12Invoice, util::ser::Writeable,
@@ -8,13 +14,23 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer, de};
 /// A BOLT12 invoice, sent by the payee in response to an invoice request for
 /// an [`Offer`].
 ///
-/// Serialized as base64; LDK exposes only raw [`Writeable`] bytes.
+/// Encoded as bech32 with the `lni` HRP, as offers use `lno`. BOLT12 doesn't
+/// standardize a string encoding for invoices; this is the de-facto one.
 ///
 /// [`Offer`]: super::offer::Offer
 #[derive(Debug, Eq, PartialEq)]
 pub struct Bolt12Invoice(pub LdkBolt12Invoice);
 
 const_assert_mem_size!(Bolt12Invoice, 1616);
+
+impl Bolt12Invoice {
+    const HRP: Hrp = Hrp::parse_unchecked("lni");
+
+    #[inline]
+    pub fn to_bytes(&self) -> Vec<u8> {
+        self.0.encode()
+    }
+}
 
 impl From<LdkBolt12Invoice> for Bolt12Invoice {
     #[inline]
@@ -23,12 +39,48 @@ impl From<LdkBolt12Invoice> for Bolt12Invoice {
     }
 }
 
+impl TryFrom<Vec<u8>> for Bolt12Invoice {
+    type Error = anyhow::Error;
+
+    fn try_from(bytes: Vec<u8>) -> anyhow::Result<Self> {
+        LdkBolt12Invoice::try_from(bytes)
+            .map(Self)
+            // `Bolt12ParseError` doesn't impl `Display`.
+            .map_err(|e| anyhow!("Invalid BOLT12 invoice: {e:?}"))
+    }
+}
+
+// Mirrors LDK's `Bech32Encode` for offers, which LDK doesn't expose.
+impl fmt::Display for Bolt12Invoice {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        bech32::encode_to_fmt::<NoChecksum, _>(f, Self::HRP, &self.to_bytes())
+            .map_err(|e| match e {
+                EncodeError::Fmt(e) => e,
+                _ => fmt::Error,
+            })
+    }
+}
+
+impl FromStr for Bolt12Invoice {
+    type Err = anyhow::Error;
+
+    fn from_str(s: &str) -> anyhow::Result<Self> {
+        let parsed =
+            CheckedHrpstring::new::<NoChecksum>(s).context("Invalid bech32")?;
+        ensure!(parsed.hrp() == Self::HRP, "Not a BOLT12 invoice");
+        parsed
+            .validate_segwit_padding()
+            .context("Invalid bech32 padding")?;
+        Self::try_from(parsed.byte_iter().collect::<Vec<u8>>())
+    }
+}
+
 impl Serialize for Bolt12Invoice {
     fn serialize<S: Serializer>(
         &self,
         serializer: S,
     ) -> Result<S::Ok, S::Error> {
-        base64_or_bytes::serialize(self.0.encode(), serializer)
+        serializer.collect_str(self)
     }
 }
 
@@ -36,11 +88,18 @@ impl<'de> Deserialize<'de> for Bolt12Invoice {
     fn deserialize<D: Deserializer<'de>>(
         deserializer: D,
     ) -> Result<Self, D::Error> {
-        let bytes = base64_or_bytes::deserialize::<D, Vec<u8>>(deserializer)?;
-        LdkBolt12Invoice::try_from(bytes)
-            .map(Self)
-            // `Bolt12ParseError` doesn't impl `Display`.
-            .map_err(|e| de::Error::custom(format!("Invalid BOLT12: {e:?}")))
+        let s = String::deserialize(deserializer)?;
+
+        // compat: nodes v0.10.10 and earlier persisted invoices as base64.
+        let is_bech32 =
+            s.get(..4).is_some_and(|p| p.eq_ignore_ascii_case("lni1"));
+        if !is_bech32 {
+            let bytes =
+                Vec::<u8>::from_base64(&s).map_err(de::Error::custom)?;
+            return Self::try_from(bytes).map_err(de::Error::custom);
+        }
+
+        Self::from_str(&s).map_err(de::Error::custom)
     }
 }
 
@@ -354,12 +413,92 @@ pub(crate) mod arb {
 
 #[cfg(test)]
 mod test {
-    use lexe_common::test_utils::roundtrip;
+    use base64::Engine;
+    use lexe_common::test_utils::{arbitrary, roundtrip};
+    use lexe_crypto::rng::FastRng;
+    use proptest::{arbitrary::any, prop_assert_eq, proptest};
 
     use super::*;
 
     #[test]
     fn invoice_serde_roundtrip() {
-        roundtrip::json_string_roundtrip_proptest::<Bolt12Invoice>();
+        roundtrip::fromstr_json_string_equiv::<Bolt12Invoice>();
+    }
+
+    #[test]
+    fn invoice_deserializes_base64() {
+        proptest!(|(invoice in any::<Bolt12Invoice>())| {
+            let base64 = base64::engine::general_purpose::STANDARD
+                .encode(invoice.to_bytes());
+            let json = serde_json::to_string(&base64).unwrap();
+            let invoice2 = serde_json::from_str::<Bolt12Invoice>(&json).unwrap();
+            prop_assert_eq!(invoice, invoice2);
+        });
+    }
+
+    /// Invoices persisted in the legacy base64 format still deserialize.
+    /// Snapshot sourced from [`dump_invoice_snapshot`].
+    #[test]
+    fn invoice_snapshot() {
+        let base64 = "\"ADBfp54WGN5dMIQcFYJv69yF1GF2QYWsZ8cxzBSp3xXKl/J6/Etr5dEzLDaW73zF\
+            icwEMFwtpeJZALTl8c7KHW+3NLKhqwnvpD5katRRYG7Tn6WoHE+0TDHAxfCqYdZN\
+            0GxmKQrQ84a7kwvnsb0LPA3vu79xG2IvGw3xsLemP/Crk6El8KeKmcK/wqDzs6mn\
+            OifyjoCpXCfkiqZgcPCcgp578puit/OBv4t0eSRLaTLxjJe5w4nxs5Sq8YSHki4/\
+            wpbCjy7zvI2+XHfIuu+7vyUNcUU8wphECSIuwqXigK7xtIe7XMKl87iKh3Hxn7Wm\
+            KyRfwqXzupOKf/C7hbAq8o2BhPC5k4xffy448Lihpe+/vXAm8JSul/GfpbUA8LO8\
+            vQ0xP0Txr72uOn8iXE0uJDzzjKmOMA4ILX8dI3CW9pcWIQJt6knJIK8pqjs6NAPb\
+            kuka19bNOGfVwKHogVVYHKTXZFIIHKjcoS1h1tRYIQJgi2RkM/XSzY6AqFTNTr5H\
+            XB8P5KHy1YUhdQ0qWxDrf6BqAm3qSckgrymqOzo0A9uS6RrX1s04Z9XAoeiBVVgc\
+            pNdkAm3qSckgrymqOzo0A9uS6RrX1s04Z9XAoeiBVVgcpNdkAQJt6knJIK8pqjs6\
+            NAPbkuka19bNOGfVwKHogVVYHKTXZAAEAAAAAKIcAAAAAAAAAAAAAAAAAAAAAAAA\
+            //////////8AAKQI/kYQapMn5M6oILA3GDsg5s1K9TcAbUXcQp2weV5jwZvQ8k0C\
+            R75hYcmQqggcqNyhLWHW1LAhAm3qSckgrymqOzo0A9uS6RrX1s04Z9XAoeiBVVgc\
+            pNdk8EAJbDdNPqObu1lL4F1owcsqaiCL6WO95FWtTlHbzBQzjg8P65pzW4MrULBy\
+            jFNmVN3lgzPv2YRMPgu7anYRKlqp\"";
+        let bech32 = "\"lni1qqc9lfu7zcvduhfssswptqn0a0wgt4rpweqcttr8cucuc99fmu2u49lj0t7y\
+            k6l96yejcd5kaa7vtzwvqsc9ctd9ufvspd89788v58t0ku6t9gdtp8h6g0nydt29\
+            zcrw6w06t2quf76ycvwqchc25cwkfhgxce3fptg08p4mjv970vdapv7qmmamhac3\
+            kc30rvxlrv9h5cllp2un5yjlpfu2n8ptls4q7we6nfe6ylegaq9ftsn7fz4xvpc0\
+            p8yzneal9xazklecr0utw3ujgjmfxtcce9aecwylrvu54tccfpuj9clu99kz3uh0\
+            80ydhew80j96a7am7fgdw9znes5cgsyjytkz5h3gpth3kjrmkhxz5hem3z58w8ce\
+            lddx9vj9ls497waf8znl7zactvp272xcrp8shxfcchml9cu0pw9p5hhml0tsymcf\
+            ft5h7x06tdgq7zeme0gdxyl5fud0hkhr5lezt3xjufpu7wx2nr3spcyz6lcaydcf\
+            da5hzcssym02f8yjptef4gan5dqrmwfwjxkh6mxnse74czs73q24tqw2f4my2gyp\
+            e2xu5ykkr4k5tqssycytv3jr8awjek8gp2z5e48tu36uru87fg0j6kzjzagd9fd3\
+            p6ml5p4qym02f8yjptef4gan5dqrmwfwjxkh6mxnse74czs73q24tqw2f4myqfk7\
+            5jwfyzhjn23m8g6q8kujaydd04kd8pnats9pazq42kqu5ntkgqgzdh4ynjfq4u56\
+            5we6xspahyhfrttadnfcvl2upg0gs924s89y6ajqqpqqqqqqpgsuqqqqqqqqqqqq\
+            qqqqqqqqqqqqqqqqplllllllllllluqqpfqglerpq65nyljva2pqkqm3swequmx5\
+            4afhqpk5thzznkc8jhnrcxdapujdqfrmuctpexg25zqu4rw2zttp6m2tqggzdh4y\
+            njfq4u565we6xspahyhfrttadnfcvl2upg0gs924s89y6aj0qsqfdsm5604rnwa4\
+            jjlqt45vrje2dgsgh6trhhj9tt2w28duc9pn3c8sl6u6wddcx26skpegc5mx2nw7\
+            tqenalvcgnp7pwak5as39fd2j\"";
+
+        let from_base64 =
+            serde_json::from_str::<Bolt12Invoice>(base64).unwrap();
+        let from_bech32 =
+            serde_json::from_str::<Bolt12Invoice>(bech32).unwrap();
+        assert_eq!(from_base64, from_bech32);
+        assert_eq!(serde_json::to_string(&from_bech32).unwrap(), bech32);
+    }
+
+    /// Prints one invoice in both formats, for [`invoice_snapshot`].
+    ///
+    /// ```bash
+    /// $ cargo test -p lexe-api-core --lib -- bolt12_invoice::test::dump_invoice_snapshot --ignored --show-output
+    /// ```
+    #[ignore]
+    #[test]
+    fn dump_invoice_snapshot() {
+        /// The serializer before bech32.
+        #[derive(Serialize)]
+        struct Legacy(#[serde(with = "lexe_serde::base64_or_bytes")] Vec<u8>);
+
+        let mut rng = FastRng::from_u64(22);
+        let invoice = arbitrary::gen_value(&mut rng, any::<Bolt12Invoice>());
+        let legacy =
+            serde_json::to_string(&Legacy(invoice.to_bytes())).unwrap();
+        println!("base64: {legacy}");
+        println!("bech32: {}", serde_json::to_string(&invoice).unwrap());
     }
 }
