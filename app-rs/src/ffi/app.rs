@@ -17,6 +17,7 @@ use lexe::{
         },
     },
     util::ByteArray,
+    wallet::LexeWallet,
 };
 use lexe_api::{
     def::{UserGatewayApi, UserNodeRunApi},
@@ -684,23 +685,30 @@ impl AppHandle {
         let request = CredentialRequest::parse(&connection_string)
             .context("Invalid connection string")?;
 
-        // Create the credential if approved. A failure is still delivered,
-        // so the requester doesn't wait on a response that never comes.
+        // Create the credential if approved. A failure to create the credential
+        // is still delivered, so the requester doesn't wait on a response that
+        // never comes.
         let (outcome, create_err) = match decision {
             CredentialDecision::Reject => (Outcome::Rejected, None),
             CredentialDecision::Approve {
                 label,
                 expires_at,
                 budget,
-            } => match self
-                .create_lexe_connect_credential(
-                    &request, label, expires_at, budget,
+            } => {
+                // Just after launch, the app is still provisioning. Wait
+                // rather than deliver that as a failure.
+                let wallet = self.inner.wait_for_wallet().await?;
+
+                match Self::create_lexe_connect_credential(
+                    wallet, &request, label, expires_at, budget,
                 )
                 .await
-            {
-                Ok(outcome) => (outcome, None),
-                Err(err) => (Outcome::Failed(format!("{err:#}")), Some(err)),
-            },
+                {
+                    Ok(outcome) => (outcome, None),
+                    Err(err) =>
+                        (Outcome::Failed(format!("{err:#}")), Some(err)),
+                }
+            }
         };
 
         let action = request
@@ -723,7 +731,7 @@ impl AppHandle {
 
     /// Create the credential a LexeConnect `request` asks for.
     async fn create_lexe_connect_credential(
-        &self,
+        wallet: &LexeWallet,
         request: &CredentialRequest,
         label: Option<String>,
         expires_at: Option<i64>,
@@ -750,7 +758,7 @@ impl AppHandle {
             ..CreateClientRequestRs::try_from(req)?
         };
         let expires_at = req.expires_at;
-        let resp = self.inner.wallet()?.create_client(req).await?;
+        let resp = wallet.create_client(req).await?;
 
         // Echo the granted budget from the created client's info.
         let budget = match resp.budget {

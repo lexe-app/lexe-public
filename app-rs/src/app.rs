@@ -3,11 +3,8 @@
 
 use std::{
     path::PathBuf,
-    sync::{
-        Arc,
-        atomic::{AtomicBool, Ordering},
-    },
-    time::Instant,
+    sync::Arc,
+    time::{Duration, Instant},
 };
 
 use anyhow::{Context, bail};
@@ -31,6 +28,7 @@ use lexe_api::{
 use lexe_common::{api::user::NodePkProof, env::DeployEnv};
 use lexe_node_client::client::{GatewayClient, NodeClient};
 use lexe_payment_uri::{bip353, lnurl};
+use tokio::sync::watch;
 use tracing::{info, instrument, warn};
 
 use crate::{
@@ -48,7 +46,7 @@ pub struct App {
     use_mock_secret_store: bool,
 
     /// Whether we've called [`LexeWallet::provision`] yet.
-    is_provisioned: AtomicBool,
+    is_provisioned: watch::Sender<bool>,
 }
 
 /// App-specific databases.
@@ -142,7 +140,7 @@ impl App {
             user_config,
             user_db_config,
             use_mock_secret_store,
-            is_provisioned: AtomicBool::new(true),
+            is_provisioned: watch::Sender::new(true),
         })
     }
 
@@ -207,7 +205,7 @@ impl App {
             user_config,
             user_db_config,
             use_mock_secret_store,
-            is_provisioned: AtomicBool::new(false),
+            is_provisioned: watch::Sender::new(false),
         }))
     }
 
@@ -280,7 +278,7 @@ impl App {
             user_config,
             user_db_config,
             use_mock_secret_store,
-            is_provisioned: AtomicBool::new(true),
+            is_provisioned: watch::Sender::new(true),
         })
     }
 
@@ -299,7 +297,7 @@ impl App {
                 google_auth_code,
             )
             .await?;
-        self.is_provisioned.store(true, Ordering::Relaxed);
+        self.is_provisioned.send_replace(true);
         Ok(())
     }
 
@@ -327,9 +325,22 @@ impl App {
 
     /// Returns the [`LexeWallet`] if the app is provisioned.
     pub fn wallet(&self) -> anyhow::Result<&LexeWallet> {
-        if !self.is_provisioned.load(Ordering::Relaxed) {
+        if !*self.is_provisioned.borrow() {
             bail!("App is not provisioned");
         }
+        Ok(&self.wallet)
+    }
+
+    /// Returns the [`LexeWallet`] once the app is provisioned.
+    /// Errors if it takes too long.
+    pub async fn wait_for_wallet(&self) -> anyhow::Result<&LexeWallet> {
+        const TIMEOUT: Duration = Duration::from_secs(15);
+
+        let mut is_provisioned = self.is_provisioned.subscribe();
+        tokio::time::timeout(TIMEOUT, is_provisioned.wait_for(|p| *p))
+            .await
+            .context("Timed out waiting for the app to provision")?
+            .expect("`self` holds the sender");
         Ok(&self.wallet)
     }
 
