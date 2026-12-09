@@ -265,6 +265,15 @@ impl Amount {
         Self(self.0.round_dp(3))
     }
 
+    /// Returns `(self + other) / 2` without overflowing, rounded to the
+    /// nearest msat with ties to even.
+    #[inline]
+    pub fn midpoint(self, other: Self) -> Self {
+        // The sum fits in a `Decimal`, and the rounded midpoint lies between
+        // two whole-msat endpoints, so it can't exceed `Self::MAX`.
+        Self(((self.0 + other.0) / dec!(2)).round_dp(3))
+    }
+
     /// Returns the absolute difference |x-y| between two [`Amount`]s.
     #[inline]
     pub fn abs_diff(self, other: Self) -> Amount {
@@ -802,6 +811,21 @@ mod test {
                 (result, _) => panic!("{btc}: {result:?}"),
             }
         }
+    }
+
+    /// [`Amount::midpoint`] never overflows, even at [`Amount::MAX`].
+    #[test]
+    fn midpoint() {
+        assert_eq!(Amount::MAX.midpoint(Amount::MAX), Amount::MAX);
+        assert_eq!(sat!(1).midpoint(sat!(4)), msat!(2_500));
+        assert_eq!(msat!(1).midpoint(msat!(2)), msat!(2));
+
+        proptest!(|(a in any::<Amount>(), b in any::<Amount>())| {
+            let mid = a.midpoint(b);
+            prop_assert_eq!(mid, b.midpoint(a));
+            prop_assert!(a.min(b) <= mid && mid <= a.max(b));
+            prop_assert_eq!(mid, mid.round_msat());
+        });
     }
 
     /// Test parsing BTC-denominated decimal values.

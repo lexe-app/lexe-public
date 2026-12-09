@@ -14,7 +14,6 @@ use lexe_api::{cli::LspInfo, types::invoice::Invoice};
 use lexe_common::{
     api::user::{NodePk, Scid},
     constants::{ROUTING_FEE_LIMIT_BASE_MSAT, ROUTING_FEE_LIMIT_PROP},
-    dec,
     ln::{amount::Amount, fees::FirstHopFeePolicy},
     rng::SysRngDerefHack,
     time::DisplayMs,
@@ -911,7 +910,7 @@ pub async fn compute_max_flow_to_recipient(
             break;
         }
 
-        let mid = (low + high) / dec!(2);
+        let mid = low.midpoint(high);
 
         let route_result =
             routing_context.find_route(router, mid, first_hop_fee_policy);
