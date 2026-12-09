@@ -535,7 +535,9 @@ impl Budget {
             .get(&currency)
             .with_context(|| format!("No BTC/{currency} rate"))?;
         Decimal::try_from(price.0)
-            .map_err(|_| anyhow!("Invalid BTC/{currency} rate"))
+            .ok()
+            .filter(|price| *price > Decimal::ZERO)
+            .with_context(|| format!("Invalid BTC/{currency} rate"))
     }
 
     /// Convert a non-negative `fiat` amount to bitcoin at `btc_price`, the
@@ -576,7 +578,10 @@ impl Budget {
                     next_reset,
                 }),
             BudgetAmount::Fiat(spendable) => {
-                let total = total.btc() * btc_price;
+                let total = total
+                    .btc()
+                    .checked_mul(btc_price)
+                    .context("Payment's fiat value overflowed")?;
                 let currency = self.fiat_currency;
                 (total > spendable).then_some(BudgetExceeded::Fiat {
                     total,
@@ -719,7 +724,7 @@ impl Budget {
 impl BudgetPayment {
     /// The payment total denominated in the budget's fiat currency.
     fn total_fiat(&self) -> Decimal {
-        self.total.btc() * self.btc_price
+        self.total.btc().saturating_mul(self.btc_price)
     }
 }
 
@@ -1200,6 +1205,52 @@ mod test {
 
         Budget::fiat_to_btc(Decimal::ONE, Decimal::ZERO).unwrap_err();
         Budget::fiat_to_btc(Decimal::NEGATIVE_ONE, usd_btc_price).unwrap_err();
+    }
+
+    /// A non-positive BTC price would value payments at nothing or less, so
+    /// it's rejected.
+    #[test]
+    fn btc_price_must_be_positive() {
+        let usd = IsoCurrencyCode::USD;
+        let budget = Budget::new(None, usd).unwrap();
+        let rates_at = |price: f64| FiatRates {
+            timestamp_ms: TimestampMs::from_secs_u32(1_000),
+            rates: BTreeMap::from([(usd, FiatBtcPrice(price))]),
+        };
+
+        assert_eq!(
+            budget.btc_price(&rates_at(100_000.0)).unwrap(),
+            dec!(100_000)
+        );
+        budget.btc_price(&rates_at(0.0)).unwrap_err();
+        budget.btc_price(&rates_at(-1.0)).unwrap_err();
+    }
+
+    /// A payment whose fiat value overflows is rejected, even under the
+    /// largest limit, and counts as spending the whole limit.
+    #[test]
+    fn fiat_value_overflow() {
+        let now = TimestampMs::from_secs_u32(1_000);
+        let policy = BudgetPolicy::Total {
+            limit: BudgetAmount::Fiat(Decimal::MAX),
+        };
+        let mut budget =
+            Budget::new(Some(policy), IsoCurrencyCode::USD).unwrap();
+        // Amount::MAX is ~1.8e8 BTC, so this overflows a Decimal (~7.9e28).
+        let huge_price = Decimal::from(1_000_000_000_000_000_000_000_u128);
+
+        budget
+            .check_spendable(Amount::MAX, huge_price, now)
+            .unwrap_err();
+
+        let payment = BudgetPayment {
+            total: Amount::MAX,
+            btc_price: huge_price,
+            status: BudgetPaymentStatus::Completed,
+        };
+        budget.payments.insert(onchain_payment_index(1, 1), payment);
+        let spendable = BudgetAmount::Fiat(Decimal::ZERO);
+        assert_eq!(budget.spendable(now), Some(spendable));
     }
 
     /// Since `Budget { policy: None, .. }` means "no spending limit", the
