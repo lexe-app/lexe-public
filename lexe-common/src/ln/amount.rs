@@ -451,7 +451,8 @@ impl Sum for Amount {
 #[cfg(any(test, feature = "test-utils"))]
 pub mod arb {
     use proptest::{
-        arbitrary::Arbitrary,
+        arbitrary::{Arbitrary, any},
+        prop_oneof,
         strategy::{BoxedStrategy, Strategy},
     };
 
@@ -472,6 +473,12 @@ pub mod arb {
     pub fn sats_amount() -> impl Strategy<Value = Amount> {
         (0_u64..=Amount::MAX_BITCOIN_SUPPLY_SATS_U64)
             .prop_map(|sats_u64| Amount::try_from_sats_u64(sats_u64).unwrap())
+    }
+
+    /// Any [`Amount`] up to [`Amount::MAX`], biased towards both extremes.
+    pub fn full_range_amount() -> impl Strategy<Value = Amount> {
+        prop_oneof![any::<u64>(), 0_u64..=1_000, u64::MAX - 1_000..=u64::MAX]
+            .prop_map(Amount::from_msat)
     }
 }
 
@@ -820,11 +827,55 @@ mod test {
         assert_eq!(sat!(1).midpoint(sat!(4)), msat!(2_500));
         assert_eq!(msat!(1).midpoint(msat!(2)), msat!(2));
 
-        proptest!(|(a in any::<Amount>(), b in any::<Amount>())| {
+        proptest!(|(
+            a in arb::full_range_amount(),
+            b in arb::full_range_amount(),
+        )| {
             let mid = a.midpoint(b);
             prop_assert_eq!(mid, b.midpoint(a));
             prop_assert!(a.min(b) <= mid && mid <= a.max(b));
             prop_assert_eq!(mid, mid.round_msat());
+        });
+    }
+
+    /// Every getter and rounding op upholds the invariants over the full
+    /// range of [`Amount`]s, not just up to the bitcoin supply.
+    #[test]
+    fn full_range_getters() {
+        proptest!(|(amount in arb::full_range_amount())| {
+            for rounded in [amount.round_sat(), amount.floor_sat()] {
+                prop_assert!(rounded <= Amount::MAX);
+                prop_assert_eq!(rounded.msat() % 1000, 0);
+                prop_assert!(rounded.abs_diff(amount) < sat!(1));
+            }
+            prop_assert_eq!(amount.sats_u64(), amount.msat() / 1000);
+            prop_assert_eq!(
+                bitcoin::Amount::from(amount).to_sat(),
+                amount.sats_u64()
+            );
+            let _ = amount.invoice_safe_msat();
+            prop_assert_eq!(Amount::try_from_btc(amount.btc()).unwrap(), amount);
+            prop_assert_eq!(Amount::try_from_sats(amount.sats()).unwrap(), amount);
+        });
+    }
+
+    /// Any [`Decimal`] converts to a valid [`Amount`] or errors, whatever
+    /// the unit or parser.
+    #[test]
+    fn any_decimal_constructors() {
+        proptest!(|(dec in arbitrary::any_decimal())| {
+            let json = serde_json::to_string(&dec).unwrap();
+            let results = [
+                Amount::try_from_btc(dec).ok(),
+                Amount::try_from_sats(dec).ok(),
+                Amount::from_str(&dec.to_string()).ok(),
+                serde_json::from_str::<Amount>(&json).ok(),
+            ];
+            for amount in results.into_iter().flatten() {
+                prop_assert!(amount <= Amount::MAX);
+                prop_assert!(!amount.0.is_sign_negative());
+                prop_assert_eq!(amount, amount.round_msat());
+            }
         });
     }
 
