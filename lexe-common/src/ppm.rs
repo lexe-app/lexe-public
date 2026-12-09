@@ -170,8 +170,14 @@ impl Ppm {
     pub fn try_from_decimal(rate: Decimal) -> Result<Self, Error> {
         use rust_decimal::prelude::ToPrimitive;
 
-        let ppm_dec = (rate * dec!(1_000_000)).round();
-        let ppm_i32 = ppm_dec.to_i32().ok_or(Error::TooLarge)?;
+        let ppm_i32 = rate
+            .checked_mul(dec!(1_000_000))
+            .and_then(|ppm_dec| ppm_dec.round().to_i32())
+            .ok_or(if rate.is_sign_negative() {
+                Error::Negative
+            } else {
+                Error::TooLarge
+            })?;
         Self::try_from_inner(ppm_i32)
     }
 
@@ -366,6 +372,7 @@ mod test {
     use proptest::{arbitrary::any, prop_assert, prop_assert_eq, proptest};
 
     use super::*;
+    use crate::test_utils::arbitrary;
 
     #[test]
     fn const_construction() {
@@ -436,6 +443,31 @@ mod test {
             Ppm::try_from(dec!(1.000001)),
             Err(Error::TooLarge)
         ));
+
+        // Overflows the multiplication
+        assert!(matches!(Ppm::try_from(Decimal::MAX), Err(Error::TooLarge)));
+        assert!(matches!(Ppm::try_from(Decimal::MIN), Err(Error::Negative)));
+        assert!(matches!(
+            Ppm::try_from_percent(Decimal::MIN),
+            Err(Error::Negative)
+        ));
+    }
+
+    /// Converting any [`Decimal`] never panics: it yields the nearest [`Ppm`],
+    /// or errors if the rate is out of range.
+    #[test]
+    fn proptest_try_from_any_decimal() {
+        proptest!(|(rate in arbitrary::any_decimal())| {
+            let _ = Ppm::try_from_percent(rate);
+            match Ppm::try_from_decimal(rate) {
+                Ok(ppm) => {
+                    let ppm_decimal = ppm.to_decimal();
+                    prop_assert!((ppm_decimal - rate).abs() <= dec!(0.0000005));
+                }
+                Err(Error::Negative) => prop_assert!(rate < Decimal::ZERO),
+                Err(Error::TooLarge) => prop_assert!(rate > Decimal::ONE),
+            }
+        });
     }
 
     #[test]
