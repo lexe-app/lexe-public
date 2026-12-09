@@ -182,6 +182,7 @@ async fn do_handle_event(
         Event::OpenChannelRequest {
             temporary_channel_id,
             counterparty_node_id,
+            inbound_channel_request_counter,
             funding_satoshis,
             channel_negotiation_type,
             channel_type: _,
@@ -233,6 +234,7 @@ async fn do_handle_event(
                     .accept_inbound_channel_from_trusted_peer(
                         &temporary_channel_id,
                         &counterparty_node_id,
+                        inbound_channel_request_counter,
                         user_channel_id,
                         TrustedChannelFeatures::ZeroConf,
                         channel_config_override,
@@ -568,6 +570,7 @@ async fn do_handle_event(
             failure,
             path,
             short_channel_id,
+            failed_within_blinded_path: _,
             // The self-reported HTLC hold time at each hop.
             // TODO(phlip9): use these metrics to improve route scoring.
             hold_times,

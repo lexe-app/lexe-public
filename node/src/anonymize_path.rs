@@ -94,6 +94,8 @@ pub(crate) fn failed_path(
         failure,
         path,
         short_channel_id,
+        // The anonymized path has no blinded tail.
+        failed_within_blinded_path: false,
         hold_times,
     })
 }

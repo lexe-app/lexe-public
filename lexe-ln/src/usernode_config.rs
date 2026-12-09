@@ -54,9 +54,8 @@ pub const fn user_config() -> UserConfig {
         // The node has no need to intercept HTLCs
         htlc_interception_flags: 0,
         // For now, no need to manually pay BOLT 12 invoices when received.
+        #[allow(deprecated)]
         manually_handle_bolt12_invoices: false,
-        // TODO(phlip9): splicing. Support dual-funded channels.
-        enable_dual_funded_channels: false,
         // This feature enables the node to hold onto HTLCs until its peer is
         // online again. User nodes are not routing nodes, so this is not
         // relevant.

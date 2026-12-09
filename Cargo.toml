@@ -404,11 +404,10 @@ hyper-util = { git = "https://github.com/lexe-app/hyper-util", branch = "lexe-v0
 # * onion-messenger: bump MAX_TIMER_TICKS to 3 (~30 sec)
 # * log: silence some especially chatty logs
 # * ln: balance: inbound dust loss accounting to display sub-dust balance
-# * ln: add send_payment_for_bolt12_invoice_with_route
 # * `NetworkGraph`: reduce pre-allocation to stay under hashmap threshold
 # * ln: don't panic in test when coop closing zero-balance funders
-# * tx-sync: skip re-syncing known-confirmed transactions
 # * tx-sync: parallelize esplora status queries
+# * tx-sync: skip re-syncing known-confirmed transactions
 # * chainmonitor: add force_archive_channel_monitor
 # * ln: add `ChannelManager::list_channels_with_filter`
 # * routing: add `ScoreLookUp::channel_liquidity_msat`
@@ -416,11 +415,12 @@ hyper-util = { git = "https://github.com/lexe-app/hyper-util", branch = "lexe-v0
 # * routing: add NetworkGraph change tracking
 # * routing: add NetworkGraph::set_channel and set_node_announcement
 # * routing: add NetworkGraph::write_for_routing_only
-lightning = { git = "https://github.com/lexe-app/rust-lightning", branch = "lexe-v0.3-rc4-2026_11_20" }
-lightning-invoice = { git = "https://github.com/lexe-app/rust-lightning", branch = "lexe-v0.3-rc4-2026_11_20" }
-lightning-macros = { git = "https://github.com/lexe-app/rust-lightning", branch = "lexe-v0.3-rc4-2026_11_20" }
-lightning-transaction-sync = { git = "https://github.com/lexe-app/rust-lightning", branch = "lexe-v0.3-rc4-2026_11_20" }
-lightning-types = { git = "https://github.com/lexe-app/rust-lightning", branch = "lexe-v0.3-rc4-2026_11_20" }
+# * events: expose PaymentPathFailed::failed_within_blinded_path
+lightning = { git = "https://github.com/lexe-app/rust-lightning", branch = "lexe-v0.3-rc5-2026_12_08" }
+lightning-invoice = { git = "https://github.com/lexe-app/rust-lightning", branch = "lexe-v0.3-rc5-2026_12_08" }
+lightning-macros = { git = "https://github.com/lexe-app/rust-lightning", branch = "lexe-v0.3-rc5-2026_12_08" }
+lightning-transaction-sync = { git = "https://github.com/lexe-app/rust-lightning", branch = "lexe-v0.3-rc5-2026_12_08" }
+lightning-types = { git = "https://github.com/lexe-app/rust-lightning", branch = "lexe-v0.3-rc5-2026_12_08" }
 # lightning.path = "../../ldk/lightning"
 # lightning-invoice.path = "../../ldk/lightning-invoice"
 # lightning-macros.path = "../../ldk/lightning-macros"

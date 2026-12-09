@@ -246,9 +246,12 @@ pub(super) async fn update_user_settings(
 pub(super) async fn sign_message(
     State(state): State<Arc<RouterState>>,
     LxJson(req): LxJson<SignMsgRequest>,
-) -> LxJson<SignMsgResponse> {
-    let sig = state.keys_manager.sign_message(&req.msg);
-    LxJson(SignMsgResponse { sig })
+) -> Result<LxJson<SignMsgResponse>, NodeApiError> {
+    let sig = state
+        .keys_manager
+        .sign_message(&req.msg)
+        .map_err(NodeApiError::command)?;
+    Ok(LxJson(SignMsgResponse { sig }))
 }
 
 pub(super) async fn open_channel(

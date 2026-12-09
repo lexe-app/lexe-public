@@ -96,6 +96,7 @@ async fn do_handle_event(
         Event::OpenChannelRequest {
             temporary_channel_id,
             counterparty_node_id,
+            inbound_channel_request_counter: _,
             funding_satoshis: _,
             channel_negotiation_type: _,
             channel_type: _,

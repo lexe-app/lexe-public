@@ -84,7 +84,7 @@ impl LexeKeysManager {
 
     /// Signs a message using the "node ID" secret key.
     /// Returns the signature corresponding to the message.
-    pub fn sign_message(&self, msg: &str) -> String {
+    pub fn sign_message(&self, msg: &str) -> anyhow::Result<String> {
         // signature := zbase32(
         //   sign-recoverable(
         //     sha256d(“Lightning Signed Message:” || msg)
@@ -94,6 +94,7 @@ impl LexeKeysManager {
             msg.as_bytes(),
             &self.inner.get_node_secret_key(),
         )
+        .map_err(|()| anyhow!("Refusing to sign a gossip message"))
     }
 
     /// Verifies that a message was signed by the given public key.
@@ -343,7 +344,7 @@ mod test {
                 LexeKeysManager::new(&mut rng, &root_seed2, wallet2).unwrap();
 
             // User 1 signs
-            let sig = keys_manager1.sign_message(&msg);
+            let sig = keys_manager1.sign_message(&msg).unwrap();
 
             // User 2 verifies
             assert!(keys_manager2.verify_message(&msg, &sig, &node_pk1));
