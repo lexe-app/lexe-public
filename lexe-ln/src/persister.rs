@@ -21,11 +21,7 @@ use lexe_api::{
     },
     vfs::{self, Vfs, VfsDirectory, VfsFile, VfsFileId},
 };
-use lexe_common::{
-    constants,
-    ln::channel::{ChannelId, LxMonitorName},
-    time::TimestampMs,
-};
+use lexe_common::{constants, ln::channel::LxMonitorName, time::TimestampMs};
 use lexe_crypto::{
     aes::AesMasterKey,
     rng::{Crng, SysRng},
@@ -49,6 +45,7 @@ use crate::{
         LexeChainMonitorType, LexeChannelManagerType, MessageRouterType,
         RouterType,
     },
+    channel_monitor::ArchivedChannelAliasGuard,
     event::EventId,
     keys_manager::LexeKeysManager,
     logger::LexeTracingLogger,
@@ -305,6 +302,39 @@ pub async fn read_channel_monitor_bytes<PS: LexePersister>(
     persister.read_dir_bytes(&dir).await
 }
 
+/// Loads the channel IDs of archived channel monitors into the persister's
+/// [`ArchivedChannelAliasGuard`], unless already loaded. Call before opening or
+/// accepting a channel.
+pub async fn load_archived_monitors<PS: LexePersister>(
+    persister: &PS,
+) -> anyhow::Result<()> {
+    let list = async {
+        debug!("Listing archived channel monitors");
+        let dir = VfsDirectory::new(vfs::CHANNEL_MONITORS_ARCHIVE_DIR);
+        let filenames = persister
+            .list_directory(&dir)
+            .await
+            .context("Couldn't list archived channel monitors")?
+            .filenames;
+
+        let channel_ids = filenames
+            .iter()
+            .filter_map(|filename| match LxMonitorName::from_str(filename) {
+                Ok(name) => Some(name.channel_id()),
+                Err(e) => {
+                    warn!(%filename, "Skipping invalid archived monitor: {e:#}");
+                    None
+                }
+            })
+            .collect::<Vec<_>>();
+        Ok(channel_ids)
+    };
+    persister
+        .archived_channel_alias_guard()
+        .load_archived(list)
+        .await
+}
+
 /// Deserializes channel monitors from previously fetched bytes.
 pub fn deserialize_channel_monitors(
     ids_and_bytes: Vec<(VfsFileId, Vec<u8>)>,
@@ -428,9 +458,10 @@ pub trait LightningPersisterMethods: Vfs {
     async fn persist_channel_monitor<PS: LexePersister>(
         &self,
         chain_monitor: &LexeChainMonitorType<PS>,
-        channel_id: &ChannelId,
         monitor_name: &LxMonitorName,
     ) -> anyhow::Result<()>;
+
+    fn archived_channel_alias_guard(&self) -> &ArchivedChannelAliasGuard;
 
     /// Queue an encrypted file for asynchronous backup to configured stores.
     fn queue_backup(&self, file: &VfsFile) -> anyhow::Result<()>;

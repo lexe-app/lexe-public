@@ -42,7 +42,7 @@ use std::{
     time::SystemTime,
 };
 
-use anyhow::{Context, anyhow, ensure};
+use anyhow::{Context, ensure};
 use async_trait::async_trait;
 use futures::FutureExt;
 use gdrive::{GoogleVfs, GvfsRoot, oauth2::GDriveCredentials};
@@ -83,7 +83,7 @@ use lexe_common::{
         auth::{BearerAuthToken, LexeScope},
         user::{Scid, Scids},
     },
-    ln::channel::{ChannelId, LxMonitorName},
+    ln::channel::LxMonitorName,
     time::TimestampMs,
 };
 use lexe_crypto::{
@@ -93,7 +93,8 @@ use lexe_crypto::{
 use lexe_ln::{
     alias::{ChannelMonitorType, LexeChainMonitorType, SignerType},
     channel_monitor::{
-        self, ChannelMonitorPersisterCommand, ChannelMonitorUpdateKind,
+        self, ArchivedChannelAliasGuard, ChannelMonitorPersisterCommand,
+        ChannelMonitorUpdateKind,
     },
     payments::{
         self, PaymentMetadata, PaymentV2, PaymentWithMetadata,
@@ -136,6 +137,7 @@ pub struct NodePersister {
     channel_monitor_persister_tx: mpsc::Sender<ChannelMonitorPersisterCommand>,
     backup_txs: Vec<mpsc::Sender<BackupCommand>>,
     eph_tasks_tx: mpsc::Sender<LxTask<()>>,
+    archived_channel_alias_guard: ArchivedChannelAliasGuard,
     shutdown: NotifyOnce,
 }
 
@@ -372,6 +374,7 @@ impl NodePersister {
             channel_monitor_persister_tx,
             backup_txs,
             eph_tasks_tx,
+            archived_channel_alias_guard: ArchivedChannelAliasGuard::new(),
             shutdown,
         }
     }
@@ -871,15 +874,14 @@ impl LightningPersisterMethods for NodePersister {
     async fn persist_channel_monitor<PS: LexePersister>(
         &self,
         chain_monitor: &LexeChainMonitorType<PS>,
-        channel_id: &ChannelId,
         monitor_name: &LxMonitorName,
     ) -> anyhow::Result<()> {
         let file = {
-            let locked_monitor = chain_monitor
-                .get_monitor(lightning::ln::types::ChannelId::from(*channel_id))
-                .map_err(|e| {
-                    anyhow!("No monitor for this channel_id: {e:?}")
-                })?;
+            let locked_monitor = channel_monitor::lock_monitor_to_persist(
+                chain_monitor,
+                &self.archived_channel_alias_guard,
+                monitor_name,
+            )?;
             let filename = monitor_name.to_string();
             let file_id = VfsFileId::new(vfs::CHANNEL_MONITORS_DIR, filename);
             let file = self.encrypt_ldk_writeable(file_id, &*locked_monitor);
@@ -896,6 +898,10 @@ impl LightningPersisterMethods for NodePersister {
         self.persist_file(file, retries)
             .await
             .context("Failed to persist channel monitor")
+    }
+
+    fn archived_channel_alias_guard(&self) -> &ArchivedChannelAliasGuard {
+        &self.archived_channel_alias_guard
     }
 
     fn queue_backup(&self, file: &VfsFile) -> anyhow::Result<()> {
@@ -1284,6 +1290,7 @@ impl Persist<SignerType> for NodePersister {
             &self.channel_monitor_persister_tx,
             &self.shutdown,
             CHANNEL_MONITOR_PERSISTER_BACKLOG_WARN_THRESHOLD,
+            &self.archived_channel_alias_guard,
             ChannelMonitorUpdateKind::New,
             name,
             update,
@@ -1302,6 +1309,7 @@ impl Persist<SignerType> for NodePersister {
             &self.channel_monitor_persister_tx,
             &self.shutdown,
             CHANNEL_MONITOR_PERSISTER_BACKLOG_WARN_THRESHOLD,
+            &self.archived_channel_alias_guard,
             ChannelMonitorUpdateKind::Updated,
             name,
             update,
@@ -1311,6 +1319,8 @@ impl Persist<SignerType> for NodePersister {
 
     fn archive_persisted_channel(&self, name: MonitorName) {
         let monitor_name = LxMonitorName::from(name);
+        self.archived_channel_alias_guard
+            .insert_archived(monitor_name.channel_id());
         let backend_api = self.backend_api.clone();
         let authenticator = self.authenticator.clone();
         let vfs_master_key = self.vfs_master_key.clone();

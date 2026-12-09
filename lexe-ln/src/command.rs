@@ -118,6 +118,7 @@ use crate::{
             OutboundInvoicePaymentV2, OutboundOfferPaymentV2,
         },
     },
+    persister,
     route::{self, LastHopHint, RoutingContext},
     sync::BdkSyncRequest,
     traits::{
@@ -362,6 +363,7 @@ pub enum CounterpartyReserve {
 #[instrument(skip_all, name = "(open-channel)")]
 pub async fn open_channel<CM, PS, F>(
     channel_manager: &CM,
+    persister: &PS,
     channel_events_bus: &EventsBus<ChannelEvent>,
     wallet: &OnchainWallet,
     ensure_counterparty_connected: impl FnOnce() -> F,
@@ -439,6 +441,11 @@ where
     // on-chain fees. This check isn't safety critical; it just lets us quickly
     // avoid a lot of unnecessary work.
     let _fees = wallet.preflight_channel_funding_tx(channel_value)?;
+
+    // `ArchivedChannelAliasGuard` refuses the new channel's monitor until the
+    // archived channel IDs are loaded, which is deferred to here to keep
+    // startup fast.
+    persister::load_archived_monitors(persister).await?;
 
     // Ensure channel counterparty is connected.
     let peer_details = ensure_counterparty_connected()

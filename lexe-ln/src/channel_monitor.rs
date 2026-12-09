@@ -1,23 +1,26 @@
 use std::{
-    collections::{HashMap, VecDeque},
+    collections::{HashMap, HashSet, VecDeque},
     fmt, mem,
-    sync::Arc,
+    sync::{Arc, Mutex},
     time::Duration,
 };
 
-use anyhow::{Context, anyhow};
+use anyhow::{Context, anyhow, ensure};
 use futures::{StreamExt, stream::FuturesUnordered};
 use lexe_common::ln::channel::{ChannelId, LxMonitorName};
 use lexe_tokio::{notify_once::NotifyOnce, task::LxTask};
 use lightning::{
-    chain::{ChannelMonitorUpdateStatus, channelmonitor::ChannelMonitorUpdate},
+    chain::{
+        ChannelMonitorUpdateStatus, chainmonitor::LockedChannelMonitor,
+        channelmonitor::ChannelMonitorUpdate,
+    },
     util::persist::MonitorName,
 };
-use tokio::sync::{mpsc, oneshot};
+use tokio::sync::{OnceCell, mpsc, oneshot};
 use tracing::{debug, error, info, info_span, warn};
 
 use crate::{
-    alias::{ChannelMonitorType, LexeChainMonitorType},
+    alias::{ChannelMonitorType, LexeChainMonitorType, SignerType},
     logger::LexeTracingLogger,
     persister::{LightningPersisterMethods, persist_manager_and_flush},
     traits::{LexeChannelManager, LexePersister},
@@ -30,10 +33,13 @@ use crate::{
 /// update to the [`ChannelMonitorPersister`] task, then return `InProgress`,
 /// which freezes the channel until the chain monitor is notified that
 /// persistence completed. Triggers a shutdown if the update can't be queued.
+/// Updates the [`ArchivedChannelAliasGuard`] refuses are never queued, so they
+/// stay `InProgress` forever.
 pub fn queue_monitor_persist(
     tx: &mpsc::Sender<ChannelMonitorPersisterCommand>,
     shutdown: &NotifyOnce,
     backlog_warn_threshold: usize,
+    archived_channel_alias_guard: &ArchivedChannelAliasGuard,
     kind: ChannelMonitorUpdateKind,
     name: MonitorName,
     update: Option<&ChannelMonitorUpdate>,
@@ -48,6 +54,13 @@ pub fn queue_monitor_persist(
     let update_span = update.span();
 
     update_span.in_scope(|| {
+        if let Err(reason) =
+            archived_channel_alias_guard.check(kind, channel_id)
+        {
+            error!("Refusing to persist channel monitor: {reason}");
+            return;
+        }
+
         info!("Persisting channel monitor");
 
         // Queue up the channel monitor update for persisting. Shut down if
@@ -100,6 +113,119 @@ pub async fn wait_flush(
     flush_rx
         .await
         .map_err(|_| anyhow!("Channel monitor persister canceled flush"))
+}
+
+/// Locks the monitor named `name` to persist it in full. Fails if LDK no
+/// longer holds it, e.g. it was archived after its persist was queued, even if
+/// a monitor the [`ArchivedChannelAliasGuard`] refused now has its channel ID.
+pub fn lock_monitor_to_persist<'a, PS: LexePersister>(
+    chain_monitor: &'a LexeChainMonitorType<PS>,
+    archived_channel_alias_guard: &ArchivedChannelAliasGuard,
+    name: &LxMonitorName,
+) -> anyhow::Result<LockedChannelMonitor<'a, SignerType>> {
+    let channel_id = name.channel_id();
+    let monitor = chain_monitor
+        .get_monitor(lightning::ln::types::ChannelId::from(channel_id))
+        .map_err(|()| anyhow!("No monitor for this channel ID"))?;
+    // LDK registers a new monitor only after `persist_new_channel` returns, so
+    // while we hold its lock, the guard knows whether it was refused.
+    ensure!(
+        !archived_channel_alias_guard.is_refused(channel_id),
+        "Monitor was refused"
+    );
+    let found = LxMonitorName::from(monitor.persistence_key());
+    ensure!(found == *name, "Found monitor {found} instead");
+    Ok(monitor)
+}
+
+// --- ArchivedChannelAliasGuard --- //
+
+/// Refuses to persist a new channel monitor whose channel ID matches an
+/// archived monitor's, as LDK's own persisters do.
+///
+/// A v1 channel ID is derived from the funding outpoint, which the funder
+/// picks, so once we archive a monitor, any peer can open a channel with the
+/// same ID without funding it. On startup, LDK's claim replay looks up monitors
+/// by channel ID alone and would treat a persisted monitor for that channel as
+/// the archived channel's, which can make the node panic on every startup.
+///
+/// A refused monitor's later writes are refused too, since a full write, e.g.
+/// from chain sync, would persist it all the same.
+pub struct ArchivedChannelAliasGuard {
+    /// Set once `state.archived` includes the monitors archived before
+    /// startup.
+    loaded: OnceCell<()>,
+    state: Mutex<ArchivedChannelAliasGuardState>,
+}
+
+struct ArchivedChannelAliasGuardState {
+    /// Channel IDs of archived monitors.
+    archived: HashSet<ChannelId>,
+    /// Channel IDs of new monitors we refused to persist.
+    refused: HashSet<ChannelId>,
+}
+
+impl ArchivedChannelAliasGuard {
+    pub fn new() -> Self {
+        Self {
+            loaded: OnceCell::new(),
+            state: Mutex::new(ArchivedChannelAliasGuardState {
+                archived: HashSet::new(),
+                refused: HashSet::new(),
+            }),
+        }
+    }
+
+    /// Adds the channel IDs that `list` yields, which must include every
+    /// monitor archived before startup, unless an earlier call already did.
+    /// Every new monitor is refused until then, so call this before opening or
+    /// accepting a channel.
+    pub async fn load_archived(
+        &self,
+        list: impl Future<Output = anyhow::Result<Vec<ChannelId>>>,
+    ) -> anyhow::Result<()> {
+        self.loaded
+            .get_or_try_init(|| async {
+                let channel_ids = list.await?;
+                self.state.lock().unwrap().archived.extend(channel_ids);
+                Ok(())
+            })
+            .await
+            .copied()
+    }
+
+    /// Records a monitor LDK archived. Call it from
+    /// `Persist::archive_persisted_channel` whether or not archiving the file
+    /// then succeeds, as LDK no longer holds the monitor either way.
+    pub fn insert_archived(&self, channel_id: ChannelId) {
+        self.state.lock().unwrap().archived.insert(channel_id);
+    }
+
+    /// Returns why the update must not be persisted, if it mustn't.
+    fn check(
+        &self,
+        kind: ChannelMonitorUpdateKind,
+        channel_id: ChannelId,
+    ) -> Result<(), &'static str> {
+        use ChannelMonitorUpdateKind::{New, Updated};
+
+        let mut state = self.state.lock().unwrap();
+        let reason = match kind {
+            New if !self.loaded.initialized() =>
+                "archived monitors aren't loaded yet",
+            New if state.archived.contains(&channel_id) =>
+                "an archived monitor has the same channel ID",
+            Updated if state.refused.contains(&channel_id) =>
+                "we refused this monitor's initial persist",
+            New | Updated => return Ok(()),
+        };
+        state.refused.insert(channel_id);
+        Err(reason)
+    }
+
+    fn is_refused(&self, channel_id: ChannelId) -> bool {
+        self.state.lock().unwrap().refused.contains(&channel_id)
+    }
 }
 
 // --- ChannelMonitorPersister -- //
@@ -587,8 +713,6 @@ where
         )
         .await;
 
-        let channel_id =
-            lightning::ln::types::ChannelId::from(batch.channel_id);
         match result {
             Ok(()) => {
                 info!("Success: persisted monitor");
@@ -596,7 +720,14 @@ where
             }
             // LDK archived the monitor after this persist was queued, so
             // there's nothing left to persist.
-            Err(e) if chain_monitor.get_monitor(channel_id).is_err() => {
+            Err(e)
+                if lock_monitor_to_persist(
+                    &chain_monitor,
+                    persister.archived_channel_alias_guard(),
+                    &batch.monitor_name,
+                )
+                .is_err() =>
+            {
                 warn!("Monitor archived before persist completed: {e:#}");
                 Ok(batch)
             }
@@ -613,10 +744,8 @@ where
         batch: &UpdateBatch,
     ) -> anyhow::Result<()> {
         // Persist the entire channel monitor.
-        let channel_id = &batch.channel_id;
-        let monitor_name = &batch.monitor_name;
         persister
-            .persist_channel_monitor(chain_monitor, channel_id, monitor_name)
+            .persist_channel_monitor(chain_monitor, &batch.monitor_name)
             .await
             .context("persist_channel_monitor failed")?;
 
@@ -782,9 +911,87 @@ mod helpers {
 
 #[cfg(test)]
 mod test {
+    use bitcoin::{Txid, hashes::Hash};
+    use lightning::chain::transaction::OutPoint;
     use tokio::sync::oneshot::error::TryRecvError;
 
     use super::*;
+
+    #[tokio::test]
+    async fn archived_channel_alias_guard_refuses_archived_channel_ids() {
+        use ChannelMonitorUpdateKind::{New, Updated};
+
+        // Flipping the same bit in the txid's last byte and in the output
+        // index yields a distinct outpoint with the same v1 channel ID.
+        let outpoint = OutPoint {
+            txid: Txid::from_byte_array([7; 32]),
+            index: 1,
+        };
+        let mut alias_txid = outpoint.txid.to_byte_array();
+        alias_txid[31] ^= 1;
+        let alias = OutPoint {
+            txid: Txid::from_byte_array(alias_txid),
+            index: outpoint.index ^ 1,
+        };
+        let archived = LxMonitorName::from(MonitorName::V1Channel(outpoint));
+        let aliased = LxMonitorName::from(MonitorName::V1Channel(alias));
+        assert_ne!(archived, aliased);
+        let channel_id = aliased.channel_id();
+        assert_eq!(archived.channel_id(), channel_id);
+        let other_id = ChannelId([2; 32]);
+
+        let guard = ArchivedChannelAliasGuard::new();
+        let list = async { Ok(vec![archived.channel_id()]) };
+        guard.load_archived(list).await.unwrap();
+        assert!(!guard.is_refused(channel_id));
+        assert!(guard.check(New, channel_id).is_err());
+        assert!(guard.is_refused(channel_id));
+        assert!(guard.check(Updated, channel_id).is_err());
+        assert!(guard.check(New, other_id).is_ok());
+        assert!(guard.check(Updated, other_id).is_ok());
+        assert!(!guard.is_refused(other_id));
+
+        // A monitor archived after startup is refused too.
+        guard.insert_archived(other_id);
+        assert!(guard.check(New, other_id).is_err());
+    }
+
+    #[tokio::test]
+    async fn archived_channel_alias_guard_allows_updates_to_loaded_monitors() {
+        use ChannelMonitorUpdateKind::Updated;
+
+        // A monitor whose archive failed may be both archived and loaded at
+        // startup without going through `New`.
+        let channel_id = ChannelId([1; 32]);
+        let guard = ArchivedChannelAliasGuard::new();
+        guard
+            .load_archived(async { Ok(vec![channel_id]) })
+            .await
+            .unwrap();
+        assert!(guard.check(Updated, channel_id).is_ok());
+    }
+
+    #[tokio::test]
+    async fn archived_channel_alias_guard_refuses_new_monitors_until_loaded() {
+        use ChannelMonitorUpdateKind::{New, Updated};
+
+        let early_id = ChannelId([1; 32]);
+        let guard = ArchivedChannelAliasGuard::new();
+        assert!(guard.check(New, early_id).is_err());
+
+        // A failed listing leaves new monitors refused, and is retried.
+        let failed = async { Err(anyhow!("backend down")) };
+        assert!(guard.load_archived(failed).await.is_err());
+        assert!(guard.check(New, ChannelId([2; 32])).is_err());
+
+        guard.load_archived(async { Ok(vec![]) }).await.unwrap();
+        assert!(guard.check(New, ChannelId([3; 32])).is_ok());
+        assert!(guard.check(Updated, early_id).is_err());
+
+        // Later calls don't list again.
+        let relisted = async { panic!("listed archived monitors twice") };
+        guard.load_archived(relisted).await.unwrap();
+    }
 
     #[test]
     fn flush_ignores_updates_from_later_epochs() {

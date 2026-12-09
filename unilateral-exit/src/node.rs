@@ -297,6 +297,10 @@ impl RecoveryNode {
             "Loaded channel manager"
         );
 
+        // `ArchivedChannelAliasGuard` refuses new monitors until the archived
+        // channel IDs are loaded, and `load_existing_monitor` persists
+        // monitors from backups predating LDK 0.1 as new ones.
+        lexe_ln::persister::load_archived_monitors(&persister).await?;
         for (_best_block, monitor) in channel_monitors {
             let channel_id = monitor.channel_id();
             chain_monitor

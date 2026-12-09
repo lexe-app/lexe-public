@@ -7,7 +7,7 @@
 
 use std::{io, path::PathBuf, sync::Arc};
 
-use anyhow::{Context, anyhow};
+use anyhow::Context;
 use async_trait::async_trait;
 use lexe_api::{
     error::BackendApiError,
@@ -17,12 +17,13 @@ use lexe_api::{
         VfsDirectoryList, VfsFile, VfsFileId,
     },
 };
-use lexe_common::ln::channel::{ChannelId, LxMonitorName};
+use lexe_common::ln::channel::LxMonitorName;
 use lexe_crypto::{aes::AesMasterKey, rng::SysRng};
 use lexe_ln::{
     alias::{ChannelMonitorType, LexeChainMonitorType, SignerType},
     channel_monitor::{
-        self, ChannelMonitorPersisterCommand, ChannelMonitorUpdateKind,
+        self, ArchivedChannelAliasGuard, ChannelMonitorPersisterCommand,
+        ChannelMonitorUpdateKind,
     },
     persister,
     traits::LexePersister,
@@ -43,6 +44,7 @@ use tracing::{debug, info, info_span, warn};
 const CHANNEL_MONITOR_PERSISTER_BACKLOG_WARN_THRESHOLD: usize = 10;
 
 pub struct RecoveryPersister {
+    archived_channel_alias_guard: ArchivedChannelAliasGuard,
     channel_monitor_persister_tx: mpsc::Sender<ChannelMonitorPersisterCommand>,
     eph_tasks_tx: mpsc::Sender<LxTask<()>>,
     recovery_dir: PathBuf,
@@ -61,6 +63,7 @@ impl RecoveryPersister {
         vfs_master_key: Arc<AesMasterKey>,
     ) -> Self {
         Self {
+            archived_channel_alias_guard: ArchivedChannelAliasGuard::new(),
             channel_monitor_persister_tx,
             eph_tasks_tx,
             recovery_dir,
@@ -276,15 +279,14 @@ impl persister::LightningPersisterMethods for RecoveryPersister {
     async fn persist_channel_monitor<PS: LexePersister>(
         &self,
         chain_monitor: &LexeChainMonitorType<PS>,
-        channel_id: &ChannelId,
         monitor_name: &LxMonitorName,
     ) -> anyhow::Result<()> {
         let file = {
-            let locked_monitor = chain_monitor
-                .get_monitor(lightning::ln::types::ChannelId::from(*channel_id))
-                .map_err(|e| {
-                    anyhow!("No monitor for this channel_id: {e:?}")
-                })?;
+            let locked_monitor = channel_monitor::lock_monitor_to_persist(
+                chain_monitor,
+                &self.archived_channel_alias_guard,
+                monitor_name,
+            )?;
             let filename = monitor_name.to_string();
             let file_id = VfsFileId::new(vfs::CHANNEL_MONITORS_DIR, filename);
             self.encrypt_ldk_writeable(file_id, &*locked_monitor)
@@ -293,6 +295,10 @@ impl persister::LightningPersisterMethods for RecoveryPersister {
         self.persist_file(file, retries)
             .await
             .context("Failed to persist channel monitor")
+    }
+
+    fn archived_channel_alias_guard(&self) -> &ArchivedChannelAliasGuard {
+        &self.archived_channel_alias_guard
     }
 
     fn queue_backup(&self, _file: &VfsFile) -> anyhow::Result<()> {
@@ -311,6 +317,7 @@ impl Persist<SignerType> for RecoveryPersister {
             &self.channel_monitor_persister_tx,
             &self.shutdown,
             CHANNEL_MONITOR_PERSISTER_BACKLOG_WARN_THRESHOLD,
+            &self.archived_channel_alias_guard,
             ChannelMonitorUpdateKind::New,
             name,
             update,
@@ -328,6 +335,7 @@ impl Persist<SignerType> for RecoveryPersister {
             &self.channel_monitor_persister_tx,
             &self.shutdown,
             CHANNEL_MONITOR_PERSISTER_BACKLOG_WARN_THRESHOLD,
+            &self.archived_channel_alias_guard,
             ChannelMonitorUpdateKind::Updated,
             name,
             update,
@@ -337,6 +345,8 @@ impl Persist<SignerType> for RecoveryPersister {
 
     fn archive_persisted_channel(&self, name: MonitorName) {
         let monitor_name = LxMonitorName::from(name);
+        self.archived_channel_alias_guard
+            .insert_archived(monitor_name.channel_id());
         let eph_tasks_tx = self.eph_tasks_tx.clone();
         let recovery_dir = self.recovery_dir.clone();
         let vfs_master_key = self.vfs_master_key.clone();

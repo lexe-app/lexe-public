@@ -261,6 +261,7 @@ pub(super) async fn open_channel(
     let RouterState {
         lsp_info,
         peer_manager,
+        persister,
         channel_manager,
         channel_events_bus,
         wallet,
@@ -305,6 +306,7 @@ pub(super) async fn open_channel(
     let push_amount = None;
     lexe_ln::command::open_channel(
         channel_manager,
+        persister,
         channel_events_bus,
         wallet,
         ensure_lsp_connected,

@@ -189,7 +189,7 @@ async fn do_handle_event(
             is_announced: _,
             params: _,
         } => {
-            let handle_open_channel_request = || {
+            let handle_open_channel_request = async {
                 // TODO(phlip9): splicing. Support dual-funded channels.
                 if matches!(
                     channel_negotiation_type,
@@ -227,6 +227,12 @@ async fn do_handle_event(
                     ));
                 }
 
+                // `ArchivedChannelAliasGuard` refuses the new channel's monitor
+                // until the archived channel IDs are loaded, which is deferred
+                // to here to keep startup fast.
+                lexe_ln::persister::load_archived_monitors(&ctx.persister)
+                    .await?;
+
                 // Checks passed, accept the (probably zero-conf) channel.
                 let user_channel_id = ThreadFastRng::new().gen_u128();
                 let channel_config_override = None;
@@ -252,7 +258,7 @@ async fn do_handle_event(
 
             // Make sure we clean up and close the channel if something goes
             // wrong accepting the channel.
-            if let Err(handle_err) = handle_open_channel_request() {
+            if let Err(handle_err) = handle_open_channel_request.await {
                 ctx.channel_manager
                     .force_close_broadcasting_latest_txn(
                         &temporary_channel_id,
