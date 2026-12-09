@@ -47,7 +47,7 @@ pub async fn create_missing_at_startup<PS: LexePaymentsPersister>(
         return Ok(());
     }
 
-    // Group the pending outbound payments by client.
+    // Group the pending outbound payments by client being migrated.
     let mut outbound_pending_with_clients = HashMap::<_, Vec<_>>::new();
     for pwm in pending_payments {
         if pwm.payment.direction() != PaymentDirection::Outbound {
@@ -57,19 +57,29 @@ pub async fn create_missing_at_startup<PS: LexePaymentsPersister>(
             Some(pk) => ClientPk::Revocable(pk),
             None => continue,
         };
+        if !clients_without_budget.contains(&client_pk) {
+            continue;
+        }
         outbound_pending_with_clients
             .entry(client_pk)
             .or_default()
             .push(pwm);
     }
 
-    let req = GetFiatRatesRequest {
-        currency_codes: Some(vec![fiat_currency]),
+    // Only pricing pending payments needs a rate, so don't fail startup
+    // over a missing rate otherwise.
+    let fiat_rates = if outbound_pending_with_clients.is_empty() {
+        None
+    } else {
+        let req = GetFiatRatesRequest {
+            currency_codes: Some(vec![fiat_currency]),
+        };
+        let fiat_rates = fiat_rates_api
+            .get_fiat_rates(req)
+            .await
+            .context("Could not fetch fiat rates")?;
+        Some(fiat_rates)
     };
-    let fiat_rates = fiat_rates_api
-        .get_fiat_rates(req)
-        .await
-        .context("Could not fetch fiat rates")?;
 
     for client_pk in clients_without_budget {
         let budget_policy = None;
@@ -77,6 +87,9 @@ pub async fn create_missing_at_startup<PS: LexePaymentsPersister>(
 
         // Register the client's pending payments
         if let Some(pending) = outbound_pending_with_clients.get(&client_pk) {
+            let fiat_rates = fiat_rates
+                .as_ref()
+                .expect("Fetched since some client has pending payments");
             for pwm in pending {
                 let id = pwm.payment.id();
                 let created_at = pwm.payment.created_at().expect(
@@ -87,7 +100,7 @@ pub async fn create_missing_at_startup<PS: LexePaymentsPersister>(
                     format!("Outbound pending payment {id} has no amount")
                 })?;
                 let total = amount.saturating_add(pwm.payment.fee());
-                budget.register_new_payment(index, total, &fiat_rates)?;
+                budget.register_new_payment(index, total, fiat_rates)?;
             }
         }
 
