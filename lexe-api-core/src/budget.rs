@@ -966,11 +966,8 @@ mod helpers {
         reset_anchor: chrono::DateTime<FixedOffset>,
     ) -> (Option<TimestampMs>, Option<TimestampMs>) {
         let n = i32::from(n.get());
-        let maybe_at =
-            chrono::DateTime::<Utc>::from_timestamp_millis(at.to_i64());
-        let at = match maybe_at {
-            Some(at) => at.with_timezone(&reset_anchor.timezone()),
-            None => return (None, None),
+        let Some(at) = datetime_at_offset(at, reset_anchor.timezone()) else {
+            return (None, None);
         };
 
         // Suppose `unit` is a month and the anchor is Jan 15, 2026, 13:30.
@@ -1003,6 +1000,18 @@ mod helpers {
             to_timestamp(window_start_units),
             to_timestamp(window_end_units),
         )
+    }
+
+    /// `at` in the UTC `offset`. [`None`] if it's out of chrono's range.
+    pub(super) fn datetime_at_offset(
+        at: TimestampMs,
+        offset: FixedOffset,
+    ) -> Option<chrono::DateTime<FixedOffset>> {
+        let at = chrono::DateTime::<Utc>::from_timestamp_millis(at.to_i64())?;
+        // Otherwise e.g. `date_naive` panics when the offset pushes the local
+        // time past chrono's max.
+        at.naive_utc().checked_add_offset(offset)?;
+        Some(at.with_timezone(&offset))
     }
 
     /// Given a set of payments to count against a limit, calculate the
@@ -1309,6 +1318,27 @@ mod test {
             let _ = budget.bitcoin_info(at, Some(btc_price));
             let _ = budget.next_reset(at);
         });
+    }
+
+    /// Times whose local time is past chrono's max have no window, rather
+    /// than panicking.
+    #[test]
+    fn window_at_chrono_max() {
+        let max_ms = chrono::DateTime::<Utc>::MAX_UTC.timestamp_millis();
+        let max = TimestampMs::try_from(max_ms).unwrap();
+        let anchor =
+            chrono::DateTime::parse_from_rfc3339("2026-01-01T00:00:00+01:00")
+                .unwrap();
+        for unit in [
+            CalendarUnit::Day,
+            CalendarUnit::Week,
+            CalendarUnit::Month,
+            CalendarUnit::Year,
+        ] {
+            let window =
+                helpers::window_containing(max, unit, NonZeroU8::MIN, anchor);
+            assert_eq!(window, (None, None));
+        }
     }
 
     /// Since `Budget { policy: None, .. }` means "no spending limit", the

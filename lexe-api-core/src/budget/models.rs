@@ -33,7 +33,7 @@
 use std::{fmt, num::NonZeroU8, str::FromStr};
 
 use anyhow::{Context, anyhow, bail, ensure};
-use chrono::{FixedOffset, Utc};
+use chrono::FixedOffset;
 #[cfg(any(test, feature = "test-utils"))]
 use lexe_common::test_utils::arbitrary;
 use lexe_common::{
@@ -315,11 +315,8 @@ impl BudgetParams {
         let reset_anchor = match unchanged_anchor {
             Some(reset_anchor) => reset_anchor,
             None => {
-                let now = chrono::DateTime::<Utc>::from_timestamp_millis(
-                    now.to_i64(),
-                )
-                .context("Invalid timestamp")?
-                .with_timezone(&utc_offset);
+                let now = super::helpers::datetime_at_offset(now, utc_offset)
+                    .context("Invalid timestamp")?;
                 unit.next_start(now)
                     .context("Couldn't compute the budget's reset time")?
             }
@@ -694,6 +691,17 @@ mod test {
                 prop_assert!(policy.validate().is_ok());
             }
         });
+    }
+
+    /// A policy can't start after chrono's max local time, so building one
+    /// then errors rather than panicking.
+    #[test]
+    fn policy_at_chrono_max() {
+        let max_ms =
+            chrono::DateTime::<chrono::Utc>::MAX_UTC.timestamp_millis();
+        let now = TimestampMs::try_from(max_ms).unwrap();
+        let params = p(dec!(1), BTC, BudgetResetInterval::Daily, 1, 60);
+        params.policy(None, now).unwrap_err();
     }
 
     /// [`BudgetParams::policy`] and [`UpdateBudgetParams::apply`] reject params
