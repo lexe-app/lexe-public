@@ -557,7 +557,8 @@ impl From<CalendarUnit> for BudgetResetInterval {
 mod arbitrary_impl {
     use proptest::{
         arbitrary::{Arbitrary, any},
-        strategy::{BoxedStrategy, Strategy},
+        prop_oneof,
+        strategy::{BoxedStrategy, Just, Strategy},
     };
 
     use super::*;
@@ -567,7 +568,12 @@ mod arbitrary_impl {
         type Strategy = BoxedStrategy<Self>;
 
         fn arbitrary_with(_args: Self::Parameters) -> Self::Strategy {
-            any::<IsoCurrencyCode>().prop_map(Self::from).boxed()
+            // Bitcoin is only one of 26^3 currency codes, so weight it up.
+            prop_oneof![
+                Just(Self::Bitcoin),
+                any::<IsoCurrencyCode>().prop_map(Self::from),
+            ]
+            .boxed()
         }
     }
 }
@@ -593,7 +599,7 @@ mod helpers {
 #[cfg(test)]
 mod test {
     use lexe_common::{dec, test_utils::roundtrip};
-    use proptest::{prop_assert_eq, proptest};
+    use proptest::{prop_assert, prop_assert_eq, proptest};
 
     use super::*;
 
@@ -668,6 +674,27 @@ mod test {
     }
 
     // -- Design guarantees -- //
+
+    /// Whatever the params, building or updating a policy never panics, and
+    /// only ever yields a valid policy.
+    #[test]
+    fn any_params_yield_valid_policy() {
+        proptest!(|(
+            params: BudgetParams,
+            update: UpdateBudgetParams,
+            current: Option<BudgetPolicy>,
+            fiat_currency: IsoCurrencyCode,
+            now: TimestampMs,
+        )| {
+            let policies = [
+                params.policy(current.as_ref(), now),
+                update.apply(current.as_ref(), fiat_currency, now),
+            ];
+            for policy in policies.into_iter().flatten().flatten() {
+                prop_assert!(policy.validate().is_ok());
+            }
+        });
+    }
 
     /// [`BudgetParams::policy`] and [`UpdateBudgetParams::apply`] reject params
     /// which break the dependency rules in the module docs. A child set without

@@ -1049,10 +1049,15 @@ mod helpers {
 mod test {
     use lexe_common::{
         api::fiat_rates::FiatBtcPrice,
-        dec, sat,
+        dec,
+        ln::amount::arb::full_range_amount,
+        sat,
         test_utils::{roundtrip, snapshot},
     };
-    use proptest::{prop_assert, prop_assert_eq, proptest};
+    use proptest::{
+        arbitrary::any, collection::vec, prop_assert, prop_assert_eq,
+        prop_oneof, proptest, strategy::Just,
+    };
 
     use super::*;
     use crate::types::payments::{ClientPaymentId, PaymentId};
@@ -1251,6 +1256,59 @@ mod test {
         budget.payments.insert(onchain_payment_index(1, 1), payment);
         let spendable = BudgetAmount::Fiat(Decimal::ZERO);
         assert_eq!(budget.spendable(now), Some(spendable));
+    }
+
+    /// Whatever the policy, payments, price, and time, querying a budget
+    /// never panics, and it never reports more spendable than its limit.
+    #[test]
+    fn proptest_budget_queries() {
+        let any_status = prop_oneof![
+            Just(BudgetPaymentStatus::Pending),
+            Just(BudgetPaymentStatus::Completed),
+            Just(BudgetPaymentStatus::SpendableFailed),
+            Just(BudgetPaymentStatus::Failed),
+        ];
+        let any_payment = (
+            any::<TimestampMs>(),
+            any::<u8>(),
+            full_range_amount(),
+            arbitrary::any_nonneg_decimal(),
+            any_status,
+        );
+        proptest!(|(
+            policy in any::<BudgetPolicy>(),
+            payments in vec(any_payment, 0..4),
+            total in full_range_amount(),
+            btc_price in arbitrary::any_nonneg_decimal(),
+            at in any::<TimestampMs>(),
+        )| {
+            let mut budget = Budget::new(Some(policy), IsoCurrencyCode::USD)
+                .unwrap();
+            for (created_at, id, total, btc_price, status) in payments {
+                let index = PaymentCreatedIndex {
+                    created_at,
+                    id: PaymentId::OnchainSend(ClientPaymentId([id; 32])),
+                };
+                let payment = BudgetPayment { total, btc_price, status };
+                budget.payments.insert(index, payment);
+            }
+
+            let limit = match policy {
+                BudgetPolicy::Total { limit }
+                | BudgetPolicy::Windowed { limit, .. } => limit,
+            };
+            match (budget.spendable(at).unwrap(), limit) {
+                (BudgetAmount::Bitcoin(spendable), BudgetAmount::Bitcoin(limit)) =>
+                    prop_assert!(spendable <= limit),
+                (BudgetAmount::Fiat(spendable), BudgetAmount::Fiat(limit)) =>
+                    prop_assert!(Decimal::ZERO <= spendable && spendable <= limit),
+                _ => prop_assert!(false, "Spendable currency differs from limit"),
+            }
+
+            let _ = budget.check_spendable(total, btc_price, at);
+            let _ = budget.bitcoin_info(at, Some(btc_price));
+            let _ = budget.next_reset(at);
+        });
     }
 
     /// Since `Budget { policy: None, .. }` means "no spending limit", the
