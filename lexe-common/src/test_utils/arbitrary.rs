@@ -42,7 +42,7 @@ use proptest::{
 use rust_decimal::Decimal;
 use semver::{BuildMetadata, Prerelease};
 
-use crate::api::user::NodePk;
+use crate::{api::user::NodePk, time::TimestampMs};
 
 // --- `std` types --- ///
 
@@ -262,6 +262,24 @@ pub fn any_fixed_offset_datetime()
             date.and_time(time).and_local_timezone(offset).unwrap()
         },
     )
+}
+
+/// Any [`TimestampMs`], biased towards those chrono can represent and the
+/// upper edge of that range, where local times can overflow.
+pub fn any_chrono_timestamp() -> impl Strategy<Value = TimestampMs> {
+    let max_ms = chrono::DateTime::<chrono::Utc>::MAX_UTC.timestamp_millis();
+    let two_days_ms = 2 * 86_400_000;
+    prop_oneof![
+        TimestampMs::MIN.to_i64()..=TimestampMs::MAX.to_i64(),
+        TimestampMs::MIN.to_i64()..=max_ms,
+        max_ms - two_days_ms..=max_ms,
+    ]
+    .prop_map(|ms| TimestampMs::try_from(ms).unwrap())
+}
+
+/// A UTC offset in minutes, mostly strictly within ±24h (i.e. valid).
+pub fn any_utc_offset_mins() -> impl Strategy<Value = i32> {
+    prop_oneof![9 => -1439..=1439_i32, 1 => any::<i32>()]
 }
 
 pub fn any_decimal() -> impl Strategy<Value = Decimal> {

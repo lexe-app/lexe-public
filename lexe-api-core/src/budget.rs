@@ -1056,6 +1056,9 @@ mod helpers {
 
 #[cfg(test)]
 mod test {
+    use std::time::Duration;
+
+    use chrono::Timelike;
     use lexe_common::{
         api::fiat_rates::FiatBtcPrice,
         dec,
@@ -1064,14 +1067,26 @@ mod test {
         test_utils::{roundtrip, snapshot},
     };
     use proptest::{
-        arbitrary::any, collection::vec, prop_assert, prop_assert_eq,
-        prop_oneof, proptest, strategy::Just,
+        arbitrary::any,
+        collection::vec,
+        prop_assert, prop_assert_eq, prop_oneof, proptest,
+        strategy::{Just, Strategy},
     };
 
     use super::*;
     use crate::types::payments::{ClientPaymentId, PaymentId};
 
     // -- Helpers -- //
+
+    /// Any [`BudgetPaymentStatus`].
+    fn any_status() -> impl Strategy<Value = BudgetPaymentStatus> {
+        prop_oneof![
+            Just(BudgetPaymentStatus::Pending),
+            Just(BudgetPaymentStatus::Completed),
+            Just(BudgetPaymentStatus::SpendableFailed),
+            Just(BudgetPaymentStatus::Failed),
+        ]
+    }
 
     /// The index of onchain send `id`, created at `created_at_secs`.
     fn onchain_payment_index(
@@ -1271,25 +1286,19 @@ mod test {
     /// never panics, and it never reports more spendable than its limit.
     #[test]
     fn proptest_budget_queries() {
-        let any_status = prop_oneof![
-            Just(BudgetPaymentStatus::Pending),
-            Just(BudgetPaymentStatus::Completed),
-            Just(BudgetPaymentStatus::SpendableFailed),
-            Just(BudgetPaymentStatus::Failed),
-        ];
         let any_payment = (
-            any::<TimestampMs>(),
+            arbitrary::any_chrono_timestamp(),
             any::<u8>(),
             full_range_amount(),
             arbitrary::any_nonneg_decimal(),
-            any_status,
+            any_status(),
         );
         proptest!(|(
             policy in any::<BudgetPolicy>(),
             payments in vec(any_payment, 0..4),
             total in full_range_amount(),
             btc_price in arbitrary::any_nonneg_decimal(),
-            at in any::<TimestampMs>(),
+            at in arbitrary::any_chrono_timestamp(),
         )| {
             let mut budget = Budget::new(Some(policy), IsoCurrencyCode::USD)
                 .unwrap();
@@ -1317,6 +1326,80 @@ mod test {
             let _ = budget.check_spendable(total, btc_price, at);
             let _ = budget.bitcoin_info(at, Some(btc_price));
             let _ = budget.next_reset(at);
+        });
+    }
+
+    /// The window containing `at` contains it, and a payment counts against
+    /// the limit iff it's in that window, i.e. `[start, end)`, and hasn't
+    /// failed.
+    #[test]
+    fn proptest_budget_window_accounting() {
+        // Like every anchor `next_start` computes, and unlike `Arbitrary`'s,
+        // use whole-millisecond anchors, since window bounds are truncated to
+        // milliseconds.
+        let any_policy = any::<BudgetPolicy>().prop_map(|mut policy| {
+            if let BudgetPolicy::Windowed { reset_anchor, .. } = &mut policy {
+                let nanos = reset_anchor.nanosecond() / 1_000_000 * 1_000_000;
+                *reset_anchor = reset_anchor.with_nanosecond(nanos).unwrap();
+            }
+            policy
+        });
+        proptest!(|(
+            policy in any_policy,
+            total in full_range_amount(),
+            btc_price in arbitrary::any_nonneg_decimal(),
+            status in any_status(),
+            at in arbitrary::any_chrono_timestamp(),
+        )| {
+            // Times inside and just outside the window. A total budget counts
+            // every payment.
+            let (inside, outside) = match policy {
+                BudgetPolicy::Total { .. } => (vec![at], Vec::new()),
+                BudgetPolicy::Windowed { unit, n, reset_anchor, .. } => {
+                    let (start, end) =
+                        helpers::window_containing(at, unit, n, reset_anchor);
+                    prop_assert!(start.is_none_or(|start| start <= at));
+                    prop_assert!(end.is_none_or(|end| at < end));
+                    let before_start = start.and_then(|start| {
+                        start.checked_sub(Duration::from_millis(1))
+                    });
+                    let inside = [start, Some(at)].into_iter().flatten();
+                    let outside = [before_start, end].into_iter().flatten();
+                    (inside.collect(), outside.collect())
+                }
+            };
+
+            let budget = Budget::new(Some(policy), IsoCurrencyCode::USD)
+                .unwrap();
+            let limit = budget.spendable(at).unwrap();
+            let spendable_with_payment_at = |created_at| {
+                let mut budget = budget.clone();
+                let index = PaymentCreatedIndex {
+                    created_at,
+                    id: PaymentId::OnchainSend(ClientPaymentId([1; 32])),
+                };
+                let payment = BudgetPayment { total, btc_price, status };
+                budget.payments.insert(index, payment);
+                budget.spendable(at).unwrap()
+            };
+
+            for outside in outside {
+                prop_assert_eq!(spendable_with_payment_at(outside), limit);
+            }
+            let expected = match limit {
+                _ if status == BudgetPaymentStatus::Failed => limit,
+                BudgetAmount::Bitcoin(limit) =>
+                    BudgetAmount::Bitcoin(limit.saturating_sub(total)),
+                BudgetAmount::Fiat(limit) => {
+                    let spent = total.btc().saturating_mul(btc_price);
+                    BudgetAmount::Fiat(
+                        limit.saturating_sub(spent).max(Decimal::ZERO),
+                    )
+                }
+            };
+            for inside in inside {
+                prop_assert_eq!(spendable_with_payment_at(inside), expected);
+            }
         });
     }
 

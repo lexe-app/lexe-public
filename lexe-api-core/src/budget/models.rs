@@ -92,6 +92,12 @@ pub struct BudgetParams {
     /// timezone can already be Tuesday in another.
     ///
     /// May be set only if `reset_interval` is.
+    #[cfg_attr(
+        any(test, feature = "test-utils"),
+        proptest(
+            strategy = "proptest::option::of(arbitrary::any_utc_offset_mins())"
+        )
+    )]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub utc_offset_mins: Option<i32>,
 }
@@ -129,6 +135,11 @@ pub struct UpdateBudgetParams {
     pub interval_count: Option<Option<NonZeroU8>>,
     /// Set or clear [`BudgetParams::utc_offset_mins`]. Changing it restarts
     /// the schedule from the next calendar unit start.
+    #[cfg_attr(
+        any(test, feature = "test-utils"),
+        proptest(strategy = "proptest::option::of(\
+            proptest::option::of(arbitrary::any_utc_offset_mins()))")
+    )]
     #[serde(default, skip_serializing_if = "none", with = "optopt")]
     pub utc_offset_mins: Option<Option<i32>>,
 }
@@ -681,7 +692,7 @@ mod test {
             update: UpdateBudgetParams,
             current: Option<BudgetPolicy>,
             fiat_currency: IsoCurrencyCode,
-            now: TimestampMs,
+            now in arbitrary::any_chrono_timestamp(),
         )| {
             let policies = [
                 params.policy(current.as_ref(), now),
