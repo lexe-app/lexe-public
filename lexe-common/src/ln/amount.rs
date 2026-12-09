@@ -186,7 +186,11 @@ impl Amount {
     /// Construct an [`Amount`] from a BTC [`Decimal`] value.
     #[inline]
     pub fn try_from_btc(btc: Decimal) -> Result<Self, Error> {
-        Self::try_from_inner(btc * dec!(1_0000_0000))
+        match btc.checked_mul(dec!(1_0000_0000)) {
+            Some(sats) => Self::try_from_inner(sats),
+            None if btc.is_sign_negative() => Err(Error::Negative),
+            None => Err(Error::TooLarge),
+        }
     }
 
     // --- Getters --- //
@@ -764,6 +768,26 @@ mod test {
             Amount::from_msat(1_501).round_sat().btc(),
             Amount::from_sats_u32(2).btc(),
         );
+    }
+
+    /// [`Amount::try_from_btc`] errors rather than panicking on BTC values
+    /// whose sats overflow [`Decimal`].
+    #[test]
+    fn try_from_btc_overflow() {
+        let huge = Decimal::from(1_000_000_000_000_000_000_000_u128);
+        for (btc, negative) in [
+            (huge, false),
+            (Decimal::MAX, false),
+            (-huge, true),
+            (Decimal::MIN, true),
+        ] {
+            let result = Amount::try_from_btc(btc);
+            match (result, negative) {
+                (Err(Error::TooLarge), false)
+                | (Err(Error::Negative), true) => (),
+                (result, _) => panic!("{btc}: {result:?}"),
+            }
+        }
     }
 
     /// Test parsing BTC-denominated decimal values.
