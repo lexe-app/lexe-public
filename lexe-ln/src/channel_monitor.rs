@@ -47,9 +47,10 @@ pub fn queue_monitor_persist(
 ) -> ChannelMonitorUpdateStatus {
     let channel_id = ChannelId::from(monitor.channel_id());
     let name = LxMonitorName::from(name);
-    let update_id = update
-        .map(|u| u.update_id)
-        .unwrap_or_else(|| monitor.get_latest_update_id());
+    let update_id = match kind {
+        ChannelMonitorUpdateKind::New => Some(monitor.get_latest_update_id()),
+        ChannelMonitorUpdateKind::Updated => update.map(|u| u.update_id),
+    };
     let update = LxChannelMonitorUpdate::new(kind, channel_id, name, update_id);
     let update_span = update.span();
 
@@ -332,6 +333,8 @@ struct UpdateBatch {
     /// The flush epoch assigned when this command batch was received.
     epoch: u64,
     monitor_name: LxMonitorName,
+    /// The number of [`LxChannelMonitorUpdate`]s in this batch.
+    num_updates: usize,
     update_ids: Vec<u64>,
     span: tracing::Span,
 }
@@ -376,13 +379,15 @@ pub struct LxChannelMonitorUpdate {
     kind: ChannelMonitorUpdateKind,
     channel_id: ChannelId,
     monitor_name: LxMonitorName,
-    /// The ID of the channel monitor update, given by
-    /// [`ChannelMonitorUpdate::update_id`] or
-    /// [`ChannelMonitor::get_latest_update_id`].
+    /// The update to acknowledge once persisted:
+    /// [`ChannelMonitorUpdate::update_id`], or for a new monitor,
+    /// [`ChannelMonitor::get_latest_update_id`]. `None` for a full write from
+    /// chain sync, which LDK doesn't track; acknowledging one could complete
+    /// an update of a monitor that has since taken this channel ID.
     ///
     /// [`ChannelMonitorUpdate::update_id`]: lightning::chain::channelmonitor::ChannelMonitorUpdate::update_id
     /// [`ChannelMonitor::get_latest_update_id`]: lightning::chain::channelmonitor::ChannelMonitor::get_latest_update_id
-    update_id: u64,
+    update_id: Option<u64>,
     span: tracing::Span,
 }
 
@@ -575,6 +580,7 @@ where
             match state.queued_batches.back_mut() {
                 Some(queued) if queued.epoch == batch.epoch => {
                     queued.monitor_name = batch.monitor_name;
+                    queued.num_updates += batch.num_updates;
                     queued.update_ids.extend(batch.update_ids);
                     queued.span = batch.span;
                 }
@@ -609,7 +615,7 @@ where
         let batch = result.map_err(|_| FatalError).and_then(|r| r)?;
         let channel_id = batch.channel_id;
         self.flush_state
-            .complete_updates(batch.epoch, batch.update_ids.len());
+            .complete_updates(batch.epoch, batch.num_updates);
 
         // If there's another queued update for this channel, spawn another
         // persist task for it. Otherwise, reset `is_persisting` back to false.
@@ -843,10 +849,17 @@ impl LxChannelMonitorUpdate {
         kind: ChannelMonitorUpdateKind,
         channel_id: ChannelId,
         monitor_name: LxMonitorName,
-        update_id: u64,
+        update_id: Option<u64>,
     ) -> Self {
-        let span =
-            info_span!("(monitor-update)", %kind, %channel_id, %update_id);
+        let span = info_span!(
+            "(monitor-update)",
+            %kind,
+            %channel_id,
+            update_id = tracing::field::Empty,
+        );
+        if let Some(update_id) = update_id {
+            span.record("update_id", update_id);
+        }
 
         Self {
             kind,
@@ -894,13 +907,16 @@ mod helpers {
             move |chunk| {
                 let last = chunk.last().expect("chunk is non-empty");
                 let span = last.span();
-                let update_ids: Vec<u64> =
-                    chunk.iter().map(|u| u.update_id).collect();
+                let update_ids = chunk
+                    .iter()
+                    .filter_map(|u| u.update_id)
+                    .collect::<Vec<_>>();
 
                 UpdateBatch {
                     channel_id: last.channel_id,
                     epoch,
                     monitor_name: last.monitor_name,
+                    num_updates: chunk.len(),
                     update_ids,
                     span,
                 }
@@ -1043,7 +1059,10 @@ mod test {
 
     #[test]
     fn update_batches_group_by_channel() {
-        fn update(channel: u8, update_id: u64) -> LxChannelMonitorUpdate {
+        fn update(
+            channel: u8,
+            update_id: Option<u64>,
+        ) -> LxChannelMonitorUpdate {
             let channel_id = ChannelId([channel; 32]);
             LxChannelMonitorUpdate::new(
                 ChannelMonitorUpdateKind::Updated,
@@ -1053,18 +1072,31 @@ mod test {
             )
         }
 
-        let mut updates =
-            [update(1, 3), update(1, 2), update(2, 4), update(1, 1)];
+        // Full writes from chain sync (`None`) count toward the flush but
+        // aren't acknowledged.
+        let mut updates = [
+            update(1, Some(3)),
+            update(1, Some(2)),
+            update(2, Some(4)),
+            update(1, None),
+            update(1, Some(1)),
+            update(3, None),
+        ];
 
         let batches =
             helpers::iter_update_batches(7, &mut updates).collect::<Vec<_>>();
 
-        assert_eq!(batches.len(), 2);
+        assert_eq!(batches.len(), 3);
         assert_eq!(batches[0].epoch, 7);
         assert_eq!(batches[0].channel_id, ChannelId([1; 32]));
+        assert_eq!(batches[0].num_updates, 4);
         assert_eq!(batches[0].update_ids, [1, 2, 3]);
         assert_eq!(batches[1].epoch, 7);
         assert_eq!(batches[1].channel_id, ChannelId([2; 32]));
+        assert_eq!(batches[1].num_updates, 1);
         assert_eq!(batches[1].update_ids, [4]);
+        assert_eq!(batches[2].channel_id, ChannelId([3; 32]));
+        assert_eq!(batches[2].num_updates, 1);
+        assert!(batches[2].update_ids.is_empty());
     }
 }
