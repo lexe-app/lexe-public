@@ -233,11 +233,17 @@ impl Amount {
         self.0 / dec!(1_0000_0000)
     }
 
-    /// Rounds to the nearest satoshi.
+    /// Rounds to the nearest satoshi, or down if rounding up would exceed
+    /// [`Amount::MAX`].
     ///
     /// e.g. 123.456 sats => 123 sats
     pub fn round_sat(&self) -> Self {
-        Self(self.0.round())
+        let rounded = self.0.round();
+        if rounded > Self::MAX.0 {
+            self.floor_sat()
+        } else {
+            Self(rounded)
+        }
     }
 
     /// Rounds to the nearest satoshi, rounding towards zero.
@@ -768,6 +774,14 @@ mod test {
             Amount::from_msat(1_501).round_sat().btc(),
             Amount::from_sats_u32(2).btc(),
         );
+    }
+
+    /// [`Amount::round_sat`] can't round above [`Amount::MAX`].
+    #[test]
+    fn round_sat_max() {
+        let rounded = Amount::MAX.round_sat();
+        assert_eq!(rounded, Amount::MAX.floor_sat());
+        assert_eq!(rounded.msat(), u64::MAX / 1000 * 1000);
     }
 
     /// [`Amount::try_from_btc`] errors rather than panicking on BTC values
