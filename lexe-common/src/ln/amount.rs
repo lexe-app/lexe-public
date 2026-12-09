@@ -458,14 +458,22 @@ pub mod arb {
 
     use super::*;
 
-    /// All possible millisat amounts (up to the BTC max supply).
+    /// All possible millisat amounts (up to the BTC max supply), biased
+    /// towards both extremes and half-sat rounding ties.
     impl Arbitrary for Amount {
         type Parameters = ();
         type Strategy = BoxedStrategy<Self>;
         fn arbitrary_with(_args: Self::Parameters) -> Self::Strategy {
-            (0_u64..=Amount::MAX_BITCOIN_SUPPLY_MSATS_U64)
-                .prop_map(Amount::from_msat)
-                .boxed()
+            let max_msat = Amount::MAX_BITCOIN_SUPPLY_MSATS_U64;
+            let max_sat = Amount::MAX_BITCOIN_SUPPLY_SATS_U64;
+            prop_oneof![
+                4 => 0..=max_msat,
+                1 => 0_u64..=1_000,
+                1 => max_msat - 1_000..=max_msat,
+                1 => (0..max_sat).prop_map(|sats| sats * 1000 + 500),
+            ]
+            .prop_map(Amount::from_msat)
+            .boxed()
         }
     }
 
