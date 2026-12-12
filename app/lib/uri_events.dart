@@ -1,4 +1,4 @@
-import 'dart:async' show unawaited;
+import 'dart:async' show TimeoutException, unawaited;
 import 'dart:io' show Platform;
 
 import 'package:app_links/app_links.dart' as app_links;
@@ -101,6 +101,15 @@ final class ProdUriEvents implements UriEvents {
 
     // Spawn a task that pipes all URI events into `events`.
     unawaited(uriStream.log(id: "uriStream").pipe(events.sink));
+
+    // The platform replays the launch link to its first listener. Wait for
+    // that, so the first page opens with the link already cached. There's no
+    // replay after a hot restart, hence the timeout.
+    if (initialUri != null) {
+      await Result.tryAsync<String, TimeoutException>(
+        () => events.first.timeout(const Duration(milliseconds: 500)),
+      );
+    }
 
     return ProdUriEvents(initialUri: initialUri, uriStream: events.stream);
   }
