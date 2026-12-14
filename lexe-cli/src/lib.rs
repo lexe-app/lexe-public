@@ -998,6 +998,16 @@ pub struct PayArgs {
         Maximum length: 200 chars / 512 UTF-8 bytes."
     )]
     message: Option<String>,
+
+    #[arg(
+        long,
+        help = "The most this payment may pay in total fees, in satoshis.\n\
+        The payment fails if it can't be sent within this limit.\n\
+        \n\
+        If omitted, Lightning payments limit routing fees to\n\
+        100 sats + 1% of the amount, and on-chain payments have no limit."
+    )]
+    fee_limit_sats: Option<Amount>,
 }
 
 impl PayArgs {
@@ -1008,7 +1018,7 @@ impl PayArgs {
             message: self.message,
             personal_note: self.personal_note,
             metadata: helpers::parse_metadata(self.metadata)?,
-            fee_limit: None,
+            fee_limit: self.fee_limit_sats,
         };
         let payment = wallet.pay(req).await?;
 
@@ -1228,6 +1238,15 @@ pub struct PayInvoiceArgs {
         help = "Partner base fee in satoshis, paid on top of routing fees."
     )]
     partner_base_fee_sats: Option<Amount>,
+
+    #[arg(
+        long,
+        help = "The most this payment may pay in total fees, in satoshis.\n\
+        The payment fails if it can't be sent within this limit.\n\
+        \n\
+        If omitted, routing fees are limited to 100 sats + 1% of the amount."
+    )]
+    fee_limit_sats: Option<Amount>,
 }
 
 impl PayInvoiceArgs {
@@ -1244,7 +1263,7 @@ impl PayInvoiceArgs {
             partner_prop_fee: self.partner_prop_fee,
             partner_base_fee: self.partner_base_fee_sats,
             metadata: helpers::parse_metadata(self.metadata)?,
-            fee_limit: None,
+            fee_limit: self.fee_limit_sats,
         };
         let payment = wallet
             .pay_invoice(req)
@@ -1403,6 +1422,15 @@ pub struct PayOfferArgs {
         Example: --metadata '{\"order_id\":\"abc123\"}'"
     )]
     metadata: Option<String>,
+
+    #[arg(
+        long,
+        help = "The most this payment may pay in total fees, in satoshis.\n\
+            The payment fails if it can't be sent within this limit.\n\
+            \n\
+            If omitted, routing fees are limited to 100 sats + 1% of the amount."
+    )]
+    fee_limit_sats: Option<Amount>,
 }
 
 impl PayOfferArgs {
@@ -1416,7 +1444,7 @@ impl PayOfferArgs {
             message: self.message,
             personal_note: self.personal_note,
             metadata: helpers::parse_metadata(self.metadata)?,
-            fee_limit: None,
+            fee_limit: self.fee_limit_sats,
         };
         let payment =
             wallet.pay_offer(req).await.context("Failed to pay offer")?;
@@ -1611,6 +1639,14 @@ pub struct PayOnchainArgs {
         Example: --metadata '{\"order_id\":\"abc123\"}'"
     )]
     metadata: Option<String>,
+
+    #[arg(
+        long,
+        help = "The most this payment may pay in on-chain fees, in satoshis.\n\
+            The send fails if the fee at the chosen priority exceeds this\n\
+            limit. If omitted, there is no limit."
+    )]
+    fee_limit_sats: Option<Amount>,
 }
 
 impl PayOnchainArgs {
@@ -1625,7 +1661,7 @@ impl PayOnchainArgs {
             client_payment_id: self.client_payment_id,
             personal_note: self.personal_note,
             metadata: helpers::parse_metadata(self.metadata)?,
-            fee_limit: None,
+            fee_limit: self.fee_limit_sats,
         };
         let payment = wallet
             .pay_onchain(req)
@@ -1675,6 +1711,13 @@ pub struct PayOnchainPreflightArgs {
             A preflight for an ID that was already sent is rejected."
     )]
     client_payment_id: Option<ClientPaymentId>,
+
+    #[arg(
+        long,
+        help = "The fee limit the send will use, if any, in satoshis.\n\
+            The preflight fails if the normal or background fee exceeds it."
+    )]
+    fee_limit_sats: Option<Amount>,
 }
 
 impl PayOnchainPreflightArgs {
@@ -1686,7 +1729,7 @@ impl PayOnchainPreflightArgs {
             address,
             amount: self.amount_sats,
             client_payment_id: self.client_payment_id,
-            fee_limit: None,
+            fee_limit: self.fee_limit_sats,
         };
         let resp = wallet
             .pay_onchain_preflight(req)
@@ -1775,6 +1818,15 @@ pub struct PayLnurlArgs {
         help = "Partner base fee in satoshis, paid on top of routing fees."
     )]
     partner_base_fee_sats: Option<Amount>,
+
+    #[arg(
+        long,
+        help = "The most this payment may pay in total fees, in satoshis.\n\
+        The payment fails if it can't be sent within this limit.\n\
+        \n\
+        If omitted, routing fees are limited to 100 sats + 1% of the amount."
+    )]
+    fee_limit_sats: Option<Amount>,
 }
 
 impl PayLnurlArgs {
@@ -1789,7 +1841,7 @@ impl PayLnurlArgs {
             partner_prop_fee: self.partner_prop_fee,
             partner_base_fee: self.partner_base_fee_sats,
             metadata: helpers::parse_metadata(self.metadata)?,
-            fee_limit: None,
+            fee_limit: self.fee_limit_sats,
         };
         let payment =
             wallet.pay_lnurl(req).await.context("Failed to pay LNURL")?;
