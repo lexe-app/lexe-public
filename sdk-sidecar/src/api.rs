@@ -102,6 +102,7 @@ pub struct PayRequest {
     pub personal_note: Option<String>,
     #[serde(default, deserialize_with = "deserialize_optional_metadata")]
     pub metadata: Option<OpaqueMetadata>,
+    pub fee_limit: Option<Amount>,
 }
 
 impl PayRequest {
@@ -114,6 +115,7 @@ impl PayRequest {
             message,
             personal_note,
             metadata,
+            fee_limit,
         } = self;
 
         let err_msg_with = |field| format!("Found duplicate '{field}' field.");
@@ -137,6 +139,10 @@ impl PayRequest {
             !(metadata.is_some() && other.metadata.is_some()),
             err_msg_with("metadata")
         );
+        ensure!(
+            !(fee_limit.is_some() && other.fee_limit.is_some()),
+            err_msg_with("fee_limit")
+        );
 
         let merged = Self {
             payable: payable.or(other.payable),
@@ -144,6 +150,7 @@ impl PayRequest {
             message: message.or(other.message),
             personal_note: personal_note.or(other.personal_note),
             metadata: metadata.or(other.metadata),
+            fee_limit: fee_limit.or(other.fee_limit),
         };
 
         Ok(merged)
@@ -163,6 +170,7 @@ pub struct PayLnurlRequest {
     pub partner_base_fee: Option<Amount>,
     #[serde(default, deserialize_with = "deserialize_optional_metadata")]
     pub metadata: Option<OpaqueMetadata>,
+    pub fee_limit: Option<Amount>,
 }
 
 impl From<PayLnurlRequest> for SdkPayLnurlRequest {
@@ -177,7 +185,7 @@ impl From<PayLnurlRequest> for SdkPayLnurlRequest {
             partner_prop_fee: req.partner_prop_fee,
             partner_base_fee: req.partner_base_fee,
             metadata: req.metadata,
-            fee_limit: None,
+            fee_limit: req.fee_limit,
         }
     }
 }

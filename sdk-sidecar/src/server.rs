@@ -432,7 +432,7 @@ mod node {
             message: merged.message,
             personal_note: merged.personal_note,
             metadata: merged.metadata,
-            fee_limit: None,
+            fee_limit: merged.fee_limit,
         };
 
         let resp = wallet.pay(req).await.map_err(SdkApiError::command)?;
