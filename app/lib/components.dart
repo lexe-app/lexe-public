@@ -2749,46 +2749,215 @@ class WarningCard extends StatelessWidget {
 }
 
 /// A slim grey banner telling the user to approve only what they started
-/// themselves. Quieter than a [WarningCard].
+/// themselves. Quieter than a [WarningCard]. Tapping it opens a sheet that
+/// explains phishing.
 class PhishingNotice extends StatelessWidget {
-  const PhishingNotice({super.key, required this.text});
+  const PhishingNotice({
+    super.key,
+    required this.text,
+    required this.steps,
+    required this.conclusion,
+  });
+
+  /// Marks the words in [steps] that say whose side gets connected to whose.
+  static const TextStyle emphasis = TextStyle(
+    color: LxColors.foreground,
+    fontVariations: [Fonts.weightMedium],
+  );
+
+  /// Sets the site in [steps] apart from the words around it.
+  static const TextStyle site = TextStyle(
+    color: LxColors.foreground,
+    fontFeatures: [Fonts.featDisambugation, Fonts.featNoContextualAlts],
+  );
 
   final String text;
 
+  /// How the scam works, step by step.
+  final List<TextSpan> steps;
+
+  /// What the user should do, in bold below the [steps].
+  final String conclusion;
+
   @override
-  Widget build(BuildContext context) => Container(
-    width: double.infinity,
-    padding: const EdgeInsets.symmetric(
-      horizontal: Space.s300,
-      vertical: Space.s200,
-    ),
-    decoration: ShapeDecoration(
-      color: LxColors.grey875,
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(LxRadius.r200),
-      ),
-    ),
-    child: Row(
-      children: [
-        const Icon(
-          LxIcons.notice,
-          size: Fonts.size200,
-          color: LxColors.grey500,
-        ),
-        const SizedBox(width: Space.s200),
-        Expanded(
-          child: Text(
-            this.text,
-            style: Fonts.fontUI.copyWith(
-              fontSize: Fonts.size100,
-              color: LxColors.grey450,
-              height: 1.4,
-            ),
+  Widget build(BuildContext context) => Material(
+    color: LxColors.grey875,
+    borderRadius: BorderRadius.circular(LxRadius.r200),
+    clipBehavior: Clip.antiAlias,
+    child: Semantics(
+      button: true,
+      child: InkWell(
+        onTap: () => unawaited(
+          _PhishingSheet.show(
+            context: context,
+            steps: this.steps,
+            conclusion: this.conclusion,
           ),
         ),
-      ],
+        child: Padding(
+          padding: const EdgeInsets.symmetric(
+            horizontal: Space.s300,
+            vertical: Space.s200,
+          ),
+          child: Row(
+            children: [
+              Expanded(
+                child: Text(
+                  this.text,
+                  style: Fonts.fontUI.copyWith(
+                    fontSize: Fonts.size100,
+                    color: LxColors.grey450,
+                    height: 1.4,
+                  ),
+                ),
+              ),
+              const SizedBox(width: Space.s200),
+              const Icon(
+                LxIcons.support,
+                size: Fonts.size300,
+                color: LxColors.grey500,
+              ),
+            ],
+          ),
+        ),
+      ),
     ),
   );
+}
+
+/// A bottom sheet that explains phishing: the [steps] of the scam, then the
+/// [conclusion].
+class _PhishingSheet extends StatelessWidget {
+  const _PhishingSheet({required this.steps, required this.conclusion});
+
+  final List<TextSpan> steps;
+  final String conclusion;
+
+  static Future<void> show({
+    required BuildContext context,
+    required List<TextSpan> steps,
+    required String conclusion,
+  }) => showModalBottomSheet(
+    backgroundColor: LxColors.background,
+    // Keeps the scroll fades inside the sheet's rounded corners.
+    clipBehavior: Clip.antiAlias,
+    enableDrag: true,
+    isScrollControlled: true,
+    isDismissible: true,
+    useSafeArea: true,
+    context: context,
+    builder: (context) => _PhishingSheet(steps: steps, conclusion: conclusion),
+  );
+
+  @override
+  Widget build(BuildContext context) {
+    final bodyStyle = Fonts.fontUI.copyWith(
+      fontSize: Fonts.size300,
+      color: LxColors.fgSecondary,
+      height: 1.4,
+    );
+
+    // Icon glyphs have their own insets, so shift the heading left to align
+    // the hook optically with the body text's left edge. The hook scales with
+    // the text, so the shift does too.
+    final hookInset = MediaQuery.textScalerOf(context).scale(Space.s100);
+
+    return _ScrollEdgeFade(
+      color: LxColors.background,
+      child: SingleChildScrollView(
+        padding: const EdgeInsets.only(
+          left: Space.s600,
+          right: Space.s600,
+          bottom: Space.s600,
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const SheetDragHandle(),
+            Padding(
+              padding: const EdgeInsets.only(
+                top: Space.s600,
+                bottom: Space.s500,
+              ),
+              child: Transform.translate(
+                offset: Offset(-hookInset, 0),
+                child: const Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Icon(
+                      LxIcons.phishing,
+                      size: Fonts.size600,
+                      color: LxColors.foreground,
+                      applyTextScaling: true,
+                    ),
+                    SizedBox(width: Space.s100),
+                    Flexible(
+                      child: HeadingText(
+                        text: "Don't get phished",
+                        padding: EdgeInsets.zero,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+            _NumberedSteps(steps: this.steps, style: bodyStyle),
+            const SizedBox(height: Space.s500),
+            Text(
+              this.conclusion,
+              style: bodyStyle.copyWith(
+                color: LxColors.foreground,
+                fontVariations: [Fonts.weightSemiBold],
+              ),
+            ),
+            const SizedBox(height: Space.s600),
+            SizedBox(
+              width: double.infinity,
+              child: LxFilledButton(
+                label: const Text("Got it"),
+                onTap: () => Navigator.of(context).pop(),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// A numbered list whose wrapped lines align with the text, not the number.
+class _NumberedSteps extends StatelessWidget {
+  const _NumberedSteps({required this.steps, required this.style});
+
+  final List<TextSpan> steps;
+  final TextStyle style;
+
+  @override
+  Widget build(BuildContext context) {
+    final numberWidth = MediaQuery.textScalerOf(context).scale(Space.s500);
+    final numberStyle = this.style.copyWith(
+      color: LxColors.fgTertiary,
+      fontFeatures: const [Fonts.featTabularNumbers],
+    );
+
+    return Column(
+      children: [
+        for (final (index, step) in this.steps.indexed) ...[
+          if (index > 0) const SizedBox(height: Space.s300),
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              SizedBox(
+                width: numberWidth,
+                child: Text("${index + 1}.", style: numberStyle),
+              ),
+              Expanded(child: Text.rich(step, style: this.style)),
+            ],
+          ),
+        ],
+      ],
+    );
+  }
 }
 
 /// A [Column] of [InfoRow]s, surrounded by a white rounded card. Includes

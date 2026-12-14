@@ -324,10 +324,41 @@ class _LexeConnectPageState extends State<LexeConnectPage> {
           const SizedBox(height: Space.s400),
 
           if (canApprove)
-            const Padding(
-              padding: EdgeInsets.only(bottom: Space.s200),
+            Padding(
+              padding: const EdgeInsets.only(bottom: Space.s200),
               child: PhishingNotice(
-                text: "Only approve connections you yourself started.",
+                text: "Only approve connections you started yourself.",
+                steps: [
+                  switch (request.requester) {
+                    RequesterDisplay_Verified(:final domain) => TextSpan(
+                      children: [
+                        const TextSpan(text: "A scammer goes to "),
+                        TextSpan(text: domain, style: PhishingNotice.site),
+                        const TextSpan(text: " and gets a connection link."),
+                      ],
+                    ),
+                    RequesterDisplay_Unverified() => const TextSpan(
+                      text: "A scammer gets a connection link from an app.",
+                    ),
+                  },
+                  const TextSpan(text: "They send the link to you."),
+                  const TextSpan(
+                    children: [
+                      TextSpan(text: "When you approve, "),
+                      TextSpan(
+                        text: "your wallet",
+                        style: PhishingNotice.emphasis,
+                      ),
+                      TextSpan(text: " gets connected to "),
+                      TextSpan(
+                        text: "their account",
+                        style: PhishingNotice.emphasis,
+                      ),
+                      TextSpan(text: "."),
+                    ],
+                  ),
+                ],
+                conclusion: "If someone sent you this request, reject\u00a0it.",
               ),
             ),
 

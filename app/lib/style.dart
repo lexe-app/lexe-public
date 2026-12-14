@@ -1024,8 +1024,8 @@ final class LxIcons {
   /// Node info icon ('i' in circle)
   static const IconData nodeInfo = Symbols.info_rounded;
 
-  /// Notice icon ('i' in circle)
-  static const IconData notice = Symbols.info_rounded;
+  /// Phishing icon (fishing hook)
+  static const IconData phishing = Symbols.phishing_rounded;
 
   /// Debug symbol (bug)
   static const IconData debug = Symbols.bug_report_rounded;

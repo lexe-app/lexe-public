@@ -53,12 +53,12 @@ class _LnurlAuthPageState extends State<LnurlAuthPage> {
     super.dispose();
   }
 
-  /// The heading, button label, and error title for the request's LUD-04
-  /// `action`.
+  /// The page's text for the request's LUD-04 `action`.
   ({
     String heading,
     String button,
     String warning,
+    String link,
     String approval,
     String errorTitle,
   })
@@ -67,6 +67,7 @@ class _LnurlAuthPageState extends State<LnurlAuthPage> {
       heading: "Sign up for",
       button: "Sign up",
       warning: "a sign-up",
+      link: "sign\u2011up link",
       approval: "Signed up",
       errorTitle: "Couldn't sign up",
     ),
@@ -77,6 +78,7 @@ class _LnurlAuthPageState extends State<LnurlAuthPage> {
       heading: "Sign in to",
       button: "Sign in",
       warning: "sign-ins",
+      link: "sign\u2011in link",
       approval: "Signed in",
       errorTitle: "Couldn't sign in",
     ),
@@ -170,7 +172,33 @@ class _LnurlAuthPageState extends State<LnurlAuthPage> {
           const SizedBox(height: Space.s400),
 
           PhishingNotice(
-            text: "Only approve ${actionText.warning} you yourself started.",
+            text: "Only approve ${actionText.warning} you started yourself.",
+            steps: [
+              TextSpan(
+                children: [
+                  const TextSpan(text: "A scammer goes to "),
+                  TextSpan(text: domain, style: PhishingNotice.site),
+                  TextSpan(text: " and gets a ${actionText.link}."),
+                ],
+              ),
+              const TextSpan(text: "They send the link to you."),
+              const TextSpan(
+                children: [
+                  TextSpan(text: "When you approve, "),
+                  TextSpan(
+                    text: "their browser",
+                    style: PhishingNotice.emphasis,
+                  ),
+                  TextSpan(text: " gets signed in to "),
+                  TextSpan(
+                    text: "your account",
+                    style: PhishingNotice.emphasis,
+                  ),
+                  TextSpan(text: "."),
+                ],
+              ),
+            ],
+            conclusion: "If someone sent you this request, cancel\u00a0it.",
           ),
           const SizedBox(height: Space.s200),
 
