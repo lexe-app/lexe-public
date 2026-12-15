@@ -766,6 +766,8 @@ final class Fonts {
   static const TextStyle fontUIMono = TextStyle(
     debugLabel: "Fonts.fontUIMono",
     fontFamily: "monospace",
+    // iOS has no "monospace" family.
+    fontFamilyFallback: ["Menlo"],
     fontSize: Fonts.size200,
     color: LxColors.foreground,
     height: 1.25,

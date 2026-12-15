@@ -703,4 +703,7 @@ class DestinationRow extends StatelessWidget {
 }
 
 /// Monospace for raw ids, keeping the surrounding size and color.
-final TextStyle _monoStyle = TextStyle(fontFamily: Fonts.fontUIMono.fontFamily);
+final TextStyle _monoStyle = TextStyle(
+  fontFamily: Fonts.fontUIMono.fontFamily,
+  fontFamilyFallback: Fonts.fontUIMono.fontFamilyFallback,
+);
