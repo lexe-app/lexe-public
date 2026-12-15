@@ -4,7 +4,8 @@ publish_to: none
 version: 0.1.0
 
 environment:
-  sdk: 3.11.5
+  # app_lints is used by lexe.bot, which uses a Dart version >3.11.5
+  sdk: ^3.11.5
 
 dependencies:
   analyzer: ^8.1.1
