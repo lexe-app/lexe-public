@@ -42,6 +42,7 @@ import 'package:lexeapp/components.dart'
         LxOutlinedButton,
         PhishingNotice,
         ScrollableSinglePageBody,
+        SuccessCheckmarkModal,
         WarningCard,
         satsCode,
         showModalAsyncFlow;
@@ -301,6 +302,16 @@ class _LexeConnectPageState extends State<LexeConnectPage> {
       CredentialDecision_Reject() => LexeConnectFlowResult.rejected,
     };
     info("LexeConnectPage: delivered: $flowResult");
+
+    // After a redirect, the requester's app is in front of this one.
+    if (redirectUri == null && flowResult == LexeConnectFlowResult.approved) {
+      await showDialog(
+        context: this.context,
+        builder: (_) => const SuccessCheckmarkModal(label: "Connected"),
+      );
+      if (!this.mounted) return;
+    }
+
     unawaited(Navigator.of(this.context).maybePop(flowResult));
   }
 

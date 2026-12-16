@@ -101,5 +101,12 @@ void main() {
     // The request asked for a budget, so the expiration was prefilled once, as
     // never. Removing the budget doesn't change it.
     expect(approve.expiresAt, isNull);
+
+    // The checkmark shows, then closes itself.
+    await tester.pump();
+    expect(find.text("Connected"), findsOneWidget);
+    await tester.pump(const Duration(seconds: 2));
+    await tester.pump(const Duration(seconds: 1));
+    expect(find.text("Connected"), findsNothing);
   });
 }
