@@ -866,7 +866,8 @@ class BudgetEditorState extends State<BudgetEditor> {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   HeadingText(text: "Set a budget"),
-                  SubheadingText(text: "Fees count toward the limit."),
+                  // Lexe's 0.5% fee plus `ROUTING_FEE_LIMIT_PROP`, rounded up.
+                  SubheadingText(text: "Leave about 2% for fees."),
                 ],
               ),
             ),
@@ -1760,7 +1761,7 @@ class _StepButton extends StatelessWidget {
 }
 
 /// The edited budget as a sentence, e.g. "This credential can spend ₿20,000
-/// every 2 weeks."
+/// every 2 weeks, including fees."
 class _BudgetSummary extends StatelessWidget {
   const _BudgetSummary({required this.controller});
 
@@ -1799,7 +1800,7 @@ class _BudgetSummary extends StatelessWidget {
             TextSpan(text: amount, style: valueStyle),
             const TextSpan(text: " "),
             TextSpan(text: period, style: valueStyle),
-            const TextSpan(text: "."),
+            const TextSpan(text: ", including fees."),
           ];
         } else {
           spans = [
