@@ -58,9 +58,9 @@ pub(super) async fn check_address(
         .context("Address is for the wrong network")
         .map_err(NodeApiError::command)?;
     let spk = address.script_pubkey();
-    if !state.wallet.is_mine(spk.clone()) {
+    if !state.wallet.is_receive_spk(&spk) {
         return Err(NodeApiError::command(
-            "Address does not belong to this wallet",
+            "Not one of this wallet's receive addresses",
         ));
     }
 

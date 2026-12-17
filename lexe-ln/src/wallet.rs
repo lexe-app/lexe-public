@@ -590,9 +590,9 @@ impl OnchainWallet {
         Ok(sync_stats)
     }
 
-    /// Whether `spk` is one of the wallet's.
-    pub fn is_mine(&self, spk: bitcoin::ScriptBuf) -> bool {
-        self.read().is_mine(spk)
+    /// Whether `spk` is one of the wallet's receive spks, i.e. not change.
+    pub fn is_receive_spk(&self, spk: &bitcoin::Script) -> bool {
+        helpers::recv_keychain(&self.read(), spk).is_some()
     }
 
     /// The tip height, and the txids of txs paying `spk` that are unconfirmed,
@@ -3588,13 +3588,17 @@ mod test {
             slice::from_ref(&spk1),
             map! { spk1.clone() => set! {} },
         );
-        assert!(h.wallet.is_mine(spk0));
-        assert!(h.wallet.is_mine(spk1));
+        assert!(h.wallet.is_receive_spk(&spk0));
+        assert!(h.wallet.is_receive_spk(&spk1));
 
         // A foreign spk is not ours, and is left out of the request.
         let spk3p = address3p().assume_checked().script_pubkey();
         h.assert_sync_with(slice::from_ref(&spk3p), map! {});
-        assert!(!h.wallet.is_mine(spk3p));
+        assert!(!h.wallet.is_receive_spk(&spk3p));
+
+        // Nor is a change spk a receive spk.
+        let change_spk = h.wr().peek_address(Internal, 0).script_pubkey();
+        assert!(!h.wallet.is_receive_spk(&change_spk));
     }
 
     /// Unconfirmed txs are reported for any bound. Confirmed txs are reported

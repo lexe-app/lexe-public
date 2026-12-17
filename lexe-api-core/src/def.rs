@@ -660,7 +660,8 @@ pub trait LexeNodeRunApi {
     /// receives to it, and returns the ids of the receives since the request's
     /// `synced_block_height` along with the chain tip height synced to. The
     /// regular sync does not watch exclusive addresses, so this is how their
-    /// receives are recorded. Errors if the address is not the wallet's.
+    /// receives are recorded. Errors if the address is not one of the
+    /// wallet's receive addresses.
     // Added in node-v0.10.9
     async fn check_address(
         &self,
