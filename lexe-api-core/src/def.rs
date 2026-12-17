@@ -656,8 +656,8 @@ pub trait LexeNodeRunApi {
     /// POST /lexe/check_address [`NodeCheckAddressRequest`]
     ///                       -> [`NodeCheckAddressResponse`]
     ///
-    /// Syncs one of the wallet's addresses, records any new receives to it,
-    /// and returns the ids of the receives since the request's
+    /// Syncs the wallet along with one of its addresses, records any new
+    /// receives to it, and returns the ids of the receives since the request's
     /// `synced_block_height` along with the chain tip height synced to. The
     /// regular sync does not watch exclusive addresses, so this is how their
     /// receives are recorded. Errors if the address is not the wallet's.

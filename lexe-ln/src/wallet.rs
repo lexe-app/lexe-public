@@ -39,7 +39,6 @@
 
 use std::{
     collections::{BTreeSet, HashMap, HashSet},
-    iter,
     ops::DerefMut,
     sync::{Arc, RwLockReadGuard, RwLockWriteGuard},
     time::{Duration, SystemTime},
@@ -552,14 +551,20 @@ impl OnchainWallet {
     }
 
     /// Syncs the [`Wallet`] using a remote Esplora backend.
+    ///
+    /// `extra_spks` are synced whether or not the sync would otherwise include
+    /// them. This picks up receives to single-use spks, which aren't covered
+    /// until paid.
     #[instrument(skip_all, name = "(bdk-sync)")]
     pub async fn sync(
         &self,
         esplora: &LexeEsplora,
+        extra_spks: &[bitcoin::ScriptBuf],
     ) -> anyhow::Result<SyncStats> {
         // Build a SyncRequest with everything we're interested in syncing.
         let now = TimestampMs::now();
-        let (sync_request, mut sync_stats) = self.build_sync_request_at(now);
+        let (sync_request, mut sync_stats) =
+            self.build_sync_request_at(extra_spks, now);
 
         // Check for updates on everything we specified in the SyncRequest.
         let sync_result = esplora
@@ -585,86 +590,32 @@ impl OnchainWallet {
         Ok(sync_stats)
     }
 
-    /// Syncs just the one spk for `address`, whether or not [`Self::sync`]
-    /// would include it.
-    ///
-    /// Used to pick up receives to single-use spks, which the regular sync
-    /// doesn't cover until paid.
-    ///
-    /// Returns the chain tip height after the sync, and the txids of txs
-    /// paying the address that are unconfirmed or confirmed at or after
-    /// `synced_block_height` (all of them if `None`).
-    ///
-    /// Errors if the address is not the wallet's.
-    #[instrument(skip_all, name = "(bdk-check-address)")]
-    pub async fn check_address(
-        &self,
-        esplora: &LexeEsplora,
-        address: &bitcoin::Address,
-        synced_block_height: Option<u32>,
-    ) -> anyhow::Result<(u32, Vec<bitcoin::Txid>)> {
-        let now = TimestampMs::now();
-        let sync_request = self.build_address_sync_request_at(address, now)?;
-
-        let sync_result = esplora
-            .client()
-            .sync(sync_request, Self::BDK_CONCURRENCY)
-            .await
-            .context("`EsploraAsyncExt::sync` failed (address)")?;
-
-        let synced_height = {
-            let mut locked_wallet = self.write();
-            locked_wallet
-                .apply_update(sync_result)
-                .context("Could not apply sync update (address)")?;
-            locked_wallet.local_chain().tip().height()
-        };
-        self.trigger_persist();
-
-        let spk = address.script_pubkey();
-        let txids = self.spk_txids_since(&spk, synced_block_height);
-
-        Ok((synced_height, txids))
+    /// Whether `spk` is one of the wallet's.
+    pub fn is_mine(&self, spk: bitcoin::ScriptBuf) -> bool {
+        self.read().is_mine(spk)
     }
 
-    /// Txids of txs paying `spk` that are unconfirmed, or confirmed at or
-    /// after `since_height` (all of them if `None`).
-    fn spk_txids_since(
+    /// The tip height, and the txids of txs paying `spk` that are unconfirmed,
+    /// or confirmed at or after `since_height` (all of them if `None`).
+    pub fn spk_txids_since(
         &self,
         spk: &bitcoin::Script,
         since_height: Option<u32>,
-    ) -> Vec<bitcoin::Txid> {
-        helpers::txs_since(&self.read(), since_height.unwrap_or(0))
-            .filter(|wtx| {
-                wtx.tx_node
-                    .tx
-                    .output
-                    .iter()
-                    .any(|o| o.script_pubkey.as_script() == spk)
-            })
-            .map(|wtx| wtx.tx_node.txid)
-            .collect()
-    }
-
-    /// Builds a sync request for just `address`'s spk. Unlike
-    /// [`Self::build_sync_request_at`], no expected txids are attached, so this
-    /// sync can't detect evictions.
-    fn build_address_sync_request_at(
-        &self,
-        address: &bitcoin::Address,
-        synced_at: TimestampMs,
-    ) -> anyhow::Result<SyncRequest<(KeychainKind, u32)>> {
-        let spk = address.script_pubkey();
+    ) -> (u32, Vec<bitcoin::Txid>) {
         let locked_wallet = self.read();
-        let keychain_index = locked_wallet
-            .derivation_of_spk(spk.clone())
-            .context("Address does not belong to this wallet")?;
-        let sync_request =
-            SyncRequest::<(KeychainKind, u32)>::builder_at(synced_at.to_secs())
-                .chain_tip(locked_wallet.local_chain().tip())
-                .spks_with_indexes(iter::once((keychain_index, spk)))
-                .build();
-        Ok(sync_request)
+        let tip_height = locked_wallet.latest_checkpoint().height();
+        let txids =
+            helpers::txs_since(&locked_wallet, since_height.unwrap_or(0))
+                .filter(|wtx| {
+                    wtx.tx_node
+                        .tx
+                        .output
+                        .iter()
+                        .any(|o| o.script_pubkey.as_script() == spk)
+                })
+                .map(|wtx| wtx.tx_node.txid)
+                .collect();
+        (tip_height, txids)
     }
 
     /// Build an incremental sync request to efficiently sync our local BDK
@@ -697,11 +648,13 @@ impl OnchainWallet {
     /// optimize this so that ancient external spks are synced less frequently.
     ///
     /// A revealed single-use spk may never be paid, so we don't sync it until
-    /// a receive to it is recorded, e.g. by [`Self::check_address`]. Once paid
-    /// it syncs like an internal spk. A payer may also pay a swept spk again
-    /// (e.g. a top-up), which again only [`Self::check_address`] picks up.
+    /// a receive to it is recorded, which takes a sync with it in
+    /// `extra_spks`. Once paid it syncs like an internal spk. A payer may also
+    /// pay a swept spk again (e.g. a top-up), which again only `extra_spks`
+    /// picks up.
     fn build_sync_request_at(
         &self,
+        extra_spks: &[bitcoin::ScriptBuf],
         synced_at: TimestampMs,
     ) -> (SyncRequest<(KeychainKind, u32)>, SyncStats) {
         let locked_wallet = self.read();
@@ -755,7 +708,7 @@ impl OnchainWallet {
                     // A revealed single-use spk may never be paid, so syncing
                     // it from reveal could cost us forever. Instead, sync it
                     // only once paid (its first receive is found on demand via
-                    // check_address), until its funds are spent and finalized.
+                    // `extra_spks`), until its funds are spent and finalized.
                     // TODO(max): Also sync for a bounded window after reveal.
                     SpkInfo::SingleUse {
                         num_canonical_spends_to_spk,
@@ -878,12 +831,18 @@ impl OnchainWallet {
             }
         }
 
+        let needs_sync = |spk: &bitcoin::ScriptBuf, spk_info: &SpkInfo| {
+            spk_info.needs_sync() || extra_spks.contains(spk)
+        };
+
         // Collect some basic stats on how many spks for each keychain we're
         // going to sync.
         let (syncing_external, syncing_internal, syncing_single_use) = {
             let (mut external, mut internal, mut single_use) = (0, 0, 0);
-            for spk_info in spk_infos.values().filter(|info| info.needs_sync())
-            {
+            for (spk, spk_info) in &spk_infos {
+                if !needs_sync(spk, spk_info) {
+                    continue;
+                }
                 let (keychain_kind, _index) = spk_info.keychain_index();
                 match keychain_kind {
                     KeychainKind::External => external += 1,
@@ -909,7 +868,7 @@ impl OnchainWallet {
 
         let spks_to_sync = spk_infos
             .into_iter()
-            .filter(|(_spk, spk_info)| spk_info.needs_sync())
+            .filter(|(spk, spk_info)| needs_sync(spk, spk_info))
             .map(|(spk, spk_info)| (spk_info.keychain_index(), spk.clone()));
 
         let expected_spk_txids = expected_spk_txids
@@ -1241,7 +1200,7 @@ impl OnchainWallet {
     ///
     /// Unlike [`Self::get_next_unused_address`], every call reveals a new
     /// address. The regular sync only covers it while it holds funds, so
-    /// its receives are found by [`Self::check_address`] (or a full sync).
+    /// its receives are found by a [`Self::sync`] with it in `extra_spks`.
     pub async fn get_exclusive_address(
         &self,
     ) -> anyhow::Result<bitcoin::Address> {
@@ -2453,6 +2412,7 @@ mod test {
         fs, iter,
         path::Path,
         process::{Command, Stdio},
+        slice,
         str::FromStr,
     };
 
@@ -2661,10 +2621,20 @@ mod test {
         #[track_caller]
         fn assert_sync(
             &self,
+            expected: BTreeMap<bitcoin::ScriptBuf, BTreeSet<bitcoin::Txid>>,
+        ) {
+            self.assert_sync_with(&[], expected);
+        }
+
+        /// Like [`Self::assert_sync`], with `extra_spks` in the request.
+        #[track_caller]
+        fn assert_sync_with(
+            &self,
+            extra_spks: &[bitcoin::ScriptBuf],
             mut expected: BTreeMap<bitcoin::ScriptBuf, BTreeSet<bitcoin::Txid>>,
         ) {
             let (mut sync_req, _sync_stats) =
-                self.wallet.build_sync_request_at(self.now());
+                self.wallet.build_sync_request_at(extra_spks, self.now());
 
             let actual = sync_req
                 .iter_spks_with_expected_txids()
@@ -3564,8 +3534,7 @@ mod test {
         assert_eq!(wallet.read().num_revealed_spks(External), 0);
     }
 
-    /// Single-use spks sync only while paid; a targeted address sync covers
-    /// the rest.
+    /// Single-use spks sync only while paid; `extra_spks` covers the rest.
     #[tokio::test]
     async fn single_use_sync_predicate() {
         let mut h = Harness::new(6520253300481);
@@ -3610,27 +3579,22 @@ mod test {
             .confirm_txids(OnchainWallet::CONFS_TO_FINALIZE, &[spend_txid]);
         h.assert_sync(map! {});
 
-        // The targeted sync request covers the aged-out spk0 and the unpaid
-        // spk1.
-        for (addr, spk) in [(&addr0, spk0), (&addr1, spk1)] {
-            let mut sync_req = h
-                .wallet
-                .build_address_sync_request_at(addr, h.now())
-                .unwrap();
-            let spks = sync_req
-                .iter_spks_with_expected_txids()
-                .map(|spk_txids| spk_txids.spk)
-                .collect::<Vec<_>>();
-            assert_eq!(spks, vec![spk]);
-        }
-
-        // Foreign addresses are rejected.
-        let address3p = address3p().assume_checked();
-        assert!(
-            h.wallet
-                .build_address_sync_request_at(&address3p, h.now())
-                .is_err()
+        // As extra spks, the aged-out spk0 and the unpaid spk1 sync too.
+        h.assert_sync_with(
+            slice::from_ref(&spk0),
+            map! { spk0.clone() => set! { txid0, spend_txid } },
         );
+        h.assert_sync_with(
+            slice::from_ref(&spk1),
+            map! { spk1.clone() => set! {} },
+        );
+        assert!(h.wallet.is_mine(spk0));
+        assert!(h.wallet.is_mine(spk1));
+
+        // A foreign spk is not ours, and is left out of the request.
+        let spk3p = address3p().assume_checked().script_pubkey();
+        h.assert_sync_with(slice::from_ref(&spk3p), map! {});
+        assert!(!h.wallet.is_mine(spk3p));
     }
 
     /// Unconfirmed txs are reported for any bound. Confirmed txs are reported
@@ -3644,8 +3608,8 @@ mod test {
         let spk0 = addr0.script_pubkey();
         let addr1 = h.reveal_single_use().await;
         let spk1 = addr1.script_pubkey();
-        assert_eq!(h.wallet.spk_txids_since(&spk0, None), vec![]);
-        assert_eq!(h.wallet.spk_txids_since(&spk0, Some(0)), vec![]);
+        assert_eq!(h.wallet.spk_txids_since(&spk0, None).1, vec![]);
+        assert_eq!(h.wallet.spk_txids_since(&spk0, Some(0)).1, vec![]);
 
         // An unconfirmed tx is reported for any bound.
         let (tx0, _, funded_spk) =
@@ -3653,7 +3617,7 @@ mod test {
         assert_eq!(funded_spk, spk0);
         let txid0 = tx0.compute_txid();
         for since_height in [None, Some(0), Some(u32::MAX)] {
-            let txids = h.wallet.spk_txids_since(&spk0, since_height);
+            let txids = h.wallet.spk_txids_since(&spk0, since_height).1;
             assert_eq!(txids, vec![txid0]);
         }
 
@@ -3661,14 +3625,16 @@ mod test {
         let conf_height = h.wr().height() + 1;
         h.ww()
             .confirm_txids(OnchainWallet::CONFS_TO_FINALIZE, &[txid0]);
-        assert_eq!(h.wallet.spk_txids_since(&spk0, None), vec![txid0]);
-        let txids = h.wallet.spk_txids_since(&spk0, Some(conf_height));
+        let (tip_height, txids) = h.wallet.spk_txids_since(&spk0, None);
+        assert_eq!(tip_height, h.wr().height());
         assert_eq!(txids, vec![txid0]);
-        let txids = h.wallet.spk_txids_since(&spk0, Some(conf_height + 1));
+        let txids = h.wallet.spk_txids_since(&spk0, Some(conf_height)).1;
+        assert_eq!(txids, vec![txid0]);
+        let txids = h.wallet.spk_txids_since(&spk0, Some(conf_height + 1)).1;
         assert_eq!(txids, vec![]);
 
         // spk0's tx is not reported for spk1.
-        assert_eq!(h.wallet.spk_txids_since(&spk1, None), vec![]);
+        assert_eq!(h.wallet.spk_txids_since(&spk1, None).1, vec![]);
     }
 
     /// Drift in the single-use descriptor derivation would orphan funds on

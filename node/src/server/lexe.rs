@@ -16,7 +16,13 @@ use lexe_common::{
     ln::hashes::Txid,
     time::TimestampMs,
 };
-use lexe_ln::{background_processor, command::CreateInvoiceCaller, test_event};
+use lexe_ln::{
+    background_processor,
+    command::{CreateInvoiceCaller, SYNC_TIMEOUT},
+    sync::BdkSyncRequest,
+    test_event,
+};
+use tokio::sync::oneshot;
 
 use crate::server::{self, RouterState};
 
@@ -51,26 +57,42 @@ pub(super) async fn check_address(
         .require_network(state.network.to_bitcoin())
         .context("Address is for the wrong network")
         .map_err(NodeApiError::command)?;
+    let spk = address.script_pubkey();
+    if !state.wallet.is_mine(spk.clone()) {
+        return Err(NodeApiError::command(
+            "Address does not belong to this wallet",
+        ));
+    }
 
-    let (synced_block_height, txids) = state
-        .wallet
-        .check_address(&state.esplora, &address, req.synced_block_height)
+    // Sync the address inside the BDK sync task, so that the whole wallet is
+    // synced to the tip we return.
+    let (bdk_tx, bdk_rx) = oneshot::channel();
+    let bdk_sync_req = BdkSyncRequest {
+        full_sync: false,
+        spk: Some(spk.clone()),
+        tx: bdk_tx,
+    };
+    state
+        .bdk_resync_tx
+        .try_send(bdk_sync_req)
+        .map_err(|_| NodeApiError::command("Failed to retrigger BDK sync"))?;
+    tokio::time::timeout(SYNC_TIMEOUT, bdk_rx)
         .await
-        .context("Failed to sync address")
+        .context("BDK sync timed out")
+        .map_err(NodeApiError::command)?
+        .context("BDK recv errored")
         .map_err(NodeApiError::command)?;
+
+    let (synced_block_height, txids) =
+        state.wallet.spk_txids_since(&spk, req.synced_block_height);
+
+    // The post-sync hook misses a receive which confirmed before its last
+    // check and which a concurrent send has already spent.
     state
         .payments_manager
         .check_onchain_recvs(&state.wallet, &txids)
         .await
         .context("Failed to check onchain recvs")
-        .map_err(NodeApiError::command)?;
-    // The address sync updated the wallet outside the BDK sync task, so
-    // reconcile confs here too, e.g. to complete an already-final receive.
-    state
-        .payments_manager
-        .check_onchain_confs(&state.wallet)
-        .await
-        .context("Failed to check onchain confs")
         .map_err(NodeApiError::command)?;
 
     let payment_ids = txids

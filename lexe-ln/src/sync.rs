@@ -1,10 +1,7 @@
 use std::{sync::Arc, time::Instant};
 
 use anyhow::{Context, anyhow};
-use futures::{
-    FutureExt,
-    future::{BoxFuture, Either},
-};
+use futures::{FutureExt, future::BoxFuture};
 use lexe_std::backoff;
 use lexe_tokio::{notify_once::NotifyOnce, task::LxTask};
 use lightning::chain::Confirm;
@@ -46,6 +43,8 @@ const SYNC_RETRIES: usize = 1;
 
 pub struct BdkSyncRequest {
     pub full_sync: bool,
+    /// An spk that the sync must cover.
+    pub spk: Option<bitcoin::ScriptBuf>,
     pub tx: oneshot::Sender<()>,
 }
 
@@ -85,14 +84,17 @@ pub fn spawn_bdk_sync_task(
             TIP_POLL_INTERVAL,
         );
         let mut maybe_first_bdk_sync_tx = Some(first_bdk_sync_tx);
-        // Holds the `oneshot::Sender`s which we'll notify when sync completes.
-        let mut synced_txs: Vec<oneshot::Sender<()>> = Vec::new();
+        // Requests to ack once a sync succeeds.
+        let mut pending_reqs: Vec<BdkSyncRequest> = Vec::new();
 
         loop {
             // A future which completes when the timer ticks, we receive a
             // signal via bdk_resync_rx, or a new block arrives while a tx is
             // unfinalized.
             let sync_trigger_fut = async {
+                // A full sync can keep timing out, and repeating it would then
+                // block every later sync. So unlike a pending request's spk, a
+                // failed full sync is not repeated.
                 let mut is_full_sync = false;
 
                 loop {
@@ -100,7 +102,7 @@ pub fn spawn_bdk_sync_task(
                         _ = sync_timer.tick() => break,
                         Some(req) = bdk_resync_rx.recv() => {
                             is_full_sync |= req.full_sync;
-                            synced_txs.push(req.tx);
+                            pending_reqs.push(req);
                             break;
                         },
                         _ = tip_timer.tick() => {
@@ -113,10 +115,10 @@ pub fn spawn_bdk_sync_task(
                     }
                 }
 
-                // We're about to sync; clear out any remaining txs
+                // We're about to sync; clear out any remaining requests
                 while let Ok(req) = bdk_resync_rx.try_recv() {
                     is_full_sync |= req.full_sync;
-                    synced_txs.push(req.tx);
+                    pending_reqs.push(req);
                 }
 
                 is_full_sync
@@ -124,18 +126,28 @@ pub fn spawn_bdk_sync_task(
 
             tokio::select! {
                 is_full_sync = sync_trigger_fut => {
+                    let extra_spks = pending_reqs
+                        .iter()
+                        .filter_map(|req| req.spk.clone())
+                        .collect::<Vec<_>>();
                     info!(is_full_sync, "Starting BDK sync");
                     sync_timer.reset();
                     let start = Instant::now();
 
                     let mut sync = || {
-                        let sync_fut = if is_full_sync {
-                            Either::Left(wallet.full_sync(&esplora))
-                        } else {
-                            Either::Right(wallet.sync(&esplora))
-                        };
-                        async move { sync_fut.await.context("BDK sync failed") }
-                            .boxed()
+                        async {
+                            if is_full_sync {
+                                let stats = wallet.full_sync(&esplora).await?;
+                                // A full scan ends at the stop gap, which may
+                                // come before a requested spk.
+                                if extra_spks.is_empty() {
+                                    return Ok(stats);
+                                }
+                            }
+                            wallet.sync(&esplora, &extra_spks).await
+                        }
+                        .map(|res| res.context("BDK sync failed"))
+                        .boxed()
                     };
                     let maybe_sync_res = sync_with_retries(
                         "BDK", sync_timeout, &mut shutdown, &mut sync,
@@ -183,8 +195,8 @@ pub fn spawn_bdk_sync_task(
                                 is_legacy, elapsed_ms, hook_ms,
                             );
 
-                            for tx in synced_txs.drain(..) {
-                                let _ = tx.send(());
+                            for req in pending_reqs.drain(..) {
+                                let _ = req.tx.send(());
                             }
                         }
                         Err(e) => error!("BDK sync error <{elapsed_ms}ms>: {e:#}"),

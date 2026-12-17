@@ -136,8 +136,9 @@ async fn sync_and_sweep<
     // full_sync if changeset was None, but we do an incremental sync here in
     // case there's a previously-persisted changeset)
     let start = Instant::now();
+    let extra_spks = &[];
     let sync_stats = legacy_wallet
-        .sync(&ctx.esplora)
+        .sync(&ctx.esplora, extra_spks)
         .await
         .context("Failed to sync")?;
 

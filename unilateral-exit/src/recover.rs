@@ -443,6 +443,7 @@ impl RecoveryCtx {
         self.bdk_resync_tx
             .send(BdkSyncRequest {
                 full_sync: false,
+                spk: None,
                 tx: bdk_tx,
             })
             .await

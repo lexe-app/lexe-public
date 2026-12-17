@@ -237,7 +237,6 @@ impl OnchainSendV2 {
 
     // Event sources:
     // - BDK sync task (via `check_onchain_confs`)
-    // - `check_address` API (via `check_onchain_confs`)
     pub(crate) fn check_onchain_conf(
         &self,
         conf_status: TxConfStatus,
@@ -528,7 +527,6 @@ impl OnchainReceiveV2 {
 
     /// Event sources:
     /// - BDK sync task (via `check_onchain_confs`)
-    /// - `check_address` API (via `check_onchain_confs`)
     ///
     /// Returns `Ok((None, None))` if nothing changed.
     pub(crate) fn check_onchain_conf(

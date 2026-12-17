@@ -35,7 +35,7 @@ use lexe_ln::{
     alias::{NetworkGraphType, RouterType},
     background_processor,
     channel::ChannelEvent,
-    esplora::{FeeEstimates, LexeEsplora},
+    esplora::FeeEstimates,
     keys_manager::LexeKeysManager,
     offers::OffersHandler,
     sync::BdkSyncRequest,
@@ -99,7 +99,6 @@ pub(crate) struct RouterState {
 
     // --- Actors --- //
     pub backend_api: Arc<NodeBackendClient>,
-    pub esplora: Arc<LexeEsplora>,
     pub channel_manager: NodeChannelManager,
     pub peer_manager: NodePeerManager,
     pub offers_handler: Arc<OffersHandler<NodeChannelManager>>,

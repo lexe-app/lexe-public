@@ -1849,9 +1849,9 @@ where
     /// spent before its first check is still found unless it confirmed below
     /// that tip.
     ///
-    /// `synced_txids` are registered too, as a single-address sync (e.g.
-    /// [`OnchainWallet::check_address`]) can add older receives, which a
-    /// concurrent send may spend before this check.
+    /// `synced_txids` are registered too, as an [`OnchainWallet::sync`] with
+    /// `extra_spks` can add older receives, which a concurrent send may spend
+    /// before this check.
     ///
     /// This function should be called regularly.
     #[instrument(skip_all, name = "(check-onchain-recvs)")]
@@ -2586,7 +2586,6 @@ impl PaymentsData {
 
     // Event sources:
     // - BDK sync task (via `PaymentsManager::check_onchain_confs`)
-    // - `check_address` API (via `PaymentsManager::check_onchain_confs`)
     fn check_onchain_confs<'id>(
         &self,
         ids: impl Iterator<Item = &'id PaymentId>,

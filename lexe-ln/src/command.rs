@@ -145,6 +145,12 @@ use crate::{
 // Issue: https://github.com/lightningdevkit/rust-lightning/issues/3685
 pub const MAX_INTERCEPT_HINTS: usize = 1;
 
+/// How long a command waits for a sync it requested before giving up.
+pub const SYNC_TIMEOUT: Duration = Duration::from_secs(27);
+const_assert!(
+    SYNC_TIMEOUT.as_millis() < timeout::client::DEFAULT_TIMEOUT.as_millis()
+);
+
 /// Async closure that checks whether a user with the given [`UserPk`] exists.
 pub type UserExistsFn = Arc<
     dyn Fn(UserPk) -> Pin<Box<dyn Future<Output = anyhow::Result<bool>> + Send>>
@@ -742,15 +748,10 @@ pub async fn resync(
     bdk_resync_tx: &mpsc::Sender<BdkSyncRequest>,
     ldk_resync_tx: &mpsc::Sender<oneshot::Sender<()>>,
 ) -> anyhow::Result<Empty> {
-    /// How long we'll wait to hear a callback before giving up.
-    const SYNC_TIMEOUT: Duration = Duration::from_secs(27);
-    const_assert!(
-        SYNC_TIMEOUT.as_millis() < timeout::client::DEFAULT_TIMEOUT.as_millis()
-    );
-
     let (bdk_tx, bdk_rx) = oneshot::channel();
     let bdk_sync_req = BdkSyncRequest {
         full_sync: req.full_sync,
+        spk: None,
         tx: bdk_tx,
     };
     bdk_resync_tx
